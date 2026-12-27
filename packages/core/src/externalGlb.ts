@@ -69,7 +69,11 @@ function rotateBoneWorldAxis(bone: THREE.Object3D, worldAxis: THREE.Vector3, rad
 export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promise<ExternalGlbCharacterHandle> {
   let arrayBuffer = glbBufferCache.get(url);
   if (!arrayBuffer) {
-    const res = await fetch(url);
+    let res = await fetch(url);
+    if (!res.ok && res.status !== 404) {
+      await new Promise((r) => setTimeout(r, 350));
+      res = await fetch(url);
+    }
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} fetching GLB from ${url}`);
     }

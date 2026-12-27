@@ -1064,7 +1064,7 @@ export const App: React.FC = () => {
             onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'off' ? 'auto_run' : 'off')}
             title="Send Character Through Stride 36m Obstacle Course"
           >
-            <Footprints size={13} /> <span><span className="ms-desktop-only">Stride </span>Course</span>
+            <Footprints size={13} /> <span><span className="ms-desktop-only">Stride&nbsp;</span>Course</span>
           </button>
 
           <button
