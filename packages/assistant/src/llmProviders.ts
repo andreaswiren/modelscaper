@@ -1,5 +1,6 @@
 export type LlmProviderId =
   | 'claude_code_cli'
+  | 'codex_cli'
   | 'github_copilot'
   | 'antigravity_cli'
   | 'anthropic'
@@ -68,20 +69,98 @@ export interface LlmProviderKeyConfig {
   updatedAt: string;
 }
 
+export interface CliOAuthProviderStatus {
+  providerId: 'claude_code_cli' | 'codex_cli' | 'github_copilot' | 'antigravity_cli';
+  authenticated: boolean;
+  authMethod: 'oauth_cli' | 'oauth_token' | 'env_var' | 'none';
+  accountLabel: string | null;
+  health: 'healthy' | 'expiring_soon' | 'expired' | 'not_connected';
+  expiresAt: string | null;
+  expiresInSec: number | null;
+  hasRefreshToken: boolean;
+  autoRefreshEnabled: boolean;
+  lastRefreshAt: string | null;
+  lastError: string | null;
+}
+
+export interface CliOAuthStatusResponse {
+  checkedAt: string;
+  autoRefreshIntervalSec: number;
+  providers: Record<string, CliOAuthProviderStatus>;
+}
+
+export interface CliOAuthFlowState {
+  flowId: string;
+  providerId: string;
+  state: 'awaiting_user' | 'completed' | 'failed' | 'cancelled';
+  verificationUrl: string | null;
+  userCode: string | null;
+  needsCodePaste: boolean;
+  message: string;
+  logTail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface HeadlessCliRunnerStatusEntry {
   installed: boolean;
   binaryPath: string | null;
   version: string | null;
   sdkInstalled?: boolean;
   hasAuthSession: boolean;
+  oauth?: CliOAuthProviderStatus;
   installHint: string;
 }
 
 export interface HeadlessCliStatusResponse {
   checkedAt: string;
   claude_code_cli: HeadlessCliRunnerStatusEntry;
+  codex_cli: HeadlessCliRunnerStatusEntry;
   github_copilot: HeadlessCliRunnerStatusEntry;
   antigravity_cli: HeadlessCliRunnerStatusEntry;
+}
+
+export interface VendoredAiSkillSummary {
+  name: string;
+  slug: string;
+  description: string;
+  sourceRepo: string;
+  license: string;
+  pinnedCommit: string | null;
+  autoUpdate: false;
+  audited: boolean;
+  files: number;
+  scriptsCount: number;
+  referencesCount: number;
+  treeSha256: string | null;
+  skillPath: string;
+}
+
+export interface VendoredAiSkillDetail extends VendoredAiSkillSummary {
+  scripts: string[];
+  references: string[];
+  skillMd: string;
+}
+
+export interface VendoredAiSkillsResponse {
+  skillsDir: string;
+  autoUpdate: false;
+  autoUpdatePolicy: string;
+  provenance: {
+    sourceRepo?: string;
+    license?: string;
+    pinnedCommit?: string;
+    vendoredAt?: string;
+    securityAudit?: {
+      status?: string;
+      filesScanned?: number;
+      promptOverrideFindings?: number;
+      secretExfilFindings?: number;
+      evalExecOsSystemShellTrueFindings?: number;
+      maliciousHiddenUnicodeFindings?: number;
+    };
+  } | null;
+  skills: VendoredAiSkillSummary[];
 }
 
 export interface LlmToolDefinition {
@@ -161,9 +240,24 @@ export const LLM_PROVIDER_META: Record<LlmProviderId, LlmProviderMeta> = {
     supportedTransports: ['cli_headless'],
     defaultCliBinary: 'claude',
     requiresApiKey: false,
-    apiKeyPlaceholder: 'Optional ANTHROPIC_API_KEY (blank uses claude login OAuth subscription)',
+    apiKeyPlaceholder: 'Optional ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN (blank uses OAuth login)',
     description:
-      'Runs local Claude Code CLI headless (`claude -p --output-format json`) using your Claude subscription or optional API key.'
+      'Runs local Claude Code CLI headless (`claude -p --output-format json`) with OAuth sign-in, auto-refresh, or 1-year setup-token.'
+  },
+  codex_cli: {
+    id: 'codex_cli',
+    name: 'OpenAI Codex CLI (Headless)',
+    vendor: 'OpenAI',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    docsUrl: 'https://developers.openai.com/codex/cli',
+    apiFormat: 'cli_headless',
+    defaultTransport: 'cli_headless',
+    supportedTransports: ['cli_headless'],
+    defaultCliBinary: 'codex',
+    requiresApiKey: false,
+    apiKeyPlaceholder: 'Optional OPENAI_API_KEY (blank uses codex login --device-auth OAuth)',
+    description:
+      'Runs OpenAI Codex CLI headless (`codex exec --json`) with ChatGPT/OpenAI device-code OAuth & atomic single-use refresh-token rotation.'
   },
   github_copilot: {
     id: 'github_copilot',
@@ -300,6 +394,57 @@ export const LLM_MODEL_CATALOG: LlmModelSpec[] = [
     supportsJsonMode: true,
     pricing: { inputPer1MUsd: 0.8, outputPer1MUsd: 4.0, cacheReadPer1MUsd: 0.08, cacheWritePer1MUsd: 1.0 },
     recommendedRoles: ['assistant', 'critic']
+  },
+
+  // OpenAI Codex CLI (Headless `codex exec --json`, Dec 2026)
+  {
+    id: 'gpt-6.3-astra',
+    providerId: 'codex_cli',
+    displayName: 'Codex CLI · GPT-6.3 Astra',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 2.5, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.25, cacheWritePer1MUsd: 2.5 },
+    recommendedRoles: ['generator', 'critic', 'assistant'],
+    notes: 'Runs via local `codex exec --json` using ChatGPT/OpenAI device-code OAuth with auto-refresh.'
+  },
+  {
+    id: 'gpt-6.2-sol',
+    providerId: 'codex_cli',
+    displayName: 'Codex CLI · GPT-6.2 Sol',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 1.5, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 0.15, cacheWritePer1MUsd: 1.5 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+  {
+    id: 'gpt-6-luna',
+    providerId: 'codex_cli',
+    displayName: 'Codex CLI · GPT-6 Luna',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.3, outputPer1MUsd: 2.0, cacheReadPer1MUsd: 0.03, cacheWritePer1MUsd: 0.3 },
+    recommendedRoles: ['assistant', 'critic']
+  },
+  {
+    id: 'o4-mini',
+    providerId: 'codex_cli',
+    displayName: 'Codex CLI · o4-mini',
+    contextWindow: 200_000,
+    maxOutputTokens: 100_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 1.1, outputPer1MUsd: 4.4, cacheReadPer1MUsd: 0.275, cacheWritePer1MUsd: 1.1 },
+    recommendedRoles: ['critic']
   },
 
   // Google Antigravity CLI (Headless `agy -p`, Dec 2026)
@@ -836,6 +981,14 @@ export function createDefaultLlmProviderConfigs(): LlmProviderKeyConfig[] {
       cliBinary: 'claude',
       defaultModel: 'claude-sonnet-5-6'
     }),
+    createLlmProviderConfig('codex_cli', {
+      id: 'llm-codex-cli-default',
+      label: 'OpenAI Codex CLI (Headless)',
+      transport: 'cli_headless',
+      cliBinary: 'codex',
+      reasoningEffort: 'high',
+      defaultModel: 'gpt-6.3-astra'
+    }),
     createLlmProviderConfig('github_copilot', {
       id: 'llm-copilot-default',
       label: 'GitHub Copilot (SDK / CLI)',
@@ -891,7 +1044,7 @@ const LEGACY_MODEL_UPGRADES: Record<string, string> = {
 
 /**
  * Upgrades stale saved browser IndexedDB provider configs to Dec 2026 frontier models
- * and ensures Claude Code CLI + Google Antigravity CLI profiles are present without
+ * and ensures Claude Code CLI, Codex CLI & Google Antigravity CLI profiles are present without
  * overwriting any user-entered API keys.
  */
 export function migrateLegacyLlmProviderConfigs(saved: LlmProviderKeyConfig[]): LlmProviderKeyConfig[] {
@@ -916,7 +1069,9 @@ export function migrateLegacyLlmProviderConfigs(saved: LlmProviderKeyConfig[]): 
   const existingTypes = new Set(upgraded.map((c) => c.providerId));
   const defaults = createDefaultLlmProviderConfigs();
   const missingHeadless = defaults.filter(
-    (d) => (d.providerId === 'claude_code_cli' || d.providerId === 'antigravity_cli') && !existingTypes.has(d.providerId)
+    (d) =>
+      (d.providerId === 'claude_code_cli' || d.providerId === 'codex_cli' || d.providerId === 'antigravity_cli') &&
+      !existingTypes.has(d.providerId)
   );
   return [...missingHeadless, ...upgraded];
 }
@@ -928,6 +1083,143 @@ export async function fetchHeadlessCliStatus(refresh = false): Promise<HeadlessC
     });
     if (!res.ok) return null;
     return (await res.json()) as HeadlessCliStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCliOAuthStatus(): Promise<CliOAuthStatusResponse | null> {
+  try {
+    const res = await fetch('/api/ai/oauth/status', { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    return (await res.json()) as CliOAuthStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function startCliOAuthFlow(
+  providerId: string,
+  mode?: 'login' | 'setup_token'
+): Promise<{ ok: boolean; flow?: CliOAuthFlowState; error?: string }> {
+  const res = await fetch('/api/ai/oauth/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ providerId, ...(mode ? { mode } : {}) })
+  });
+  const data = (await res.json()) as CliOAuthFlowState & { error?: string };
+  if (!res.ok) return { ok: false, error: data.error || `OAuth start failed (HTTP ${res.status})` };
+  return { ok: true, flow: data };
+}
+
+export async function pollCliOAuthFlow(flowId: string): Promise<CliOAuthFlowState | null> {
+  try {
+    const res = await fetch(`/api/ai/oauth/flow/${encodeURIComponent(flowId)}`, { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    return (await res.json()) as CliOAuthFlowState;
+  } catch {
+    return null;
+  }
+}
+
+export async function submitCliOAuthCode(
+  flowId: string,
+  code: string
+): Promise<{ ok: boolean; flow?: CliOAuthFlowState; error?: string }> {
+  const res = await fetch('/api/ai/oauth/submit-code', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ flowId, code })
+  });
+  const data = (await res.json()) as CliOAuthFlowState & { error?: string };
+  if (!res.ok) return { ok: false, error: data.error || `Submit code failed (HTTP ${res.status})` };
+  return { ok: true, flow: data };
+}
+
+export async function cancelCliOAuthFlow(flowId: string): Promise<void> {
+  await fetch('/api/ai/oauth/cancel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ flowId })
+  }).catch(() => {});
+}
+
+export async function refreshCliOAuthToken(
+  providerId: string
+): Promise<{ ok: boolean; message: string; status?: CliOAuthProviderStatus }> {
+  const res = await fetch('/api/ai/oauth/refresh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ providerId })
+  });
+  const data = (await res.json()) as { ok?: boolean; message?: string; error?: string; status?: CliOAuthProviderStatus };
+  return {
+    ok: Boolean(res.ok && data.ok),
+    message: data.message || data.error || (res.ok ? 'Refreshed.' : `Refresh failed (${res.status})`),
+    status: data.status
+  };
+}
+
+export async function saveCliOAuthToken(
+  providerId: string,
+  token: string,
+  label?: string
+): Promise<{ ok: boolean; status?: CliOAuthProviderStatus; error?: string }> {
+  const res = await fetch('/api/ai/oauth/save-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ providerId, token, label })
+  });
+  const data = (await res.json()) as { ok?: boolean; status?: CliOAuthProviderStatus; error?: string };
+  if (!res.ok) return { ok: false, error: data.error || `Save token failed (HTTP ${res.status})` };
+  return { ok: true, status: data.status };
+}
+
+export async function updateCliOAuthAutoRefresh(
+  providerId: string,
+  autoRefreshEnabled: boolean
+): Promise<{ ok: boolean; status?: CliOAuthProviderStatus }> {
+  const res = await fetch('/api/ai/oauth/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ providerId, autoRefreshEnabled })
+  });
+  const data = (await res.json()) as { ok?: boolean; status?: CliOAuthProviderStatus };
+  return { ok: Boolean(res.ok && data.ok), status: data.status };
+}
+
+export async function logoutCliOAuth(providerId: string): Promise<{ ok: boolean; status?: CliOAuthProviderStatus }> {
+  const res = await fetch('/api/ai/oauth/logout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ providerId })
+  });
+  const data = (await res.json()) as { ok?: boolean; status?: CliOAuthProviderStatus };
+  return { ok: Boolean(res.ok && data.ok), status: data.status };
+}
+
+export async function fetchVendoredAiSkills(): Promise<VendoredAiSkillsResponse | null> {
+  try {
+    const res = await fetch('/api/ai/skills', { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    return (await res.json()) as VendoredAiSkillsResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchVendoredAiSkillDetail(name: string): Promise<VendoredAiSkillDetail | null> {
+  try {
+    const res = await fetch(`/api/ai/skills/${encodeURIComponent(name)}`, { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    return (await res.json()) as VendoredAiSkillDetail;
   } catch {
     return null;
   }
@@ -1289,7 +1581,7 @@ function buildOpenAiCompatibleAdapter(providerId: Exclude<LlmProviderId, 'anthro
 }
 
 function buildHeadlessCliAdapter(
-  providerId: 'claude_code_cli' | 'github_copilot' | 'antigravity_cli'
+  providerId: 'claude_code_cli' | 'codex_cli' | 'github_copilot' | 'antigravity_cli'
 ): LlmProviderAdapter {
   const meta = LLM_PROVIDER_META[providerId];
   return {
@@ -1417,6 +1709,7 @@ function buildGitHubCopilotHybridAdapter(): LlmProviderAdapter {
 
 export const LLM_PROVIDER_ADAPTERS: Record<LlmProviderId, LlmProviderAdapter> = {
   claude_code_cli: buildHeadlessCliAdapter('claude_code_cli'),
+  codex_cli: buildHeadlessCliAdapter('codex_cli'),
   github_copilot: buildGitHubCopilotHybridAdapter(),
   antigravity_cli: buildHeadlessCliAdapter('antigravity_cli'),
   anthropic: buildAnthropicAdapter(),

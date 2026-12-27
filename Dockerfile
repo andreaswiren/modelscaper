@@ -45,14 +45,14 @@ RUN apt-get update \
   && python3 -m venv /opt/gnm/.venv \
   && /opt/gnm/.venv/bin/pip install --no-cache-dir --upgrade pip setuptools wheel \
   && /opt/gnm/.venv/bin/pip install --no-cache-dir \
-     numpy scipy absl-py "etils[epath,enp]" immutabledict jaxtyping typing_extensions importlib_resources trimesh pygltflib einops \
+     numpy scipy "Pillow>=10.1" absl-py "etils[epath,enp]" immutabledict jaxtyping typing_extensions importlib_resources trimesh pygltflib einops \
   && /opt/gnm/.venv/bin/pip install --no-cache-dir --no-deps /opt/gnm/repo \
   && mkdir -p /opt/gnm/cache /opt/gnm/builtin-generated
 
 COPY workers/gnm/gnm_service.py /opt/gnm/gnm_service.py
 RUN /opt/gnm/.venv/bin/python /opt/gnm/gnm_service.py --variant all --out-dir /opt/gnm/builtin-generated
 
-# Target 1: Hardened ModelScaper Studio Web App + Built-in Google GNM V4 + Headless Agent CLIs + Auth DB + API/MCP Gateway (Node.js 26.15.1 LTS, non-root)
+# Target 1: Hardened ModelScaper Studio Web App + Built-in Google GNM V4 + Headless Agent CLIs + Audited Skills Repo + Auth DB + API/MCP Gateway (Node.js 26.15.1 LTS, non-root)
 FROM node:26.15.1-trixie-slim AS studio
 WORKDIR /app
 ENV NODE_ENV=production \
@@ -65,7 +65,9 @@ ENV NODE_ENV=production \
     GNM_SCRIPT=/app/workers/gnm/gnm_service.py \
     GNM_CACHE_DIR=/opt/gnm/cache \
     CLAUDE_CONFIG_DIR=/data/cli/claude \
+    CODEX_HOME=/data/cli/codex \
     COPILOT_HOME=/data/cli/copilot \
+    AGY_HOME=/data/cli/agy \
     COPILOT_AUTO_UPDATE=false \
     PUBLIC_URL=https://modelscaper.lab60.andreaswiren.se \
     MCP_UPSTREAM_URL=http://mcp:3001 \
@@ -75,10 +77,10 @@ RUN apt-get update \
   && apt-get upgrade -y --no-install-recommends \
   && apt-get install -y --no-install-recommends python3 curl ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
-  && npm install -g --no-audit --no-fund @anthropic-ai/claude-code @github/copilot \
+  && npm install -g --no-audit --no-fund @anthropic-ai/claude-code @openai/codex @github/copilot \
   && (curl -fsSL https://antigravity.google/cli/install.sh | HOME=/usr/local bash || true) \
   && if [ -x /usr/local/.local/bin/agy ]; then ln -sf /usr/local/.local/bin/agy /usr/local/bin/agy; fi \
-  && mkdir -p /data/generated /data/cli/claude /data/cli/copilot /app/builtin-generated /app/workers/gnm /app/workers/sculta /opt/gnm \
+  && mkdir -p /data/generated /data/cli/claude /data/cli/codex /data/cli/copilot /data/cli/agy /data/cli/oauth-vault /app/builtin-generated /app/workers/gnm /app/workers/sculta /app/.agents/skills /opt/gnm \
   && chown -R node:node /app /data /opt/gnm
 
 COPY --chown=node:node --from=gnm-builder /opt/gnm/.venv /opt/gnm/.venv
@@ -86,7 +88,8 @@ COPY --chown=node:node --from=gnm-builder /opt/gnm/cache /opt/gnm/cache
 COPY --chown=node:node --from=gnm-builder /opt/gnm/builtin-generated ./builtin-generated
 COPY --chown=node:node workers/gnm/gnm_service.py ./workers/gnm/gnm_service.py
 COPY --chown=node:node workers/sculta/gearRecipes.mjs ./workers/sculta/gearRecipes.mjs
-RUN /opt/gnm/.venv/bin/python -c "import numpy, scipy, pygltflib, trimesh, gnm.shape.gnm_numpy; print('GNM V4 built-in runtime OK')"
+COPY --chown=node:node .agents/skills ./.agents/skills
+RUN /opt/gnm/.venv/bin/python -c "import numpy, scipy, PIL, pygltflib, trimesh, gnm.shape.gnm_numpy; print('GNM V4 + Agent Sprite Forge Python runtime OK')"
 
 COPY --chown=node:node --from=studio-server-deps /deps/node_modules ./apps/artifact/node_modules
 COPY --chown=node:node --from=builder /app/apps/artifact/dist ./apps/artifact/dist
@@ -99,7 +102,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "apps/artifact/server.mjs"]
 
-# Target 2: Hardened ModelScaper 33-Tool MCP HTTP Server (Node.js 26.15.1 LTS, native TS, non-root)
+# Target 2: Hardened ModelScaper 35-Tool MCP HTTP Server (Node.js 26.15.1 LTS, native TS, non-root)
 FROM node:26.15.1-trixie-slim AS mcp
 WORKDIR /app
 ENV NODE_ENV=production \
@@ -116,6 +119,7 @@ COPY --chown=node:node --from=builder /app/packages/schema ./packages/schema
 COPY --chown=node:node --from=builder /app/packages/assistant ./packages/assistant
 COPY --chown=node:node --from=builder /app/apps/mcp ./apps/mcp
 COPY --chown=node:node --from=builder /app/apps/artifact/public/llms.txt ./apps/artifact/public/llms.txt
+COPY --chown=node:node .agents/skills ./.agents/skills
 
 USER node
 EXPOSE 3001

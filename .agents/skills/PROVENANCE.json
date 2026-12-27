@@ -1,0 +1,66 @@
+{
+  "schema": "modelscaper.skills_provenance.v1",
+  "sourceRepo": "https://github.com/0x0funky/agent-sprite-forge",
+  "license": "MIT",
+  "pinnedCommit": "6b4e565a14712af701d94acd13cdbbeb1633d14a",
+  "upstreamCommitDate": "2026-12-28T00:56:46+08:00",
+  "vendoredAt": "2026-12-27T23:29:24.266065+00:00",
+  "autoUpdate": false,
+  "autoUpdatePolicy": "DISABLED \u2014 Frozen local snapshot only. Never auto-fetch or auto-sync skills from remote GitHub repos to prevent prompt-injection supply-chain attacks.",
+  "securityAudit": {
+    "status": "PASSED",
+    "auditedAt": "2026-12-27T23:29:24.266096+00:00",
+    "filesScanned": 239,
+    "promptOverrideFindings": 0,
+    "secretExfilFindings": 0,
+    "suspiciousShellPipeFindings": 0,
+    "htmlCommentDirectiveFindings": 0,
+    "evalExecOsSystemShellTrueFindings": 0,
+    "maliciousHiddenUnicodeFindings": 0,
+    "notes": [
+      "All 5 SKILL.md files, references, JSON schemas, and Python scripts scanned statically prior to execution.",
+      "Only ctypes calls are POSIX renameat2/renamex_np atomic no-replace file renames and Windows file version info lookups.",
+      "Only UTF-8 BOM (\\ufeff) checks exist in forge_core.py JSON parsing.",
+      "requirements.txt contains only numpy>=1.26, Pillow>=10.1, scipy>=1.11.",
+      "Network calls in generate2dmedia are restricted to official provider APIs (OpenAI, Google Gemini, xAI, BytePlus ModelArk, fal.ai) when explicitly invoked with user-configured keys."
+    ]
+  },
+  "skills": [
+    {
+      "name": "codeart2d",
+      "files": 42,
+      "treeSha256": "d9f8b4c7d557b093b7525643ff36ba3b36a53f5add8a5d972b58d8cd72d906ae",
+      "scripts": 13,
+      "references": 16
+    },
+    {
+      "name": "generate2dmap",
+      "files": 87,
+      "treeSha256": "f06cbf7f1d9aa6bc31a46750f227db7e2d47eccfcebafd808d55fd0d92cb91e5",
+      "scripts": 40,
+      "references": 23
+    },
+    {
+      "name": "generate2dmedia",
+      "files": 22,
+      "treeSha256": "b1309073935ba7aa2abd1e0f57988896e55b9024453f9a5f4f8dc2162c3d0bee",
+      "scripts": 9,
+      "references": 13
+    },
+    {
+      "name": "generate2dsprite",
+      "files": 53,
+      "treeSha256": "e8eb89bf5718d0059efef41ad3d3b6a4ae8e94d37cbb35b71debdce3fd405de7",
+      "scripts": 28,
+      "references": 22
+    },
+    {
+      "name": "video2dsprite",
+      "files": 35,
+      "treeSha256": "52835e8a4bf73d50fa39ecd193d5a50e1df04c9f1a02cc00ddcfc20f7e00d3bc",
+      "scripts": 20,
+      "references": 15
+    }
+  ],
+  "installManifestPresent": true
+}

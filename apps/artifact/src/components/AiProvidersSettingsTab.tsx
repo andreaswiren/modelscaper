@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   CheckCircle2,
   Coins,
+  Copy,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
+  Lock,
+  LogIn,
+  LogOut,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -18,16 +23,30 @@ import {
   XCircle
 } from 'lucide-react';
 import {
+  cancelCliOAuthFlow,
   createLlmProviderConfig,
+  fetchCliOAuthStatus,
   fetchHeadlessCliStatus,
   fetchLiveProviderModels,
+  fetchVendoredAiSkillDetail,
+  fetchVendoredAiSkills,
   getEffectiveTransport,
   getModelsForProvider,
   globalTokenLedger,
   isLlmProviderConfigured,
   LLM_MODEL_CATALOG,
   LLM_PROVIDER_META,
+  logoutCliOAuth,
+  pollCliOAuthFlow,
+  refreshCliOAuthToken,
+  saveCliOAuthToken,
+  startCliOAuthFlow,
+  submitCliOAuthCode,
   testLlmProviderConnection,
+  updateCliOAuthAutoRefresh,
+  type CliOAuthFlowState,
+  type CliOAuthProviderStatus,
+  type CliOAuthStatusResponse,
   type HeadlessCliStatusResponse,
   type LlmAgentRole,
   type LlmConnectionTestResult,
@@ -38,7 +57,9 @@ import {
   type LlmTransportMode,
   type ScopedThresholdCaps,
   type ThresholdPolicy,
-  type TokenUsageLedger
+  type TokenUsageLedger,
+  type VendoredAiSkillDetail,
+  type VendoredAiSkillsResponse
 } from '@modelscaper/assistant';
 import {
   Badge,
@@ -68,6 +89,7 @@ export interface AiProvidersSettingsTabProps {
 
 const PROVIDER_IDS: LlmProviderId[] = [
   'claude_code_cli',
+  'codex_cli',
   'github_copilot',
   'antigravity_cli',
   'anthropic',
@@ -76,9 +98,16 @@ const PROVIDER_IDS: LlmProviderId[] = [
   'custom_openai'
 ];
 
+const OAUTH_PROVIDER_IDS = new Set<LlmProviderId>([
+  'claude_code_cli',
+  'codex_cli',
+  'github_copilot',
+  'antigravity_cli'
+]);
+
 const TRANSPORT_LABELS: Record<LlmTransportMode, string> = {
   copilot_sdk: 'GitHub Copilot SDK (@github/copilot-sdk)',
-  cli_headless: 'Headless CLI Subprocess (-p --output-format json)',
+  cli_headless: 'Headless CLI Subprocess (-p / exec --json)',
   http_api: 'Direct HTTPS REST API'
 };
 
@@ -94,6 +123,31 @@ function formatPct(current: number, cap: number): number {
   return Math.min(100, Math.round((current / cap) * 100));
 }
 
+function formatExpiryCountdown(sec: number | null | undefined): string {
+  if (typeof sec !== 'number' || !Number.isFinite(sec)) return 'No fixed expiry';
+  if (sec <= 0) return 'Expired';
+  const days = Math.floor(sec / 86400);
+  const hours = Math.floor((sec % 86400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  if (days >= 1) return `${days}d ${hours}h left`;
+  if (hours >= 1) return `${hours}h ${mins}m left`;
+  return `${Math.max(1, mins)}m left`;
+}
+
+function oauthHealthBadgeVariant(health?: CliOAuthProviderStatus['health']): 'success' | 'warning' | 'destructive' | 'secondary' {
+  if (health === 'healthy') return 'success';
+  if (health === 'expiring_soon') return 'warning';
+  if (health === 'expired') return 'destructive';
+  return 'secondary';
+}
+
+function oauthHealthLabel(health?: CliOAuthProviderStatus['health']): string {
+  if (health === 'healthy') return 'OAuth Healthy';
+  if (health === 'expiring_soon') return 'Expiring Soon';
+  if (health === 'expired') return 'Expired';
+  return 'Not Connected';
+}
+
 export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   providers,
   onChangeProviders,
@@ -101,16 +155,34 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   onChangeThresholdPolicy,
   ledger = globalTokenLedger
 }) => {
-  const [subTab, setSubTab] = useState<'keys' | 'thresholds' | 'usage'>('keys');
+  const [subTab, setSubTab] = useState<'keys' | 'skills' | 'thresholds' | 'usage'>('keys');
   const [selectedKeyId, setSelectedKeyId] = useState<string>(providers[0]?.id ?? '');
   const [showKeySecret, setShowKeySecret] = useState<Record<string, boolean>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, LlmConnectionTestResult>>({});
   const [addProviderType, setAddProviderType] = useState<LlmProviderId>('claude_code_cli');
 
-  // Headless CLI & SDK runtime status
+  // Headless CLI & SDK runtime status + OAuth status
   const [cliStatus, setCliStatus] = useState<HeadlessCliStatusResponse | null>(null);
+  const [oauthStatus, setOauthStatus] = useState<CliOAuthStatusResponse | null>(null);
   const [loadingCliStatus, setLoadingCliStatus] = useState(false);
+
+  // Interactive OAuth login & token refresh state
+  const [activeOAuthFlow, setActiveOAuthFlow] = useState<CliOAuthFlowState | null>(null);
+  const [oauthCallbackCode, setOauthCallbackCode] = useState('');
+  const [oauthActionBusy, setOauthActionBusy] = useState<string | null>(null);
+  const [oauthFeedback, setOauthFeedback] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const [showTokenPasteDrawer, setShowTokenPasteDrawer] = useState(false);
+  const [pasteTokenValue, setPasteTokenValue] = useState('');
+  const [pasteTokenLabel, setPasteTokenLabel] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Vendored AI Assistant Skills Repo state (frozen local audited snapshot, autoUpdate: false)
+  const [skillsData, setSkillsData] = useState<VendoredAiSkillsResponse | null>(null);
+  const [loadingSkills, setLoadingSkills] = useState(false);
+  const [selectedSkillName, setSelectedSkillName] = useState<string>('');
+  const [selectedSkillDetail, setSelectedSkillDetail] = useState<VendoredAiSkillDetail | null>(null);
+  const [loadingSkillDetail, setLoadingSkillDetail] = useState(false);
 
   // Live synced models per provider profile ID
   const [liveModelsByProfile, setLiveModelsByProfile] = useState<Record<string, LlmModelSpec[]>>({});
@@ -135,16 +207,74 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   const refreshCliStatus = async (force = false) => {
     setLoadingCliStatus(true);
     try {
-      const st = await fetchHeadlessCliStatus(force);
+      const [st, oa] = await Promise.all([fetchHeadlessCliStatus(force), fetchCliOAuthStatus()]);
       if (st) setCliStatus(st);
+      if (oa) setOauthStatus(oa);
     } finally {
       setLoadingCliStatus(false);
     }
   };
 
+  const loadSkillsRepo = async () => {
+    setLoadingSkills(true);
+    try {
+      const data = await fetchVendoredAiSkills();
+      if (data) {
+        setSkillsData(data);
+        if (!selectedSkillName && data.skills.length > 0) {
+          setSelectedSkillName(data.skills[0].name);
+        }
+      }
+    } finally {
+      setLoadingSkills(false);
+    }
+  };
+
   useEffect(() => {
     void refreshCliStatus(false);
+    void loadSkillsRepo();
   }, []);
+
+  // Load selected skill SKILL.md detail
+  useEffect(() => {
+    if (!selectedSkillName) {
+      setSelectedSkillDetail(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingSkillDetail(true);
+    void fetchVendoredAiSkillDetail(selectedSkillName).then((detail) => {
+      if (!cancelled) {
+        setSelectedSkillDetail(detail);
+        setLoadingSkillDetail(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSkillName]);
+
+  // Poll active OAuth flow every 2s until terminal state
+  useEffect(() => {
+    if (!activeOAuthFlow || activeOAuthFlow.state !== 'awaiting_user') return;
+    const timer = window.setInterval(() => {
+      void pollCliOAuthFlow(activeOAuthFlow.flowId).then((next) => {
+        if (!next) return;
+        setActiveOAuthFlow(next);
+        if (next.state !== 'awaiting_user') {
+          void refreshCliStatus(true);
+          setOauthFeedback((prev) => ({
+            ...prev,
+            [next.providerId]: {
+              ok: next.state === 'completed',
+              message: next.message || (next.state === 'completed' ? 'OAuth login completed.' : `OAuth ${next.state}.`)
+            }
+          }));
+        }
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [activeOAuthFlow]);
 
   const selectedProvider = useMemo(
     () => providers.find((p) => p.id === selectedKeyId) ?? providers[0],
@@ -193,6 +323,130 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
       setTestResults((prev) => ({ ...prev, [cfg.id]: res }));
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleStartOAuth = async (providerId: LlmProviderId, mode?: 'login' | 'setup_token') => {
+    setOauthActionBusy(`start:${providerId}`);
+    setOauthCallbackCode('');
+    try {
+      const res = await startCliOAuthFlow(providerId, mode);
+      if (res.ok && res.flow) {
+        setActiveOAuthFlow(res.flow);
+        setOauthFeedback((prev) => ({
+          ...prev,
+          [providerId]: { ok: true, message: res.flow!.message || 'OAuth flow started.' }
+        }));
+      } else {
+        setOauthFeedback((prev) => ({
+          ...prev,
+          [providerId]: { ok: false, message: res.error || 'Could not start OAuth login flow.' }
+        }));
+      }
+    } finally {
+      setOauthActionBusy(null);
+    }
+  };
+
+  const handleSubmitOAuthCode = async () => {
+    if (!activeOAuthFlow || !oauthCallbackCode.trim()) return;
+    setOauthActionBusy('submit-code');
+    try {
+      const res = await submitCliOAuthCode(activeOAuthFlow.flowId, oauthCallbackCode.trim());
+      if (res.ok && res.flow) {
+        setActiveOAuthFlow(res.flow);
+        setOauthCallbackCode('');
+      } else {
+        setOauthFeedback((prev) => ({
+          ...prev,
+          [activeOAuthFlow.providerId]: { ok: false, message: res.error || 'Failed to submit callback code.' }
+        }));
+      }
+    } finally {
+      setOauthActionBusy(null);
+    }
+  };
+
+  const handleCancelOAuth = async () => {
+    if (!activeOAuthFlow) return;
+    await cancelCliOAuthFlow(activeOAuthFlow.flowId);
+    setActiveOAuthFlow(null);
+  };
+
+  const handleRefreshOAuth = async (providerId: LlmProviderId) => {
+    setOauthActionBusy(`refresh:${providerId}`);
+    try {
+      const res = await refreshCliOAuthToken(providerId);
+      setOauthFeedback((prev) => ({
+        ...prev,
+        [providerId]: { ok: res.ok, message: res.message }
+      }));
+      await refreshCliStatus(true);
+    } finally {
+      setOauthActionBusy(null);
+    }
+  };
+
+  const handleToggleAutoRefresh = async (providerId: LlmProviderId, enabled: boolean) => {
+    setOauthActionBusy(`toggle:${providerId}`);
+    try {
+      const res = await updateCliOAuthAutoRefresh(providerId, enabled);
+      if (res.status) {
+        setOauthStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                providers: { ...prev.providers, [providerId]: res.status! }
+              }
+            : prev
+        );
+      } else {
+        await refreshCliStatus(false);
+      }
+    } finally {
+      setOauthActionBusy(null);
+    }
+  };
+
+  const handleSaveVaultToken = async (providerId: LlmProviderId) => {
+    if (!pasteTokenValue.trim()) return;
+    setOauthActionBusy(`save:${providerId}`);
+    try {
+      const res = await saveCliOAuthToken(providerId, pasteTokenValue.trim(), pasteTokenLabel.trim() || undefined);
+      if (res.ok) {
+        setPasteTokenValue('');
+        setPasteTokenLabel('');
+        setShowTokenPasteDrawer(false);
+        setOauthFeedback((prev) => ({
+          ...prev,
+          [providerId]: { ok: true, message: 'Token encrypted (AES-256-GCM) and saved to server OAuth vault.' }
+        }));
+        await refreshCliStatus(true);
+      } else {
+        setOauthFeedback((prev) => ({
+          ...prev,
+          [providerId]: { ok: false, message: res.error || 'Failed to store token.' }
+        }));
+      }
+    } finally {
+      setOauthActionBusy(null);
+    }
+  };
+
+  const handleLogoutOAuth = async (providerId: LlmProviderId) => {
+    setOauthActionBusy(`logout:${providerId}`);
+    try {
+      const res = await logoutCliOAuth(providerId);
+      setOauthFeedback((prev) => ({
+        ...prev,
+        [providerId]: {
+          ok: res.ok,
+          message: res.ok ? 'Cleared local OAuth credentials & vault entry.' : 'Failed to clear credentials.'
+        }
+      }));
+      await refreshCliStatus(true);
+    } finally {
+      setOauthActionBusy(null);
     }
   };
 
@@ -272,6 +526,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   const selectedMeta = selectedProvider ? LLM_PROVIDER_META[selectedProvider.providerId] : undefined;
   const selectedTransport = selectedProvider ? getEffectiveTransport(selectedProvider) : 'http_api';
   const isHeadlessRunner = selectedTransport === 'cli_headless' || selectedTransport === 'copilot_sdk';
+  const supportsCliOAuth = selectedProvider ? OAUTH_PROVIDER_IDS.has(selectedProvider.providerId) : false;
 
   const mergedModels = useMemo(() => {
     if (!selectedProvider) return [];
@@ -295,19 +550,31 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   const selectedCliEntry =
     selectedProvider &&
     (selectedProvider.providerId === 'claude_code_cli' ||
+      selectedProvider.providerId === 'codex_cli' ||
       selectedProvider.providerId === 'github_copilot' ||
       selectedProvider.providerId === 'antigravity_cli')
       ? cliStatus?.[selectedProvider.providerId]
       : undefined;
 
+  const selectedOAuthStatus: CliOAuthProviderStatus | undefined =
+    selectedProvider && supportsCliOAuth
+      ? oauthStatus?.providers?.[selectedProvider.providerId] ?? selectedCliEntry?.oauth
+      : undefined;
+
+  const selectedFlowForProvider =
+    activeOAuthFlow && selectedProvider && activeOAuthFlow.providerId === selectedProvider.providerId
+      ? activeOAuthFlow
+      : null;
+
   const keyCapTarget = selectedCapKeyId || providers[0]?.id || '';
   const currentKeyCap = thresholdPolicy.perKeyLimits[keyCapTarget] ?? {};
   const currentModelCap = thresholdPolicy.perModelLimits[selectedCapModelId] ?? {};
+  const skillsCount = skillsData?.skills.length ?? 0;
 
   return (
     <Tabs
       value={subTab}
-      onValueChange={(val) => setSubTab(val as 'keys' | 'thresholds' | 'usage')}
+      onValueChange={(val) => setSubTab(val as 'keys' | 'skills' | 'thresholds' | 'usage')}
       className="flex flex-col gap-2.5"
     >
       {/* Sub-navigation bar */}
@@ -318,6 +585,10 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
             <span>
               AI Runners &amp; Keys ({providers.filter((p) => isLlmProviderConfigured(p)).length}/{providers.length})
             </span>
+          </TabsTrigger>
+          <TabsTrigger value="skills" className="px-2.5">
+            <BookOpen className="h-3 w-3" />
+            <span>Skills Repo ({skillsCount})</span>
           </TabsTrigger>
           <TabsTrigger value="thresholds" className="px-2.5">
             <ShieldCheck className="h-3 w-3" />
@@ -358,6 +629,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
             <Badge variant={cliStatus?.claude_code_cli.installed ? 'success' : 'secondary'}>
               claude CLI: {cliStatus?.claude_code_cli.installed ? cliStatus.claude_code_cli.version : 'not detected'}
             </Badge>
+            <Badge variant={cliStatus?.codex_cli?.installed ? 'success' : 'secondary'}>
+              codex CLI: {cliStatus?.codex_cli?.installed ? cliStatus.codex_cli.version : 'not detected'}
+            </Badge>
             <Badge
               variant={
                 cliStatus?.github_copilot.sdkInstalled || cliStatus?.github_copilot.installed
@@ -381,7 +655,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
             size="xs"
             disabled={loadingCliStatus}
             onClick={() => void refreshCliStatus(true)}
-            title="Re-scan installed headless CLI binaries & SDK"
+            title="Re-scan installed headless CLI binaries, SDK & OAuth sessions"
           >
             <RefreshCw className={cn('h-3 w-3', loadingCliStatus && 'animate-spin')} />
             Rescan
@@ -395,6 +669,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
               const ready = isLlmProviderConfigured(p);
               const meta = LLM_PROVIDER_META[p.providerId];
               const tr = getEffectiveTransport(p);
+              const pOauth = OAUTH_PROVIDER_IDS.has(p.providerId)
+                ? oauthStatus?.providers?.[p.providerId]
+                : undefined;
               if (!meta) return null;
               return (
                 <div
@@ -404,12 +681,14 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   onClick={() => {
                     setSelectedKeyId(p.id);
                     setModelSearch('');
+                    setShowTokenPasteDrawer(false);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setSelectedKeyId(p.id);
                       setModelSearch('');
+                      setShowTokenPasteDrawer(false);
                     }
                   }}
                   className={cn(
@@ -421,8 +700,30 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="truncate text-xs font-semibold text-foreground">{p.label}</span>
-                    <Badge variant={ready ? 'success' : p.enabled ? 'warning' : 'secondary'}>
-                      {ready ? (tr === 'copilot_sdk' ? 'SDK' : tr === 'cli_headless' ? 'CLI' : 'Ready') : p.enabled ? 'Needs Key' : 'Off'}
+                    <Badge
+                      variant={
+                        pOauth?.authenticated
+                          ? oauthHealthBadgeVariant(pOauth.health)
+                          : ready
+                            ? 'success'
+                            : p.enabled
+                              ? 'warning'
+                              : 'secondary'
+                      }
+                    >
+                      {pOauth?.authenticated
+                        ? pOauth.health === 'expired'
+                          ? 'Expired'
+                          : 'OAuth'
+                        : ready
+                          ? tr === 'copilot_sdk'
+                            ? 'SDK'
+                            : tr === 'cli_headless'
+                              ? 'CLI'
+                              : 'Ready'
+                          : p.enabled
+                            ? 'Needs Key'
+                            : 'Off'}
                     </Badge>
                   </div>
                   <div className="flex flex-wrap gap-1">
@@ -518,6 +819,270 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   </div>
                 )}
 
+                {/* OAuth Login & Auto-Refresh Panel for Claude Code CLI, Codex CLI, GitHub Copilot CLI, Antigravity CLI */}
+                {supportsCliOAuth && (
+                  <div className="flex flex-col gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <Lock className="h-3.5 w-3.5 text-emerald-400" />
+                        <span className="font-semibold text-foreground">OAuth Login &amp; Auto-Refresh</span>
+                        <Badge variant={oauthHealthBadgeVariant(selectedOAuthStatus?.health)}>
+                          {oauthHealthLabel(selectedOAuthStatus?.health)}
+                        </Badge>
+                        {selectedOAuthStatus?.authenticated && (
+                          <Badge variant="secondary" className="font-mono text-[10px]">
+                            {formatExpiryCountdown(selectedOAuthStatus.expiresInSec)}
+                          </Badge>
+                        )}
+                        {selectedOAuthStatus?.accountLabel && (
+                          <Badge variant="info" className="text-[10px]">
+                            {selectedOAuthStatus.accountLabel}
+                          </Badge>
+                        )}
+                      </div>
+
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <Switch
+                          checked={selectedOAuthStatus?.autoRefreshEnabled ?? true}
+                          disabled={oauthActionBusy === `toggle:${selectedProvider.providerId}`}
+                          onCheckedChange={(checked) =>
+                            void handleToggleAutoRefresh(selectedProvider.providerId, checked)
+                          }
+                          aria-label="Auto-Refresh OAuth Token"
+                        />
+                        <span className="font-medium text-foreground">Auto-Refresh</span>
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                      <span>
+                        Background keeper checks every{' '}
+                        {Math.round((oauthStatus?.autoRefreshIntervalSec ?? 600) / 60)}m + pre-call refresh &amp;
+                        auto-retry on expiry.
+                      </span>
+                      {selectedOAuthStatus?.lastRefreshAt && (
+                        <span className="font-mono text-[10px]">
+                          Last refresh: {selectedOAuthStatus.lastRefreshAt.slice(0, 19).replace('T', ' ')}Z
+                        </span>
+                      )}
+                    </div>
+
+                    {selectedOAuthStatus?.lastError && (
+                      <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10.5px] text-amber-300">
+                        Last OAuth notice: {selectedOAuthStatus.lastError}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="default"
+                        disabled={oauthActionBusy === `start:${selectedProvider.providerId}`}
+                        onClick={() => void handleStartOAuth(selectedProvider.providerId, 'login')}
+                      >
+                        {oauthActionBusy === `start:${selectedProvider.providerId}` ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <LogIn className="h-3 w-3" />
+                        )}
+                        Sign In with OAuth
+                      </Button>
+
+                      {selectedProvider.providerId === 'claude_code_cli' && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={oauthActionBusy === `start:${selectedProvider.providerId}`}
+                          onClick={() => void handleStartOAuth('claude_code_cli', 'setup_token')}
+                          title="Run claude setup-token for a 1-year CLAUDE_CODE_OAUTH_TOKEN"
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          1-Year Setup Token
+                        </Button>
+                      )}
+
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={oauthActionBusy === `refresh:${selectedProvider.providerId}`}
+                        onClick={() => void handleRefreshOAuth(selectedProvider.providerId)}
+                      >
+                        <RefreshCw
+                          className={cn(
+                            'h-3 w-3',
+                            oauthActionBusy === `refresh:${selectedProvider.providerId}` && 'animate-spin'
+                          )}
+                        />
+                        Refresh Token Now
+                      </Button>
+
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setShowTokenPasteDrawer((v) => !v)}
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        Paste OAuth / Setup Token
+                      </Button>
+
+                      {selectedOAuthStatus?.authenticated && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={oauthActionBusy === `logout:${selectedProvider.providerId}`}
+                          onClick={() => void handleLogoutOAuth(selectedProvider.providerId)}
+                        >
+                          <LogOut className="h-3 w-3" />
+                          Sign Out
+                        </Button>
+                      )}
+                    </div>
+
+                    {/* Interactive OAuth Device-Code / Callback Flow Box */}
+                    {selectedFlowForProvider && (
+                      <div className="flex flex-col gap-2 rounded-md border border-sky-500/40 bg-background/80 p-2.5 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 font-medium text-foreground">
+                            {selectedFlowForProvider.state === 'awaiting_user' ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+                            ) : selectedFlowForProvider.state === 'completed' ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                              <XCircle className="h-3.5 w-3.5 text-amber-400" />
+                            )}
+                            <span>{selectedFlowForProvider.message}</span>
+                          </div>
+                          {selectedFlowForProvider.state === 'awaiting_user' ? (
+                            <Button type="button" size="xs" variant="ghost" onClick={() => void handleCancelOAuth()}>
+                              Cancel
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => setActiveOAuthFlow(null)}
+                            >
+                              Dismiss
+                            </Button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {selectedFlowForProvider.verificationUrl && (
+                            <a
+                              href={selectedFlowForProvider.verificationUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/30"
+                            >
+                              Open Verification URL <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+
+                          {selectedFlowForProvider.userCode && (
+                            <div className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/60 px-2.5 py-1">
+                              <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Code:</span>
+                              <span className="font-mono text-xs font-bold tracking-widest text-foreground">
+                                {selectedFlowForProvider.userCode}
+                              </span>
+                              <Button
+                                type="button"
+                                size="iconXs"
+                                variant="ghost"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(selectedFlowForProvider.userCode || '');
+                                  setCopiedCode(true);
+                                  window.setTimeout(() => setCopiedCode(false), 1800);
+                                }}
+                                title="Copy device code"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </Button>
+                              {copiedCode && <span className="text-[10px] text-emerald-400">Copied</span>}
+                            </div>
+                          )}
+                        </div>
+
+                        {selectedFlowForProvider.needsCodePaste &&
+                          selectedFlowForProvider.state === 'awaiting_user' && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Input
+                                value={oauthCallbackCode}
+                                placeholder="Paste authorization code from browser callback…"
+                                onChange={(e) => setOauthCallbackCode(e.target.value)}
+                                className="flex-1"
+                              />
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="default"
+                                disabled={!oauthCallbackCode.trim() || oauthActionBusy === 'submit-code'}
+                                onClick={() => void handleSubmitOAuthCode()}
+                              >
+                                Submit Code
+                              </Button>
+                            </div>
+                          )}
+
+                        {selectedFlowForProvider.logTail && (
+                          <pre className="max-h-24 overflow-auto rounded bg-muted/40 p-1.5 font-mono text-[10px] text-muted-foreground whitespace-pre-wrap">
+                            {selectedFlowForProvider.logTail}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Collapsible Vault Token Paste Drawer */}
+                    {showTokenPasteDrawer && (
+                      <div className="flex flex-col gap-2 rounded-md border border-border/80 bg-background/80 p-2 text-[11px]">
+                        <div className="text-[10.5px] text-muted-foreground">
+                          Store a long-lived setup/OAuth token (e.g.{' '}
+                          <code className="font-mono">CLAUDE_CODE_OAUTH_TOKEN</code>,{' '}
+                          <code className="font-mono">gho_...</code>, or OpenAI key) encrypted at rest with
+                          AES-256-GCM on the server.
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_180px_auto]">
+                          <Input
+                            type="password"
+                            value={pasteTokenValue}
+                            placeholder="Paste OAuth or setup token…"
+                            onChange={(e) => setPasteTokenValue(e.target.value)}
+                          />
+                          <Input
+                            value={pasteTokenLabel}
+                            placeholder="Account label (optional)"
+                            onChange={(e) => setPasteTokenLabel(e.target.value)}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            disabled={!pasteTokenValue.trim() || oauthActionBusy === `save:${selectedProvider.providerId}`}
+                            onClick={() => void handleSaveVaultToken(selectedProvider.providerId)}
+                          >
+                            Save Encrypted
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {oauthFeedback[selectedProvider.providerId] && (
+                      <Badge
+                        variant={oauthFeedback[selectedProvider.providerId].ok ? 'success' : 'warning'}
+                        className="w-fit max-w-full whitespace-normal py-0.5 text-[10.5px]"
+                      >
+                        {oauthFeedback[selectedProvider.providerId].message}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+
                 {/* Headless CLI status & config strip */}
                 {isHeadlessRunner && (
                   <div className="flex flex-col gap-2 rounded-md border border-sky-500/30 bg-sky-500/8 px-2.5 py-2">
@@ -526,12 +1091,15 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                         <Terminal className="h-3.5 w-3.5 text-sky-400" />
                         {selectedTransport === 'copilot_sdk'
                           ? 'Programmatic @github/copilot-sdk (auto-falls back to headless copilot CLI)'
-                          : `Headless CLI Mode (${selectedProvider.cliBinary || selectedMeta.defaultCliBinary} -p --output-format json)`}
+                          : selectedProvider.providerId === 'codex_cli'
+                            ? `Headless Codex CLI (${selectedProvider.cliBinary || 'codex'} exec --json)`
+                            : `Headless CLI Mode (${selectedProvider.cliBinary || selectedMeta.defaultCliBinary} -p --output-format json)`}
                       </span>
                       {selectedCliEntry && (
                         <Badge
                           variant={
-                            selectedCliEntry.installed || (selectedTransport === 'copilot_sdk' && selectedCliEntry.sdkInstalled)
+                            selectedCliEntry.installed ||
+                            (selectedTransport === 'copilot_sdk' && selectedCliEntry.sdkInstalled)
                               ? 'success'
                               : 'warning'
                           }
@@ -544,11 +1112,13 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                         </Badge>
                       )}
                     </div>
-                    {selectedCliEntry && !selectedCliEntry.installed && !(selectedTransport === 'copilot_sdk' && selectedCliEntry.sdkInstalled) && (
-                      <div className="font-mono text-[10px] text-amber-300">
-                        Install on host/container: {selectedCliEntry.installHint}
-                      </div>
-                    )}
+                    {selectedCliEntry &&
+                      !selectedCliEntry.installed &&
+                      !(selectedTransport === 'copilot_sdk' && selectedCliEntry.sdkInstalled) && (
+                        <div className="font-mono text-[10px] text-amber-300">
+                          Install on host/container: {selectedCliEntry.installHint}
+                        </div>
+                      )}
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <div className="flex flex-col gap-1">
                         <Label>CLI Binary</Label>
@@ -584,9 +1154,11 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                           placeholder={
                             selectedProvider.providerId === 'claude_code_cli'
                               ? '--bare --max-turns 3'
-                              : selectedProvider.providerId === 'github_copilot'
-                                ? '--assisted-approval'
-                                : '--mode auto'
+                              : selectedProvider.providerId === 'codex_cli'
+                                ? '--sandbox read-only'
+                                : selectedProvider.providerId === 'github_copilot'
+                                  ? '--assisted-approval'
+                                  : '--mode auto'
                           }
                           onChange={(e) =>
                             updateProvider(selectedProvider.id, (prev) => ({ ...prev, cliArgs: e.target.value }))
@@ -631,7 +1203,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
                     <Label>
-                      {isHeadlessRunner ? 'Auth Token Override (Optional)' : `API Key ${selectedMeta.requiresApiKey ? '*' : '(Optional)'}`}
+                      {isHeadlessRunner
+                        ? 'Auth Token Override (Optional)'
+                        : `API Key ${selectedMeta.requiresApiKey ? '*' : '(Optional)'}`}
                     </Label>
                     <div className="flex items-center gap-1">
                       <Input
@@ -717,7 +1291,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   </div>
                 </div>
 
-                {/* Live Model Search (when many models synced) + Universal Custom Model ID input */}
+                {/* Live Model Search + Universal Custom Model ID input */}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
                     <Label>Custom Model ID Override (Any Frontier / Preview ID)</Label>
@@ -808,7 +1382,162 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
         </div>
       </TabsContent>
 
-      {/* ================= SUB-TAB 2: THRESHOLDS & CAPS ================= */}
+      {/* ================= SUB-TAB 2: VENDORED AI ASSISTANT SKILLS REPO ================= */}
+      <TabsContent value="skills" className="mt-0 flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/8 px-3 py-2 text-[11px]">
+          <div className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span>
+                Audited · Pinned Commit{' '}
+                <code className="font-mono text-emerald-300">
+                  {skillsData?.provenance?.pinnedCommit?.slice(0, 8) || '6b4e565a'}
+                </code>{' '}
+                · Auto-Update Disabled (Frozen Local Snapshot)
+              </span>
+            </div>
+            <div className="text-[10.5px] text-muted-foreground">
+              {skillsData?.provenance?.sourceRepo || 'https://github.com/0x0funky/agent-sprite-forge'} (
+              {skillsData?.provenance?.license || 'MIT'}) &middot;{' '}
+              {skillsData?.provenance?.securityAudit?.promptOverrideFindings ?? 0} prompt injections &middot;{' '}
+              {skillsData?.provenance?.securityAudit?.secretExfilFindings ?? 0} secret exfil &middot;{' '}
+              {skillsData?.provenance?.securityAudit?.evalExecOsSystemShellTrueFindings ?? 0} eval/exec/shell &middot;
+              exposed via <code className="font-mono">.agents/skills/</code>,{' '}
+              <code className="font-mono">/api/ai/skills</code> &amp; MCP (<code className="font-mono">list_skills</code>
+              /<code className="font-mono">get_skill</code>)
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={loadingSkills}
+            onClick={() => void loadSkillsRepo()}
+          >
+            <RefreshCw className={cn('h-3 w-3', loadingSkills && 'animate-spin')} />
+            Reload Local Index
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-[250px_1fr]">
+          <div className="flex flex-col gap-1.5">
+            {(skillsData?.skills ?? []).map((skill) => {
+              const active = selectedSkillName === skill.name;
+              return (
+                <div
+                  key={skill.name}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedSkillName(skill.name)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedSkillName(skill.name);
+                    }
+                  }}
+                  className={cn(
+                    'flex cursor-pointer flex-col gap-1 rounded-lg border p-2 text-left transition-colors',
+                    active
+                      ? 'border-emerald-500/60 bg-emerald-500/10'
+                      : 'border-border/80 bg-background/60 hover:bg-accent/40'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="truncate font-mono text-xs font-semibold text-foreground">{skill.name}</span>
+                    <Badge variant="success">Pinned</Badge>
+                  </div>
+                  <p className="line-clamp-2 text-[10.5px] leading-snug text-muted-foreground">{skill.description}</p>
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    <Badge variant="secondary">{skill.scriptsCount} scripts</Badge>
+                    <Badge variant="secondary">{skill.referencesCount} refs</Badge>
+                    {skill.treeSha256 && (
+                      <Badge variant="info" className="font-mono text-[9.5px]">
+                        sha256:{skill.treeSha256.slice(0, 8)}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {!loadingSkills && (skillsData?.skills.length ?? 0) === 0 && (
+              <div className="rounded-lg border border-border/80 p-3 text-xs text-muted-foreground">
+                No local vendored skills found in <code className="font-mono">.agents/skills/</code>.
+              </div>
+            )}
+          </div>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-xs">
+                  {selectedSkillDetail ? selectedSkillDetail.skillPath : 'Select a skill to inspect'}
+                </span>
+                {selectedSkillDetail && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Badge variant="success">autoUpdate: false</Badge>
+                    <Badge variant="secondary">{selectedSkillDetail.files} files</Badge>
+                    <Badge variant="purple">{selectedSkillDetail.license}</Badge>
+                  </div>
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="gap-2.5">
+              {loadingSkillDetail ? (
+                <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading local SKILL.md…
+                </div>
+              ) : selectedSkillDetail ? (
+                <>
+                  {selectedSkillDetail.scripts.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <Label>Bundled Scripts ({selectedSkillDetail.scripts.length})</Label>
+                      <div className="flex flex-wrap gap-1">
+                        {selectedSkillDetail.scripts.slice(0, 20).map((s) => (
+                          <Badge key={s} variant="secondary" className="font-mono text-[10px]">
+                            {s}
+                          </Badge>
+                        ))}
+                        {selectedSkillDetail.scripts.length > 20 && (
+                          <Badge variant="info">+{selectedSkillDetail.scripts.length - 20} more</Badge>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedSkillDetail.references.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <Label>References ({selectedSkillDetail.references.length})</Label>
+                      <div className="flex flex-wrap gap-1">
+                        {selectedSkillDetail.references.slice(0, 16).map((r) => (
+                          <Badge key={r} variant="info" className="font-mono text-[10px]">
+                            {r}
+                          </Badge>
+                        ))}
+                        {selectedSkillDetail.references.length > 16 && (
+                          <Badge variant="secondary">+{selectedSkillDetail.references.length - 16} more</Badge>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1">
+                    <Label>SKILL.md Instructions (Local Audited Snapshot)</Label>
+                    <pre className="max-h-[340px] overflow-auto rounded-md border border-border/80 bg-background/80 p-2.5 font-mono text-[10.5px] leading-relaxed text-foreground/90 whitespace-pre-wrap">
+                      {selectedSkillDetail.skillMd}
+                    </pre>
+                  </div>
+                </>
+              ) : (
+                <div className="py-6 text-xs text-muted-foreground">
+                  Select any skill on the left to inspect its local SKILL.md instructions, scripts, and SHA-256 digest.
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </TabsContent>
+
+      {/* ================= SUB-TAB 3: THRESHOLDS & CAPS ================= */}
       <TabsContent value="thresholds" className="mt-0 flex flex-col gap-2.5">
         {/* Global Caps */}
         <Card>
@@ -991,7 +1720,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
           <CardHeader>
             <CardTitle>
               <span>Per-Model Threshold Caps</span>
-              <Badge variant="purple">Protect expensive models (e.g. Opus 4)</Badge>
+              <Badge variant="purple">Protect expensive frontier models</Badge>
             </CardTitle>
           </CardHeader>
           <CardContent className="gap-2">
@@ -1067,7 +1796,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
         </Card>
       </TabsContent>
 
-      {/* ================= SUB-TAB 3: LIVE TOKEN USAGE LOG ================= */}
+      {/* ================= SUB-TAB 4: LIVE TOKEN USAGE LOG ================= */}
       <TabsContent value="usage" className="mt-0 flex flex-col gap-2.5">
         {/* KPI Summary Grid */}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">

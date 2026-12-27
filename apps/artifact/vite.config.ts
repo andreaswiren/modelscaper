@@ -867,7 +867,29 @@ function modelscaperServerPlugin(): Plugin {
           }
         }
 
-        // 3a. Headless CLI & Copilot SDK runner + Live Model Catalog Sync
+        // 3a. Frozen Vendored AI Skills & CLI OAuth / Auto-Refresh + Headless CLI / SDK + Live Models
+        if (pathname.startsWith('/api/ai/skills') || pathname.startsWith('/api/ai/oauth')) {
+          const authService = await getAuthService();
+          const gatewayPath = path.resolve(__dirname, 'auth/aiGateway.mjs');
+          const mod = (await import(gatewayPath)) as {
+            handleAiOAuthAndSkillsRequest: (
+              r: IncomingMessage,
+              s: ServerResponse,
+              ctx: Record<string, unknown>
+            ) => Promise<boolean>;
+          };
+          const handled = await mod.handleAiOAuthAndSkillsRequest(req, res, {
+            pathname,
+            authService,
+            readJsonBody,
+            sendJson,
+            recordTelemetry: (opts: Record<string, unknown>) =>
+              recordProxyTelemetry(authService, opts as Parameters<typeof recordProxyTelemetry>[1]),
+            repoRoot
+          });
+          if (handled) return;
+        }
+
         if (pathname === '/api/ai/cli/status' && req.method === 'GET') {
           const authService = await getAuthService();
           const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });

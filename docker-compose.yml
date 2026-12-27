@@ -28,11 +28,14 @@ services:
       TRIPO3D_API_KEY: ${TRIPO3D_API_KEY:-}
       TRIPO3D_BASE_URL: ${TRIPO3D_BASE_URL:-https://openapi.tripo3d.ai/v3}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       COPILOT_GITHUB_TOKEN: ${COPILOT_GITHUB_TOKEN:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       CLAUDE_CONFIG_DIR: /data/cli/claude
+      CODEX_HOME: /data/cli/codex
       COPILOT_HOME: /data/cli/copilot
+      AGY_HOME: /data/cli/agy
       COPILOT_AUTO_UPDATE: "false"
     volumes:
       - modelscaper_data:/data

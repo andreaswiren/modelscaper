@@ -9,7 +9,9 @@ import { createAuthService } from './auth/routes.mjs';
 import {
   getHeadlessCliStatus,
   runHeadlessCliChat,
-  fetchLiveModelsForProvider
+  fetchLiveModelsForProvider,
+  handleAiOAuthAndSkillsRequest,
+  startCliOAuthAutoRefreshLoop
 } from './auth/aiGateway.mjs';
 import {
   SCULTA_GEAR_RECIPES,
@@ -846,7 +848,20 @@ async function handleRequest(req, res) {
     }
   }
 
-  // Headless CLI & Copilot SDK runner status (Claude Code CLI, GitHub Copilot CLI/SDK, Google Antigravity CLI)
+  // Frozen Vendored AI Skills Repo & CLI OAuth / Auto-Refresh
+  if (pathname.startsWith('/api/ai/skills') || pathname.startsWith('/api/ai/oauth')) {
+    const handled = await handleAiOAuthAndSkillsRequest(req, res, {
+      pathname,
+      authService,
+      readJsonBody,
+      sendJson,
+      recordTelemetry: recordProxyTelemetry,
+      repoRoot: REPO_ROOT
+    });
+    if (handled) return;
+  }
+
+  // Headless CLI & Copilot SDK runner status (Claude Code CLI, Codex CLI, GitHub Copilot CLI/SDK, Google Antigravity CLI)
   if (pathname === '/api/ai/cli/status' && req.method === 'GET') {
     const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
     if (!auth) return;
@@ -1368,6 +1383,18 @@ const server = http.createServer((req, res) => {
   });
 });
 
+const stopOAuthRefreshLoop = startCliOAuthAutoRefreshLoop({
+  onRefreshError(providerId, message) {
+    authService.telemetry.emitStudioEvent({
+      eventType: 'api_error',
+      category: 'ai',
+      severity: 'warning',
+      title: `CLI OAuth Auto-Refresh Needs Attention (${providerId})`,
+      message: `${message} — Open Settings → AI LLMs & Token Ledger to refresh or re-sign in.`
+    });
+  }
+});
+
 server.listen(PORT, HOST, () => {
   console.log(`[modelscaper-studio] listening on http://${HOST}:${PORT} (node ${process.version}, public: ${PUBLIC_URL})`);
 });
@@ -1375,6 +1402,7 @@ server.listen(PORT, HOST, () => {
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     console.log(`[modelscaper-studio] received ${signal}, closing gracefully...`);
+    stopOAuthRefreshLoop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   });

@@ -75,13 +75,37 @@ Mounted under `http://localhost:5173/api/providers/tripo3d`:
 - `GET /api/providers/tripo3d/tasks/:taskId` — Poll job status; automatically caches finished GLB to `public/generated/:taskId.glb` and returns `localGlbUrl`
 - `GET /api/providers/tripo3d/asset/:filename` — Download cached `.glb` or `.json` artifact
 
-## MCP Tool Catalog (33 Tools)
+### Headless CLI OAuth Login & Auto-Refresh Endpoints (Auth Protected)
+- `GET /api/ai/cli/status` — Inspect installed headless CLI binaries (`claude`, `codex`, `copilot`, `agy`), `@github/copilot-sdk`, and live OAuth session health
+- `GET /api/ai/oauth/status` — Detailed OAuth status, expiry countdown, refresh token availability, and auto-refresh toggle for Claude Code CLI, OpenAI Codex CLI, GitHub Copilot CLI, and Google Antigravity CLI
+- `POST /api/ai/oauth/start` — Start interactive OAuth/device-code flow (`{ "providerId": "claude_code_cli" | "codex_cli" | "github_copilot" | "antigravity_cli", "mode"?: "login" | "setup_token" }`)
+- `GET /api/ai/oauth/flow/:flowId` — Poll active OAuth device-code flow (`verificationUrl`, `userCode`, `needsCodePaste`, `state`)
+- `POST /api/ai/oauth/submit-code` — Submit pasted OAuth callback code (for headless Claude Code login)
+- `POST /api/ai/oauth/refresh` — Trigger immediate serialized token refresh (`{ "providerId": "..." }`)
+- `POST /api/ai/oauth/save-token` — Store a setup/OAuth token (e.g. `CLAUDE_CODE_OAUTH_TOKEN`, `gho_...`) encrypted with AES-256-GCM in the server vault
+- `POST /api/ai/oauth/settings` — Toggle background 10-minute auto-refresh per provider (`{ "providerId": "...", "autoRefreshEnabled": true }`)
+- `POST /api/ai/oauth/logout` — Revoke local CLI OAuth credentials and clear vault entry
 
-### Multi-Agent Critique & Governance (Start Here)
+### Vendored AI Assistant Skills Repo (`.agents/skills/` — Frozen & Audited)
+- `GET /api/ai/skills` — List all local audited skills, SHA-256 tree digests, security scan record, and `autoUpdate: false` policy
+- `GET /api/ai/skills/:name` — Fetch full `SKILL.md`, script list, reference list, and provenance for a specific skill
+- **Included Agent Sprite Forge Skills (`0x0funky/agent-sprite-forge`, MIT, pinned commit `6b4e565a`, `autoUpdate: false`)**:
+  - `codeart2d` — Deterministic procedural 2D pixel/vector code-art generator
+  - `generate2dmap` — 2D tilemaps, autotiles, biome worlds, and top-down RPG level sheets
+  - `generate2dmedia` — 2D game banners, UI frames, portraits, and title art
+  - `generate2dsprite` — Multi-pose, multi-direction 2D character & enemy sprite sheets
+  - `video2dsprite` — Video/turntable-to-sprite-sheet extraction, keying, and frame packing
+- **Supply-Chain Security Policy**: Auto-updating from GitHub is **permanently disabled** (`autoUpdate: false`) to protect against upstream prompt-injection attacks. All 239 vendored files passed static prompt-injection & exfiltration audit (`0` findings; see `.agents/skills/SECURITY_AUDIT.md` & `.agents/skills/PROVENANCE.json`).
+
+## MCP Tool Catalog (35 Tools)
+
+### Multi-Agent Critique, Skills & Governance (Start Here)
 - `get_llms_guide` — Returns this `llms.txt` specification for instant agent onboarding.
+- `list_skills` — Lists all audited, SHA-256 pinned local AI assistant skills in `.agents/skills/` (`autoUpdate: false`).
+- `get_skill` — Returns the full `SKILL.md`, bundled scripts, references, and provenance for a vendored skill (`{ "name": "generate2dsprite" }`).
 - `run_critique_workflow` — Executes a 1–4 round **Generate → Critique → Refine** loop with independent secondary-opinion critic personas (`Topology & QA Critic`, `Art Direction Critic`, `Game Rigging Critic`).
   - Args: `{ "prompt": string, "maxRounds"?: 1..4, "minApprovalScore"?: number, "critics"?: Array<{ id, specialty, providerId?, model?, enabled? }>, "generator"?: { providerId?, model? }, "engineProfile"?: EngineProfileId }`
-  - Works with live LLM API keys (Anthropic, OpenAI, GitHub Copilot, OpenRouter, Custom OpenAI-compatible) AND automatically falls back to deterministic offline QA critics when no API keys are configured.
+  - Works with live LLM API keys (Anthropic, OpenAI, GitHub Copilot, OpenRouter, Custom OpenAI-compatible), headless CLIs (`claude_code_cli`, `codex_cli`, `github_copilot`, `antigravity_cli`), AND automatically falls back to deterministic offline QA critics when no credentials are configured.
 - `get_token_usage` — Returns full token & cost telemetry (`tokensIn`, `tokensOut`, `cacheReadTokens`, `cacheWriteTokens`, `estimatedCostUsd`, breakdowns by provider/API key/model/role, active threshold policy, and recent call log).
 
 ### Asset Synthesis & Versioning
@@ -124,7 +148,7 @@ Mounted under `http://localhost:5173/api/providers/tripo3d`:
 ModelScaper encourages **cross-model second opinions** before shipping any asset:
 
 1. **Generator Agent** (`role: "generator"`) drafts or refines an `AssetSpec` JSON patch from the user prompt.
-2. **Secondary Opinion Critics** (`role: "critic"`) run in parallel, each assignable to a **different LLM provider, headless CLI, or model** (e.g., Generator on `claude_code_cli/claude-sonnet-5-6`, Topology/QA Critic on `openai/gpt-6.3-astra`, Art Direction Critic on `antigravity_cli/gemini-neon`, Game Rigging Critic on `github_copilot/openai/gpt-6.3-astra`):
+2. **Secondary Opinion Critics** (`role: "critic"`) run in parallel, each assignable to a **different LLM provider, headless CLI, or model** (e.g., Generator on `claude_code_cli/claude-sonnet-5-6`, Topology/QA Critic on `codex_cli/gpt-6.3-astra`, Art Direction Critic on `antigravity_cli/gemini-neon`, Game Rigging Critic on `github_copilot/openai/gpt-6.3-astra`):
    - **Topology & QA Critic** (`topology_qa`): enforces engine triangle caps, LOD detail level, scale in metres, and draw-call efficiency.
    - **Art Direction Critic** (`art_direction`): enforces look-specific shader parameters (`shadeSteps`, `outlineWidth`, `eyeScale`, `rimLight`), silhouette mass, and color contrast.
    - **Game Rigging Critic** (`game_rigging`): enforces `rigFamily` alignment, `jointLimitProfile` safety, weapon-to-hand-pose grip matching, and clip compatibility.
@@ -143,9 +167,10 @@ ModelScaper encourages **cross-model second opinions** before shipping any asset
 
 ## LLM Providers, Headless Agent CLIs & Token Threshold Governance
 
-Supported AI runners & providers in `@modelscaper/assistant` (plus live `/api/ai/models` catalog sync and custom model IDs):
-- `claude_code_cli` — Headless Claude Code CLI (`claude -p --output-format json`) using OAuth subscription or `ANTHROPIC_API_KEY` (`claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-haiku-4-5`)
-- `github_copilot` — Programmatic `@github/copilot-sdk` (JSON-RPC), Headless Copilot CLI (`copilot -p --output-format json`), or GitHub Models API (`openai/gpt-6.3-astra`, `anthropic/claude-sonnet-5-6`, `anthropic/claude-opus-5-6`, `google/gemini-3.8-flash`, `meta/llama-4-maverick` + 100+ live models)
+Supported AI runners & providers in `@modelscaper/assistant` (plus live `/api/ai/models` catalog sync, OAuth auto-refresh, and custom model IDs):
+- `claude_code_cli` — Headless Claude Code CLI (`claude -p --output-format json`) with OAuth login / 1-year `setup-token` & auto-refresh (`claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-haiku-4-5`)
+- `codex_cli` — Headless OpenAI Codex CLI (`codex exec --json --skip-git-repo-check`) with device-code OAuth & serialized single-use-safe auto-refresh (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna`, `o4-mini`)
+- `github_copilot` — Programmatic `@github/copilot-sdk` (JSON-RPC), Headless Copilot CLI (`copilot -p --output-format json`) with device-code OAuth & auto-refresh, or GitHub Models API (`openai/gpt-6.3-astra`, `anthropic/claude-sonnet-5-6`, `anthropic/claude-opus-5-6`, `google/gemini-3.8-flash`, `meta/llama-4-maverick` + 100+ live models)
 - `antigravity_cli` — Headless Google Antigravity CLI (`agy -p --output-format json --effort high`) (`gemini-neon`, `gemini-helium`, `gemini-carbon`, `gemini-hydrogen`, `gemini-argon`, `claude-sonnet-5-6`)
 - `anthropic` — Direct Anthropic Messages API (`claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-sonnet-4-6`, `claude-haiku-4-5`)
 - `openai` — Direct OpenAI API (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `o4-mini`)

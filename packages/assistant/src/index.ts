@@ -62,7 +62,9 @@ export const MCP_TOOL_CATALOG = [
   'export_package',
   'run_critique_workflow',
   'get_token_usage',
-  'get_llms_guide'
+  'get_llms_guide',
+  'list_skills',
+  'get_skill'
 ] as const;
 
 export type McpToolName = (typeof MCP_TOOL_CATALOG)[number];

@@ -135,9 +135,146 @@ const BUILTIN_CLIPS = [
   'quad_bite'
 ] as const;
 
-function resolveLlmsTxtPath(): string {
+function resolveRepoRoot(): string {
   const thisDir = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(thisDir, '../../artifact/public/llms.txt');
+  return path.resolve(thisDir, '../../..');
+}
+
+function resolveLlmsTxtPath(): string {
+  return path.resolve(resolveRepoRoot(), 'apps/artifact/public/llms.txt');
+}
+
+function resolveVendoredSkillsDir(): string {
+  const candidates = [
+    path.resolve(resolveRepoRoot(), '.agents/skills'),
+    path.resolve(process.cwd(), '.agents/skills')
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) return dir;
+  }
+  return candidates[0];
+}
+
+function readVendoredSkillsIndex(): {
+  skillsDir: string;
+  autoUpdate: false;
+  autoUpdatePolicy: string;
+  provenance: Record<string, unknown> | null;
+  skills: Array<{
+    name: string;
+    slug: string;
+    description: string;
+    sourceRepo: string;
+    license: string;
+    pinnedCommit: string | null;
+    autoUpdate: false;
+    audited: boolean;
+    files: number;
+    scriptsCount: number;
+    referencesCount: number;
+    treeSha256: string | null;
+    skillPath: string;
+  }>;
+} {
+  const skillsDir = resolveVendoredSkillsDir();
+  const provenancePath = path.join(skillsDir, 'PROVENANCE.json');
+  let provenance: Record<string, unknown> | null = null;
+  if (fs.existsSync(provenancePath)) {
+    try {
+      provenance = JSON.parse(fs.readFileSync(provenancePath, 'utf8')) as Record<string, unknown>;
+    } catch {
+      provenance = null;
+    }
+  }
+  const provSkills = Array.isArray(provenance?.skills)
+    ? (provenance.skills as Array<Record<string, unknown>>)
+    : [];
+  const provMap = new Map<string, Record<string, unknown>>();
+  for (const entry of provSkills) {
+    if (typeof entry.name === 'string') provMap.set(entry.name, entry);
+  }
+
+  const skills: Array<{
+    name: string;
+    slug: string;
+    description: string;
+    sourceRepo: string;
+    license: string;
+    pinnedCommit: string | null;
+    autoUpdate: false;
+    audited: boolean;
+    files: number;
+    scriptsCount: number;
+    referencesCount: number;
+    treeSha256: string | null;
+    skillPath: string;
+  }> = [];
+
+  if (fs.existsSync(skillsDir)) {
+    for (const dirent of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+      if (!dirent.isDirectory() || dirent.name.startsWith('.')) continue;
+      const skillDir = path.join(skillsDir, dirent.name);
+      const skillMdPath = path.join(skillDir, 'SKILL.md');
+      if (!fs.existsSync(skillMdPath)) continue;
+      const raw = fs.readFileSync(skillMdPath, 'utf8');
+      const descMatch = raw.match(/^description:\s*(.+)$/m);
+      const pEntry = provMap.get(dirent.name);
+      const scriptsDir = path.join(skillDir, 'scripts');
+      const refsDir = path.join(skillDir, 'references');
+      const scriptsCount = fs.existsSync(scriptsDir)
+        ? fs.readdirSync(scriptsDir).filter((f) => !f.startsWith('.')).length
+        : 0;
+      const referencesCount = fs.existsSync(refsDir)
+        ? fs.readdirSync(refsDir).filter((f) => !f.startsWith('.')).length
+        : 0;
+      skills.push({
+        name: dirent.name,
+        slug: dirent.name,
+        description: descMatch ? descMatch[1].replace(/^['"]|['"]$/g, '').trim() : `Vendored local skill "${dirent.name}"`,
+        sourceRepo: String(provenance?.sourceRepo ?? 'local'),
+        license: String(provenance?.license ?? 'MIT'),
+        pinnedCommit: typeof provenance?.pinnedCommit === 'string' ? provenance.pinnedCommit : null,
+        autoUpdate: false,
+        audited: Boolean(provenance?.securityAudit),
+        files: typeof pEntry?.files === 'number' ? pEntry.files : scriptsCount + referencesCount + 1,
+        scriptsCount,
+        referencesCount,
+        treeSha256: typeof pEntry?.treeSha256 === 'string' ? pEntry.treeSha256 : null,
+        skillPath: `.agents/skills/${dirent.name}/SKILL.md`
+      });
+    }
+  }
+
+  skills.sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    skillsDir: '.agents/skills',
+    autoUpdate: false,
+    autoUpdatePolicy:
+      'Disabled permanently to prevent upstream prompt-injection supply-chain attacks. Skills are frozen, audited local snapshots.',
+    provenance,
+    skills
+  };
+}
+
+function readVendoredSkillDetail(rawName: string) {
+  const name = rawName.trim();
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name)) return null;
+  const index = readVendoredSkillsIndex();
+  const summary = index.skills.find((s) => s.name === name);
+  if (!summary) return null;
+  const skillsDir = resolveVendoredSkillsDir();
+  const skillDir = path.resolve(skillsDir, name);
+  if (!skillDir.startsWith(path.resolve(skillsDir) + path.sep)) return null;
+  const skillMdPath = path.join(skillDir, 'SKILL.md');
+  if (!fs.existsSync(skillMdPath)) return null;
+  const scriptsDir = path.join(skillDir, 'scripts');
+  const refsDir = path.join(skillDir, 'references');
+  return {
+    ...summary,
+    scripts: fs.existsSync(scriptsDir) ? fs.readdirSync(scriptsDir).filter((f) => !f.startsWith('.')).sort() : [],
+    references: fs.existsSync(refsDir) ? fs.readdirSync(refsDir).filter((f) => !f.startsWith('.')).sort() : [],
+    skillMd: fs.readFileSync(skillMdPath, 'utf8')
+  };
 }
 
 function readLlmsGuideText(): string {
@@ -153,8 +290,8 @@ function readLlmsGuideText(): string {
   return [
     '# ModelScaper Studio',
     '',
-    'MCP Server exposing 33 3D asset creation, rigging, animation, QA, multi-agent critique, and export tools.',
-    'Call `tools/list` to inspect tool schemas, `run_critique_workflow` to execute multi-agent critique loops, and `get_token_usage` to inspect token budgets.'
+    'MCP Server exposing 35 3D asset creation, rigging, animation, QA, multi-agent critique, vendored 2D sprite skills, and export tools.',
+    'Call `tools/list` to inspect tool schemas, `list_skills` to browse audited local skills, `run_critique_workflow` to execute multi-agent critique loops, and `get_token_usage` to inspect token budgets.'
   ].join('\n');
 }
 
@@ -165,6 +302,11 @@ function hydrateProvidersFromEnv(): LlmProviderKeyConfig[] {
       key: process.env.ANTHROPIC_API_KEY,
       model: process.env.CLAUDE_CODE_MODEL,
       cliBinary: process.env.CLAUDE_CLI_BIN || 'claude'
+    },
+    codex_cli: {
+      key: process.env.OPENAI_API_KEY,
+      model: process.env.CODEX_MODEL,
+      cliBinary: process.env.CODEX_CLI_BIN || 'codex'
     },
     github_copilot: {
       key: process.env.COPILOT_GITHUB_TOKEN || process.env.GITHUB_COPILOT_TOKEN || process.env.GITHUB_TOKEN,
@@ -235,7 +377,7 @@ function buildToolSchemas(): McpToolSchema[] {
   const specific: Partial<Record<McpToolName, Omit<McpToolSchema, 'name'>>> = {
     run_critique_workflow: {
       description:
-        'Execute a 1–4 round multi-agent Generate -> Critique -> Refine improvement loop using independent secondary-opinion critic personas (Topology & QA, Art Direction, Game Rigging). Works with live LLM API keys, headless CLIs (claude, copilot, agy), Copilot SDK, or deterministic offline QA fallback.',
+        'Execute a 1–4 round multi-agent Generate -> Critique -> Refine improvement loop using independent secondary-opinion critic personas (Topology & QA, Art Direction, Game Rigging). Works with live LLM API keys, headless CLIs (claude, codex, copilot, agy), Copilot SDK, or deterministic offline QA fallback.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -254,6 +396,7 @@ function buildToolSchemas(): McpToolSchema[] {
                 type: 'string',
                 enum: [
                   'claude_code_cli',
+                  'codex_cli',
                   'github_copilot',
                   'antigravity_cli',
                   'anthropic',
@@ -300,8 +443,27 @@ function buildToolSchemas(): McpToolSchema[] {
       }
     },
     get_llms_guide: {
-      description: 'Read ModelScaper llms.txt specification covering REST API, MCP tools, AssetSpec schema, and quality gates.',
+      description: 'Read ModelScaper llms.txt specification covering REST API, MCP tools, vendored skills, AssetSpec schema, and quality gates.',
       inputSchema: { type: 'object', properties: {} }
+    },
+    list_skills: {
+      description:
+        'List all audited, SHA-256 pinned local AI assistant skills vendored under .agents/skills/ (including Agent Sprite Forge 2D sprite/map/media skills). Auto-update is permanently disabled (autoUpdate: false) to prevent upstream prompt injection.',
+      inputSchema: { type: 'object', properties: {} }
+    },
+    get_skill: {
+      description:
+        'Read the full SKILL.md instructions, bundled script list, reference list, and SHA-256 provenance of a vendored local AI assistant skill by name (e.g. codeart2d, generate2dmap, generate2dmedia, generate2dsprite, video2dsprite).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Exact vendored skill directory name (e.g. generate2dsprite).'
+          }
+        },
+        required: ['name']
+      }
     },
     create_asset: {
       description: 'Create or switch the active AssetSpec category, name, style look, seed, and engine profile.',
@@ -528,6 +690,27 @@ export class ModelScaperMcpServer {
     switch (name) {
       case 'get_llms_guide':
         return ok(readLlmsGuideText());
+
+      case 'list_skills':
+        return ok(readVendoredSkillsIndex());
+
+      case 'get_skill': {
+        const skillName = String(args.name ?? '').trim();
+        if (!skillName) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'Missing required argument: name (e.g. "generate2dsprite")' }]
+          };
+        }
+        const detail = readVendoredSkillDetail(skillName);
+        if (!detail) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: `Vendored skill not found or invalid name: "${skillName}"` }]
+          };
+        }
+        return ok(detail);
+      }
 
       case 'get_token_usage': {
         const limit = typeof args.limit === 'number' ? args.limit : 50;
@@ -1021,6 +1204,12 @@ export class ModelScaperMcpServer {
                   name: 'Token Usage Ledger Summary',
                   mimeType: 'application/json',
                   description: 'Live token counts, estimated USD costs, and threshold caps.'
+                },
+                {
+                  uri: 'modelscaper://skills/index',
+                  name: 'Vendored AI Assistant Skills Index (Frozen, Audited)',
+                  mimeType: 'application/json',
+                  description: 'Local SHA-256 pinned skills under .agents/skills/ with autoUpdate: false.'
                 }
               ]
             }
@@ -1060,6 +1249,21 @@ export class ModelScaperMcpServer {
                       null,
                       2
                     )
+                  }
+                ]
+              }
+            };
+          }
+          if (uri === 'modelscaper://skills/index') {
+            return {
+              jsonrpc: '2.0',
+              id,
+              result: {
+                contents: [
+                  {
+                    uri,
+                    mimeType: 'application/json',
+                    text: JSON.stringify(readVendoredSkillsIndex(), null, 2)
                   }
                 ]
               }

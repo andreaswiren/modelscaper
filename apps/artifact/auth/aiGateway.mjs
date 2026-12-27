@@ -4,6 +4,23 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import {
+  buildCliChildEnv,
+  cancelCliOAuthFlow,
+  ensureFreshCliOAuth,
+  getAllCliOAuthStatus,
+  getCliOAuthFlow,
+  inspectSingleCliOAuthStatus,
+  logoutCliOAuth,
+  refreshCliOAuth,
+  saveCliOAuthToken,
+  setCliOAuthAutoRefresh,
+  startCliOAuthAutoRefreshLoop,
+  startCliOAuthFlow,
+  submitCliOAuthCode
+} from './cliOAuth.mjs';
+
+export { startCliOAuthAutoRefreshLoop };
 
 const execFileAsync = promisify(execFile);
 const requireFromHere = createRequire(import.meta.url);
@@ -112,35 +129,43 @@ export async function getHeadlessCliStatus(forceRefresh = false) {
   if (!forceRefresh && cachedCliStatus && now - cachedCliStatusAt < STATUS_CACHE_TTL_MS) {
     return cachedCliStatus;
   }
-  const home = os.homedir();
-  const [claude, copilot, agy, copilotSdk] = await Promise.all([
+  const [claude, codex, copilot, agy, copilotSdk, oauthClaude, oauthCodex, oauthCopilot, oauthAgy] = await Promise.all([
     probeBinaryVersion(process.env.CLAUDE_CLI_BIN || 'claude', ['--version']),
+    probeBinaryVersion(process.env.CODEX_CLI_BIN || 'codex', ['--version']),
     probeBinaryVersion(process.env.COPILOT_CLI_BIN || 'copilot', ['--version']),
     probeBinaryVersion(process.env.AGY_CLI_BIN || 'agy', ['--version']),
-    probeCopilotSdk()
+    probeCopilotSdk(),
+    inspectSingleCliOAuthStatus('claude_code_cli'),
+    inspectSingleCliOAuthStatus('codex_cli'),
+    inspectSingleCliOAuthStatus('github_copilot'),
+    inspectSingleCliOAuthStatus('antigravity_cli')
   ]);
 
   const status = {
     checkedAt: new Date().toISOString(),
     claude_code_cli: {
       ...claude,
-      hasAuthSession: dirExists(path.join(home, '.claude')) || Boolean(process.env.ANTHROPIC_API_KEY),
-      installHint: 'npm install -g @anthropic-ai/claude-code && claude login'
+      hasAuthSession: oauthClaude.authenticated,
+      oauth: oauthClaude,
+      installHint: 'npm install -g @anthropic-ai/claude-code && claude auth login'
+    },
+    codex_cli: {
+      ...codex,
+      hasAuthSession: oauthCodex.authenticated,
+      oauth: oauthCodex,
+      installHint: 'npm install -g @openai/codex && codex login --device-auth'
     },
     github_copilot: {
       ...copilot,
       sdkInstalled: copilotSdk.installed,
-      hasAuthSession:
-        dirExists(path.join(home, '.copilot')) ||
-        Boolean(process.env.COPILOT_GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN),
+      hasAuthSession: oauthCopilot.authenticated,
+      oauth: oauthCopilot,
       installHint: 'npm install -g @github/copilot && copilot login (or @github/copilot-sdk)'
     },
     antigravity_cli: {
       ...agy,
-      hasAuthSession:
-        dirExists(path.join(home, '.config', 'agy')) ||
-        dirExists(path.join(home, '.antigravity')) ||
-        Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS),
+      hasAuthSession: oauthAgy.authenticated,
+      oauth: oauthAgy,
       installHint: 'curl -fsSL https://antigravity.google/cli/install.sh | bash && agy'
     }
   };
@@ -191,6 +216,7 @@ function parseExtraCliArgs(raw) {
 function sanitizeBinaryChoice(providerId, requestedBinary) {
   const defaults = {
     claude_code_cli: process.env.CLAUDE_CLI_BIN || 'claude',
+    codex_cli: process.env.CODEX_CLI_BIN || 'codex',
     github_copilot: process.env.COPILOT_CLI_BIN || 'copilot',
     antigravity_cli: process.env.AGY_CLI_BIN || 'agy'
   };
@@ -202,6 +228,7 @@ function sanitizeBinaryChoice(providerId, requestedBinary) {
   const base = path.basename(raw).toLowerCase();
   const allowedBases = {
     claude_code_cli: new Set(['claude', 'claude-code']),
+    codex_cli: new Set(['codex', 'openai-codex']),
     github_copilot: new Set(['copilot', 'github-copilot', 'gh']),
     antigravity_cli: new Set(['agy', 'antigravity'])
   };
@@ -441,7 +468,66 @@ async function runCopilotSdk({ model, systemPrompt, prompt, apiKey, reasoningEff
   }
 }
 
-export async function runHeadlessCliChat(body, { repoRoot }) {
+const AUTH_EXPIRED_RE = /(401|token[_\s-]?expired|oauth.*expired|login\s+expired|not\s+logged\s+in|re-?authenticate|unauthorized)/i;
+
+function parseCodexJsonlOutput(stdout, fallbackPrompt) {
+  const raw = String(stdout || '').trim();
+  if (!raw) return { content: '', usage: null, costUsd: null, sessionId: null };
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const textParts = [];
+  let tokensIn = 0;
+  let tokensOut = 0;
+  let cacheReadTokens = 0;
+  let sessionId = null;
+
+  for (const line of lines) {
+    try {
+      const ev = JSON.parse(line);
+      if (ev.thread_id || ev.session_id) sessionId = ev.thread_id || ev.session_id;
+      const item = ev.item || ev.data || ev;
+      if (
+        (ev.type === 'item.completed' && (item.type === 'agent_message' || item.type === 'message')) ||
+        ev.type === 'agent_message'
+      ) {
+        if (typeof item.text === 'string') textParts.push(item.text);
+        else if (typeof item.content === 'string') textParts.push(item.content);
+        else if (Array.isArray(item.content)) {
+          for (const part of item.content) {
+            if (typeof part?.text === 'string') textParts.push(part.text);
+          }
+        }
+      } else if (typeof ev.result === 'string') {
+        textParts.push(ev.result);
+      }
+      const u = ev.usage || item.usage;
+      if (u && typeof u === 'object') {
+        tokensIn = Math.max(tokensIn, Number(u.input_tokens ?? u.prompt_tokens ?? 0));
+        tokensOut = Math.max(tokensOut, Number(u.output_tokens ?? u.completion_tokens ?? 0));
+        cacheReadTokens = Math.max(cacheReadTokens, Number(u.cached_input_tokens ?? u.cache_read_input_tokens ?? 0));
+      }
+    } catch {
+      // ignore non-JSON line
+    }
+  }
+
+  const content = (textParts.length > 0 ? textParts.join('\n') : raw).trim();
+  if (!tokensIn) tokensIn = estimateTokens(fallbackPrompt);
+  if (!tokensOut) tokensOut = estimateTokens(content);
+  return {
+    content,
+    usage: {
+      tokensIn,
+      tokensOut,
+      cacheReadTokens,
+      cacheWriteTokens: 0,
+      totalTokens: tokensIn + tokensOut + cacheReadTokens
+    },
+    costUsd: null,
+    sessionId
+  };
+}
+
+async function runHeadlessCliChatOnce(body, { repoRoot }) {
   const providerId = String(body.providerId || '');
   const transport = String(body.transport || 'cli_headless');
   const model = String(body.model || '').trim();
@@ -460,7 +546,7 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
     const binPath = await resolveBinary(binName);
     if (!binPath) {
       const err = new Error(
-        `Claude Code CLI ("${binName}") is not installed on this server. Install with: npm install -g @anthropic-ai/claude-code && claude login`
+        `Claude Code CLI ("${binName}") is not installed on this server. Install with: npm install -g @anthropic-ai/claude-code && claude auth login`
       );
       err.statusCode = 503;
       throw err;
@@ -480,9 +566,7 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
     }
     args.push(...extraArgs);
 
-    const env = { ...process.env };
-    if (apiKey) env.ANTHROPIC_API_KEY = apiKey;
-
+    const env = buildCliChildEnv('claude_code_cli', apiKey);
     const { stdout, stderr } = await execFileAsync(binPath, args, {
       cwd,
       timeout: timeoutMs,
@@ -505,7 +589,53 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
     };
   }
 
+  if (providerId === 'codex_cli') {
+    const binName = sanitizeBinaryChoice(providerId, body.cliBinary);
+    const binPath = await resolveBinary(binName);
+    if (!binPath) {
+      const err = new Error(
+        `OpenAI Codex CLI ("${binName}") is not installed on this server. Install with: npm install -g @openai/codex && codex login --device-auth`
+      );
+      err.statusCode = 503;
+      throw err;
+    }
+
+    const args = ['exec', '--json', '--skip-git-repo-check'];
+    if (model) {
+      args.push('--model', model);
+    }
+    if (reasoningEffort && ['low', 'medium', 'high', 'xhigh'].includes(reasoningEffort)) {
+      args.push('-c', `model_reasoning_effort="${reasoningEffort}"`);
+    }
+    args.push(...extraArgs, fullPrompt);
+
+    const env = buildCliChildEnv('codex_cli', apiKey);
+    const { stdout, stderr } = await execFileAsync(binPath, args, {
+      cwd,
+      timeout: timeoutMs,
+      maxBuffer: MAX_CLI_BUFFER,
+      env
+    });
+    const parsed = parseCodexJsonlOutput(stdout, fullPrompt);
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    return {
+      providerId,
+      model: model || 'gpt-6.3-astra',
+      content: parsed.content || firstLine(stderr),
+      toolCalls: [],
+      usage: parsed.usage,
+      estimatedCostUsd: parsed.costUsd,
+      latencyMs,
+      stopReason: 'stop',
+      runner: 'codex_cli',
+      sessionId: parsed.sessionId
+    };
+  }
+
   if (providerId === 'github_copilot') {
+    const env = buildCliChildEnv('github_copilot', apiKey);
+    const effectiveToken = apiKey || env.COPILOT_GITHUB_TOKEN || '';
+
     // Prefer @github/copilot-sdk when transport === 'copilot_sdk'
     if (transport === 'copilot_sdk') {
       try {
@@ -513,7 +643,7 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
           model,
           systemPrompt,
           prompt,
-          apiKey,
+          apiKey: effectiveToken,
           reasoningEffort,
           timeoutMs
         });
@@ -528,7 +658,7 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
         const fallbackBin = await resolveBinary(sanitizeBinaryChoice(providerId, body.cliBinary));
         if (!fallbackBin) {
           const err = new Error(
-            `GitHub Copilot SDK failed (${sdkErr.message}) and Copilot CLI is not installed. Authenticate Copilot CLI or install @github/copilot.`
+            `GitHub Copilot SDK failed (${sdkErr.message}) and Copilot CLI is not installed. Sign in with OAuth or install @github/copilot.`
           );
           err.statusCode = 503;
           throw err;
@@ -552,9 +682,6 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
       args.push('--model', copilotModel);
     }
     args.push(...extraArgs);
-
-    const env = { ...process.env, COPILOT_AUTO_UPDATE: 'false' };
-    if (apiKey) env.COPILOT_GITHUB_TOKEN = apiKey;
 
     const { stdout, stderr } = await execFileAsync(binPath, args, {
       cwd,
@@ -598,9 +725,7 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
     }
     args.push(...extraArgs);
 
-    const env = { ...process.env };
-    if (apiKey) env.GEMINI_API_KEY = apiKey;
-
+    const env = buildCliChildEnv('antigravity_cli', apiKey);
     const { stdout, stderr } = await execFileAsync(binPath, args, {
       cwd,
       timeout: timeoutMs,
@@ -626,6 +751,25 @@ export async function runHeadlessCliChat(body, { repoRoot }) {
   const err = new Error(`Unsupported headless CLI provider: ${providerId}`);
   err.statusCode = 400;
   throw err;
+}
+
+export async function runHeadlessCliChat(body, ctx) {
+  const providerId = String(body.providerId || '');
+  // Proactive pre-call OAuth auto-refresh when token is expiring soon
+  await ensureFreshCliOAuth(providerId).catch(() => {});
+
+  try {
+    return await runHeadlessCliChatOnce(body, ctx);
+  } catch (err) {
+    const msg = String(err?.stderr || err?.message || '');
+    if (AUTH_EXPIRED_RE.test(msg)) {
+      const refreshed = await refreshCliOAuth(providerId).catch(() => ({ ok: false }));
+      if (refreshed?.ok) {
+        return await runHeadlessCliChatOnce(body, ctx);
+      }
+    }
+    throw err;
+  }
 }
 
 function normalizeLiveModel(providerId, raw) {
@@ -779,16 +923,22 @@ export async function fetchLiveModelsForProvider(body) {
     return { ok: true, source: 'anthropic_live', models };
   }
 
-  // OpenAI & Custom OpenAI-compatible (Ollama / vLLM / LM Studio)
-  if (providerId === 'openai' || providerId === 'custom_openai') {
-    const fallbackUrl = providerId === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434/v1';
+  // OpenAI, Codex CLI & Custom OpenAI-compatible (Ollama / vLLM / LM Studio)
+  if (providerId === 'openai' || providerId === 'codex_cli' || providerId === 'custom_openai') {
+    const isOpenAi = providerId === 'openai' || providerId === 'codex_cli';
+    const fallbackUrl = isOpenAi ? 'https://api.openai.com/v1' : 'http://localhost:11434/v1';
     const targetBase = baseUrl || fallbackUrl;
-    if (providerId === 'openai' && !targetBase.startsWith('https://')) {
+    if (isOpenAi && !targetBase.startsWith('https://')) {
       throw new Error('OpenAI Base URL must use https://');
     }
-    const token = apiKey || (providerId === 'openai' ? process.env.OPENAI_API_KEY || '' : '');
-    if (providerId === 'openai' && !token) {
-      throw new Error('Enter an OpenAI API key first to fetch live models from /v1/models.');
+    const token = apiKey || (isOpenAi ? process.env.OPENAI_API_KEY || '' : '');
+    if (isOpenAi && !token) {
+      return {
+        ok: true,
+        source: 'builtin_dec_2026',
+        models: [],
+        message: 'Using built-in Dec 2026 OpenAI / Codex catalog (GPT-6.3 Astra, GPT-6.2 Sol, GPT-6 Luna, o4-mini). Enter an OpenAI API key to also query /v1/models live.'
+      };
     }
     const headers = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -798,22 +948,21 @@ export async function fetchLiveModelsForProvider(body) {
     }
     const json = await res.json();
     const list = Array.isArray(json?.data) ? json.data : Array.isArray(json?.models) ? json.models : [];
-    const filtered =
-      providerId === 'openai'
-        ? list.filter((m) => {
-            const id = String(m.id || '').toLowerCase();
-            return (
-              id.startsWith('gpt-') ||
-              id.startsWith('o1') ||
-              id.startsWith('o3') ||
-              id.startsWith('o4') ||
-              id.includes('astra') ||
-              id.includes('sol') ||
-              id.includes('luna') ||
-              id.includes('codex')
-            );
-          })
-        : list;
+    const filtered = isOpenAi
+      ? list.filter((m) => {
+          const id = String(m.id || '').toLowerCase();
+          return (
+            id.startsWith('gpt-') ||
+            id.startsWith('o1') ||
+            id.startsWith('o3') ||
+            id.startsWith('o4') ||
+            id.includes('astra') ||
+            id.includes('sol') ||
+            id.includes('luna') ||
+            id.includes('codex')
+          );
+        })
+      : list;
     const models = (filtered.length > 0 ? filtered : list)
       .map((m) => normalizeLiveModel(providerId, m))
       .filter(Boolean)
@@ -822,4 +971,294 @@ export async function fetchLiveModelsForProvider(body) {
   }
 
   throw new Error(`Unsupported provider for live model discovery: ${providerId}`);
+}
+
+function parseSkillFrontmatter(mdText) {
+  const m = String(mdText || '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return { name: '', description: '' };
+  const body = m[1];
+  const nameMatch = body.match(/^name:\s*(.+)$/m);
+  const descMatch = body.match(/^description:\s*(.+)$/m);
+  return {
+    name: nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, '') : '',
+    description: descMatch ? descMatch[1].trim().replace(/^["']|["']$/g, '') : ''
+  };
+}
+
+function listFilesRecursive(dirPath, baseDir) {
+  const results = [];
+  if (!fs.existsSync(dirPath)) return results;
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || entry.name === '__pycache__') continue;
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listFilesRecursive(full, baseDir));
+    } else if (entry.isFile()) {
+      results.push(path.relative(baseDir, full).replace(/\\/g, '/'));
+    }
+  }
+  return results.sort();
+}
+
+/**
+ * Lists frozen, locally audited AI assistant skills from `<repoRoot>/.agents/skills/`.
+ * Never contacts GitHub or auto-updates to prevent remote prompt-injection drift.
+ */
+export function listVendoredAiSkills(repoRoot) {
+  const skillsRoot = path.join(repoRoot, '.agents', 'skills');
+  let provenance = null;
+  const provPath = path.join(skillsRoot, 'PROVENANCE.json');
+  if (fs.existsSync(provPath)) {
+    try {
+      provenance = JSON.parse(fs.readFileSync(provPath, 'utf8'));
+    } catch {
+      provenance = null;
+    }
+  }
+
+  const provByName = new Map(
+    (Array.isArray(provenance?.skills) ? provenance.skills : []).map((s) => [s.name, s])
+  );
+
+  const skills = [];
+  if (fs.existsSync(skillsRoot)) {
+    for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const skillDir = path.join(skillsRoot, entry.name);
+      const skillMdPath = path.join(skillDir, 'SKILL.md');
+      if (!fs.existsSync(skillMdPath)) continue;
+      const md = fs.readFileSync(skillMdPath, 'utf8');
+      const fm = parseSkillFrontmatter(md);
+      const meta = provByName.get(entry.name);
+      const scripts = listFilesRecursive(path.join(skillDir, 'scripts'), skillDir);
+      const references = listFilesRecursive(path.join(skillDir, 'references'), skillDir);
+      skills.push({
+        name: fm.name || entry.name,
+        slug: entry.name,
+        description: fm.description || '',
+        sourceRepo: provenance?.sourceRepo || 'local',
+        license: provenance?.license || 'MIT',
+        pinnedCommit: provenance?.pinnedCommit || null,
+        autoUpdate: false,
+        audited: provenance?.securityAudit?.status === 'PASSED',
+        files: meta?.files ?? listFilesRecursive(skillDir, skillDir).length,
+        scriptsCount: scripts.length,
+        referencesCount: references.length,
+        treeSha256: meta?.treeSha256 || null,
+        skillPath: `.agents/skills/${entry.name}/SKILL.md`
+      });
+    }
+  }
+
+  return {
+    skillsDir: '.agents/skills',
+    autoUpdate: false,
+    autoUpdatePolicy:
+      provenance?.autoUpdatePolicy ||
+      'DISABLED — Frozen local snapshot only. Never auto-sync remote skills.',
+    provenance,
+    skills
+  };
+}
+
+export function getVendoredAiSkill(repoRoot, rawName) {
+  const safeName = String(rawName || '').trim();
+  if (!safeName || !/^[a-zA-Z0-9_-]+$/.test(safeName)) {
+    return null;
+  }
+  const skillsRoot = path.join(repoRoot, '.agents', 'skills');
+  const skillDir = path.resolve(skillsRoot, safeName);
+  if (!skillDir.startsWith(path.resolve(skillsRoot) + path.sep)) {
+    return null;
+  }
+  const skillMdPath = path.join(skillDir, 'SKILL.md');
+  if (!fs.existsSync(skillMdPath)) return null;
+
+  const skillMd = fs.readFileSync(skillMdPath, 'utf8');
+  const fm = parseSkillFrontmatter(skillMd);
+  const catalog = listVendoredAiSkills(repoRoot);
+  const summary = catalog.skills.find((s) => s.slug === safeName || s.name === safeName) || null;
+  return {
+    ...summary,
+    name: fm.name || safeName,
+    slug: safeName,
+    description: fm.description || '',
+    autoUpdate: false,
+    scripts: listFilesRecursive(path.join(skillDir, 'scripts'), skillDir),
+    references: listFilesRecursive(path.join(skillDir, 'references'), skillDir),
+    skillMd
+  };
+}
+
+/**
+ * Shared HTTP route handler for `/api/ai/skills*` and `/api/ai/oauth/*`
+ * mounted by both production `server.mjs` and dev `vite.config.ts`.
+ */
+export async function handleAiOAuthAndSkillsRequest(
+  req,
+  res,
+  { pathname, authService, readJsonBody, sendJson, recordTelemetry, repoRoot }
+) {
+  // 1. Frozen Vendored AI Skills Repo (read-only, zero GitHub auto-updates)
+  if (pathname === '/api/ai/skills' && req.method === 'GET') {
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
+    if (!auth) return true;
+    sendJson(res, 200, listVendoredAiSkills(repoRoot));
+    return true;
+  }
+
+  if (pathname.startsWith('/api/ai/skills/') && req.method === 'GET') {
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
+    if (!auth) return true;
+    const skillName = decodeURIComponent(pathname.slice('/api/ai/skills/'.length));
+    const detail = getVendoredAiSkill(repoRoot, skillName);
+    if (!detail) {
+      sendJson(res, 404, { error: `Vendored skill "${skillName}" not found.` });
+      return true;
+    }
+    sendJson(res, 200, detail);
+    return true;
+  }
+
+  // 2. CLI OAuth Status, Device-Code / Browser Login, Encrypted Token Vault & Auto-Refresh
+  if (!pathname.startsWith('/api/ai/oauth')) {
+    return false;
+  }
+
+  const startedAt = Date.now();
+  const isMutation = req.method === 'POST';
+  const auth = authService.requireAuth(req, res, {
+    minRole: isMutation ? 'creator' : 'viewer',
+    scope: isMutation ? 'studio:write' : 'studio:read'
+  });
+  if (!auth) return true;
+
+  const subPath = pathname.slice('/api/ai/oauth'.length);
+  let reqBody = null;
+
+  try {
+    if (req.method === 'GET' && (subPath === '/status' || subPath === '')) {
+      const status = await getAllCliOAuthStatus();
+      sendJson(res, 200, status);
+      return true;
+    }
+
+    if (req.method === 'GET' && subPath.startsWith('/flow/')) {
+      const flowId = decodeURIComponent(subPath.slice('/flow/'.length));
+      const flow = getCliOAuthFlow(flowId);
+      if (!flow) {
+        sendJson(res, 404, { error: 'OAuth flow not found or expired.' });
+        return true;
+      }
+      sendJson(res, 200, flow);
+      return true;
+    }
+
+    if (req.method === 'POST' && subPath === '/start') {
+      reqBody = await readJsonBody(req);
+      const flow = await startCliOAuthFlow(String(reqBody.providerId || ''), {
+        mode: reqBody.mode ? String(reqBody.mode) : undefined
+      });
+      recordTelemetry?.({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'provider_status',
+        statusCode: 200,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: { flowId: flow.flowId, providerId: flow.providerId, state: flow.state }
+      });
+      sendJson(res, 200, flow);
+      return true;
+    }
+
+    if (req.method === 'POST' && subPath === '/submit-code') {
+      reqBody = await readJsonBody(req);
+      const flow = await submitCliOAuthCode(String(reqBody.flowId || ''), String(reqBody.code || ''));
+      sendJson(res, 200, flow);
+      return true;
+    }
+
+    if (req.method === 'POST' && subPath === '/cancel') {
+      reqBody = await readJsonBody(req);
+      sendJson(res, 200, cancelCliOAuthFlow(String(reqBody.flowId || '')));
+      return true;
+    }
+
+    if (req.method === 'POST' && subPath === '/refresh') {
+      reqBody = await readJsonBody(req);
+      const providerId = String(reqBody.providerId || '');
+      const result = await refreshCliOAuth(providerId);
+      const status = await inspectSingleCliOAuthStatus(providerId);
+      const code = result.ok ? 200 : 400;
+      recordTelemetry?.({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'provider_status',
+        statusCode: code,
+        startedAt,
+        requestPayload: { providerId },
+        responsePayload: { ok: result.ok, method: result.method, health: status.health }
+      });
+      sendJson(res, code, { ...result, status });
+      return true;
+    }
+
+    if (req.method === 'POST' && subPath === '/save-token') {
+      reqBody = await readJsonBody(req);
+      const providerId = String(reqBody.providerId || '');
+      const status = await saveCliOAuthToken(providerId, String(reqBody.token || ''), reqBody.label);
+      recordTelemetry?.({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'provider_status',
+        statusCode: 200,
+        startedAt,
+        requestPayload: { providerId, hasToken: true },
+        responsePayload: { authenticated: status.authenticated, health: status.health }
+      });
+      sendJson(res, 200, { ok: true, status });
+      return true;
+    }
+
+    if (req.method === 'POST' && subPath === '/settings') {
+      reqBody = await readJsonBody(req);
+      const providerId = String(reqBody.providerId || '');
+      const status = await setCliOAuthAutoRefresh(providerId, Boolean(reqBody.autoRefreshEnabled));
+      sendJson(res, 200, { ok: true, status });
+      return true;
+    }
+
+    if (req.method === 'POST' && subPath === '/logout') {
+      reqBody = await readJsonBody(req);
+      const providerId = String(reqBody.providerId || '');
+      const status = await logoutCliOAuth(providerId);
+      sendJson(res, 200, { ok: true, status });
+      return true;
+    }
+
+    sendJson(res, 404, { error: 'Unknown AI OAuth route' });
+    return true;
+  } catch (err) {
+    const errBody = { ok: false, error: err.message };
+    recordTelemetry?.({
+      req,
+      auth,
+      pathname,
+      category: 'ai',
+      successEventType: 'api_error',
+      statusCode: 400,
+      startedAt,
+      requestPayload: reqBody,
+      responsePayload: errBody
+    });
+    sendJson(res, 400, errBody);
+    return true;
+  }
 }
