@@ -39,6 +39,26 @@ import {
   type ThresholdPolicy,
   type TokenUsageLedger
 } from '@modelscaper/assistant';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+  NativeSelect,
+  Separator,
+  Slider,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 export interface AiHarnessPanelProps {
   spec: AssetSpec;
@@ -241,209 +261,206 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
   const genModels = selectedGenProvider ? getModelsForProvider(selectedGenProvider.providerId) : [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="flex flex-col gap-2">
       {/* Live Token / Cost Telemetry Badge Bar */}
-      <div className="ms-section" style={{ gap: 6 }}>
-        <div className="ms-section-title">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <Bot size={13} color="#38bdf8" /> AI Harness & Critique
-          </span>
-          {onOpenAiSettings && (
-            <button
-              className="ms-btn ms-btn-sm"
-              onClick={onOpenAiSettings}
-              title="Configure LLM API keys, models, and token/USD caps"
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground">
+              <Bot className="h-3 w-3 shrink-0 text-sky-400" />
+              <span className="truncate">AI Harness &amp; Critique</span>
+            </span>
+            {onOpenAiSettings && (
+              <Button
+                variant="outline"
+                size="xs"
+                className="shrink-0"
+                onClick={onOpenAiSettings}
+                title="Configure LLM API keys, models, and token/USD caps"
+              >
+                <KeyRound className="h-3 w-3" /> Keys &amp; Caps
+              </Button>
+            )}
+          </CardTitle>
+        </CardHeader>
+
+        <CardContent className="gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <Badge variant={readyProviders.length > 0 ? 'success' : 'info'}>
+              <Cpu className="h-2.5 w-2.5" />
+              {readyProviders.length > 0 ? `${readyProviders.length} Live LLM Ready` : 'Offline QA Mode'}
+            </Badge>
+            <Badge
+              variant="purple"
+              className="tabular-nums"
+              title={`In: ${summary.tokensIn} · Out: ${summary.tokensOut} · Cache: ${summary.cacheReadTokens + summary.cacheWriteTokens}`}
             >
-              <KeyRound size={11} /> Keys & Caps
-            </button>
+              {formatTokensShort(summary.totalTokens)} tok
+            </Badge>
+            <Badge
+              variant={
+                effectivePolicy.emergencyStop
+                  ? 'warning'
+                  : summary.dailyCostUsd >= effectivePolicy.globalDailyUsdCap * 0.8
+                    ? 'warning'
+                    : 'success'
+              }
+              className="tabular-nums"
+              title={`Today: $${summary.dailyCostUsd.toFixed(4)} / $${effectivePolicy.globalDailyUsdCap.toFixed(2)} cap`}
+            >
+              <Coins className="h-2.5 w-2.5" />${summary.totalCostUsd.toFixed(4)}
+            </Badge>
+          </div>
+
+          {effectivePolicy.emergencyStop && (
+            <div className="flex items-center gap-1.5 rounded-md border border-red-500/40 bg-red-500/12 px-2 py-1.5 text-[11px] text-red-300">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              <span>Emergency Stop active — paid LLM calls paused.</span>
+            </div>
           )}
-        </div>
+        </CardContent>
+      </Card>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
-          <span className={`ms-badge ${readyProviders.length > 0 ? 'green' : 'cyan'}`}>
-            <Cpu size={10} style={{ marginRight: 3 }} />
-            {readyProviders.length > 0 ? `${readyProviders.length} Live LLM Ready` : 'Offline QA Mode'}
-          </span>
-          <span className="ms-badge purple" title={`In: ${summary.tokensIn} · Out: ${summary.tokensOut} · Cache: ${summary.cacheReadTokens + summary.cacheWriteTokens}`}>
-            {formatTokensShort(summary.totalTokens)} tok
-          </span>
-          <span
-            className={`ms-badge ${
-              effectivePolicy.emergencyStop
-                ? 'amber'
-                : summary.dailyCostUsd >= effectivePolicy.globalDailyUsdCap * 0.8
-                  ? 'amber'
-                  : 'green'
-            }`}
-            title={`Today: $${summary.dailyCostUsd.toFixed(4)} / $${effectivePolicy.globalDailyUsdCap.toFixed(2)} cap`}
-          >
-            <Coins size={10} style={{ marginRight: 3 }} />${summary.totalCostUsd.toFixed(4)}
-          </span>
-        </div>
+      {/* Mode Tabs */}
+      <Tabs value={mode} onValueChange={(v) => setMode(v as 'critique' | 'command')}>
+        <TabsList className="w-full">
+          <TabsTrigger value="critique" className="min-w-0 truncate">
+            Critique Loop ({activeCriticCount})
+          </TabsTrigger>
+          <TabsTrigger value="command" className="min-w-0 truncate">
+            Quick Command
+          </TabsTrigger>
+        </TabsList>
 
-        {effectivePolicy.emergencyStop && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '6px 8px',
-              borderRadius: 7,
-              background: 'rgba(239, 68, 68, 0.14)',
-              border: '1px solid rgba(239, 68, 68, 0.45)',
-              color: '#fca5a5',
-              fontSize: 11
-            }}
-          >
-            <ShieldAlert size={13} />
-            <span>Emergency Stop active — paid LLM calls paused.</span>
-          </div>
-        )}
-      </div>
-
-      {/* Mode Segmented Control */}
-      <div className="ms-segmented">
-        <button
-          className={`ms-seg-btn ${mode === 'critique' ? 'active' : ''}`}
-          onClick={() => setMode('critique')}
-        >
-          Critique Loop ({activeCriticCount})
-        </button>
-        <button
-          className={`ms-seg-btn ${mode === 'command' ? 'active' : ''}`}
-          onClick={() => setMode('command')}
-        >
-          Quick Command
-        </button>
-      </div>
-
-      {mode === 'critique' ? (
-        <>
+        <TabsContent value="critique" className="mt-2 flex flex-col gap-2">
           {/* Prompt Composer */}
-          <div className="ms-section">
-            <div className="ms-section-title">
-              <span>Asset Brief / Refinement Prompt</span>
-              <span className="ms-badge">{spec.engineProfile}</span>
-            </div>
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <span className="truncate">Asset Brief / Refinement Prompt</span>
+                <Badge variant="secondary" className="shrink-0">
+                  {spec.engineProfile}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                rows={3}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Describe the 3D asset, style, gear, rig, or engine target..."
+                aria-label="Asset brief or refinement prompt"
+              />
 
-            <textarea
-              className="ms-textarea"
-              rows={3}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Describe the 3D asset, style, gear, rig, or engine target..."
-            />
+              <div className="flex flex-wrap gap-1">
+                {PRESET_PROMPTS.map((p) => (
+                  <Button
+                    key={p.label}
+                    variant="outline"
+                    size="xs"
+                    className="h-auto px-1.5 py-0.5 text-[10px]"
+                    onClick={() => setPrompt(p.prompt)}
+                  >
+                    {p.label}
+                  </Button>
+                ))}
+              </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {PRESET_PROMPTS.map((p) => (
-                <button
-                  key={p.label}
-                  className="ms-btn ms-btn-sm"
-                  style={{ fontSize: 10.5 }}
-                  onClick={() => setPrompt(p.prompt)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              className="ms-btn primary"
-              onClick={handleRunCritiqueLoop}
-              disabled={running || !prompt.trim()}
-              style={{ width: '100%' }}
-            >
-              {running ? (
-                <>
-                  <Loader2 size={14} className="spin" /> Running Critique Loop…
-                </>
-              ) : (
-                <>
-                  <Sparkles size={14} /> Run Generate → Critique → Refine ({maxRounds}r)
-                </>
-              )}
-            </button>
-          </div>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={handleRunCritiqueLoop}
+                disabled={running || !prompt.trim()}
+                className="w-full"
+              >
+                {running ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span className="truncate">Running Critique Loop…</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span className="truncate">Run Generate → Critique → Refine ({maxRounds}r)</span>
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
 
           {/* Collapsible Loop & Secondary Opinion Critics Config */}
-          <div className="ms-section">
-            <button
-              type="button"
-              onClick={() => setConfigOpen((o) => !o)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                padding: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                width: '100%',
-                cursor: 'pointer'
-              }}
-            >
-              <span className="ms-section-title" style={{ margin: 0 }}>
-                Loop & Critic Routing ({activeCriticCount} critics · {maxRounds} rounds)
-              </span>
-              {configOpen ? <ChevronUp size={14} color="#94a3b8" /> : <ChevronDown size={14} color="#94a3b8" />}
-            </button>
+          <Card>
+            <CardHeader className={cn(!configOpen && 'pb-2.5')}>
+              <button
+                type="button"
+                onClick={() => setConfigOpen((o) => !o)}
+                className="flex w-full cursor-pointer items-center justify-between gap-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm"
+                aria-expanded={configOpen}
+              >
+                <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Loop &amp; Critic Routing ({activeCriticCount} · {maxRounds}r)
+                </span>
+                {configOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                )}
+              </button>
+            </CardHeader>
 
             {configOpen && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 4 }}>
-                <div className="ms-grid-2">
-                  <div className="ms-field">
-                    <label>
-                      <span>Max Rounds</span>
-                      <span>{maxRounds}</span>
-                    </label>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+              <CardContent>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex items-center justify-between">
+                      <Label>Max Rounds</Label>
+                      <span className="text-[10.5px] font-medium tabular-nums text-muted-foreground">{maxRounds}</span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
                       {[1, 2, 3, 4].map((r) => (
-                        <button
+                        <Button
                           key={r}
-                          type="button"
-                          className={`ms-btn ms-btn-sm ${maxRounds === r ? 'active' : ''}`}
+                          variant={maxRounds === r ? 'active' : 'outline'}
+                          size="xs"
+                          className="w-full px-0 tabular-nums"
                           onClick={() => setMaxRounds(r)}
                         >
                           {r}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   </div>
-                  <div className="ms-field">
-                    <label>
-                      <span>Min Score</span>
-                      <span>{minApprovalScore.toFixed(1)}/10</span>
-                    </label>
-                    <input
-                      className="ms-range"
-                      type="range"
+
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex items-center justify-between">
+                      <Label>Min Score</Label>
+                      <span className="text-[10.5px] font-medium tabular-nums text-muted-foreground">
+                        {minApprovalScore.toFixed(1)}/10
+                      </span>
+                    </div>
+                    <Slider
                       min={6.5}
                       max={9.5}
                       step={0.1}
-                      value={minApprovalScore}
-                      onChange={(e) => setMinApprovalScore(Number(e.target.value))}
+                      value={[minApprovalScore]}
+                      onValueChange={([v]) => setMinApprovalScore(v)}
+                      className="h-6"
+                      aria-label="Minimum approval score"
                     />
                   </div>
                 </div>
 
                 {/* Generator Provider / Model */}
-                <div
-                  style={{
-                    padding: '8px 9px',
-                    borderRadius: 8,
-                    background: '#0a101f',
-                    border: '1px solid #202d4a',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: '#7dd3fc' }}>Generator Agent</span>
-                    <span className="ms-badge">{selectedGenProvider ? LLM_PROVIDER_META[selectedGenProvider.providerId].name : 'Offline Synthesizer'}</span>
+                <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-background/50 p-2">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold text-sky-300">Generator Agent</span>
+                    <Badge variant="secondary" className="max-w-[130px] truncate">
+                      {selectedGenProvider ? LLM_PROVIDER_META[selectedGenProvider.providerId].name : 'Offline Synthesizer'}
+                    </Badge>
                   </div>
-                  <div className="ms-grid-2">
-                    <select
-                      className="ms-select"
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <NativeSelect
+                      aria-label="Generator provider"
                       value={generatorProviderId}
                       onChange={(e) => {
                         const nextId = e.target.value;
@@ -458,9 +475,9 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                           {p.label} {isLlmProviderConfigured(p) ? '✓' : '(No Key)'}
                         </option>
                       ))}
-                    </select>
-                    <select
-                      className="ms-select"
+                    </NativeSelect>
+                    <NativeSelect
+                      aria-label="Generator model"
                       value={generatorModel}
                       disabled={!selectedGenProvider}
                       onChange={(e) => setGeneratorModel(e.target.value)}
@@ -474,21 +491,21 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                           </option>
                         ))
                       )}
-                    </select>
+                    </NativeSelect>
                   </div>
                 </div>
 
+                <Separator />
+
                 {/* Secondary Opinion Critique Agents */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: '#cbd5e1' }}>
-                    Secondary Opinion Critics
-                  </span>
-                  <button className="ms-btn ms-btn-sm" onClick={handleAddCustomCritic}>
-                    <Plus size={11} /> Add Critic
-                  </button>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-semibold text-foreground/90">Secondary Opinion Critics</span>
+                  <Button variant="outline" size="xs" onClick={handleAddCustomCritic}>
+                    <Plus className="h-3 w-3" /> Add Critic
+                  </Button>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="flex flex-col gap-1.5">
                   {critics.map((critic) => {
                     const assignedProvider = effectiveProviders.find((p) => p.id === critic.providerKeyId);
                     const criticModels = assignedProvider
@@ -497,54 +514,48 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                     return (
                       <div
                         key={critic.id}
-                        style={{
-                          padding: '7px 8px',
-                          borderRadius: 8,
-                          background: critic.enabled ? '#0b1224' : '#080c17',
-                          border: `1px solid ${critic.enabled ? '#26385d' : '#182238'}`,
-                          opacity: critic.enabled ? 1 : 0.6,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 6
-                        }}
+                        className={cn(
+                          'flex flex-col gap-1.5 rounded-md border p-2 transition-opacity',
+                          critic.enabled
+                            ? 'border-border/80 bg-background/55 opacity-100'
+                            : 'border-border/50 bg-background/30 opacity-60'
+                        )}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                          <label
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              fontWeight: 600,
-                              fontSize: 11.5,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            <input
-                              type="checkbox"
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <Switch
+                              id={`critic-toggle-${critic.id}`}
                               checked={critic.enabled}
-                              onChange={(e) =>
-                                updateCritic(critic.id, (prev) => ({ ...prev, enabled: e.target.checked }))
+                              onCheckedChange={(checked) =>
+                                updateCritic(critic.id, (prev) => ({ ...prev, enabled: checked }))
                               }
                             />
-                            <span>{critic.name}</span>
-                          </label>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                            <span className="ms-badge purple">{critic.specialty}</span>
+                            <Label
+                              htmlFor={`critic-toggle-${critic.id}`}
+                              className="cursor-pointer truncate text-[11px] font-semibold text-foreground"
+                            >
+                              {critic.name}
+                            </Label>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Badge variant="purple">{critic.specialty}</Badge>
                             {critic.specialty === 'custom' && (
-                              <button
-                                className="ms-btn ms-btn-sm danger"
+                              <Button
+                                variant="destructive"
+                                size="iconXs"
                                 onClick={() => setCritics((prev) => prev.filter((c) => c.id !== critic.id))}
                                 title="Remove custom critic"
+                                aria-label="Remove custom critic"
                               >
-                                <Trash2 size={10} />
-                              </button>
+                                <Trash2 className="h-3 w-3" />
+                              </Button>
                             )}
                           </div>
                         </div>
 
-                        <div className="ms-grid-2">
-                          <select
-                            className="ms-select"
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <NativeSelect
+                            aria-label={`${critic.name} provider`}
                             value={critic.providerKeyId ?? ''}
                             onChange={(e) => {
                               const nextKeyId = e.target.value || null;
@@ -562,10 +573,10 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                                 {p.label} {isLlmProviderConfigured(p) ? '✓' : '(No Key)'}
                               </option>
                             ))}
-                          </select>
+                          </NativeSelect>
 
-                          <select
-                            className="ms-select"
+                          <NativeSelect
+                            aria-label={`${critic.name} model`}
                             value={critic.model ?? ''}
                             disabled={!assignedProvider}
                             onChange={(e) =>
@@ -581,248 +592,247 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                                 </option>
                               ))
                             )}
-                          </select>
+                          </NativeSelect>
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
+              </CardContent>
             )}
-          </div>
+          </Card>
 
           {/* Workflow Status Banner */}
           {workflowResult && (
-            <div
-              className="ms-section"
-              style={{
-                borderColor:
-                  workflowResult.status === 'approved'
-                    ? 'rgba(16, 185, 129, 0.55)'
-                    : workflowResult.status === 'threshold_blocked' || workflowResult.status === 'error'
-                      ? 'rgba(239, 68, 68, 0.55)'
-                      : 'rgba(245, 158, 11, 0.55)'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 12 }}>
-                  {workflowResult.status === 'approved' ? (
-                    <CheckCircle2 size={14} color="#10b981" />
-                  ) : workflowResult.status === 'threshold_blocked' || workflowResult.status === 'error' ? (
-                    <XCircle size={14} color="#ef4444" />
-                  ) : (
-                    <AlertTriangle size={14} color="#f59e0b" />
-                  )}
-                  {workflowResult.status === 'approved'
-                    ? `Approved in ${workflowResult.rounds.length} round(s)`
-                    : workflowResult.status === 'threshold_blocked'
-                      ? 'Blocked by Token/USD Threshold'
-                      : workflowResult.status === 'error'
-                        ? 'Workflow Error'
-                        : `Completed ${workflowResult.rounds.length} round(s)`}
-                </span>
-                <span
-                  className={`ms-pill ${
-                    workflowResult.finalScore >= minApprovalScore
-                      ? 'pass'
-                      : workflowResult.finalScore >= 6.5
-                        ? 'warn'
-                        : 'fail'
-                  }`}
-                >
-                  {workflowResult.finalScore.toFixed(1)}/10
-                </span>
-              </div>
-              {workflowResult.errorMessage && (
-                <div style={{ fontSize: 11.5, color: '#fca5a5' }}>{workflowResult.errorMessage}</div>
+            <Card
+              className={cn(
+                workflowResult.status === 'approved'
+                  ? 'border-emerald-500/50'
+                  : workflowResult.status === 'threshold_blocked' || workflowResult.status === 'error'
+                    ? 'border-red-500/50'
+                    : 'border-amber-500/50'
               )}
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: 11, color: '#94a3b8' }}>
-                <span>Asset: {workflowResult.finalSpec.name}</span>
-                <span>·</span>
-                <span>{formatTokensShort(workflowResult.totalTokens)} tok</span>
-                <span>·</span>
-                <span>${workflowResult.totalCostUsd.toFixed(5)}</span>
-              </div>
-            </div>
+            >
+              <CardContent className="gap-1.5 pt-2.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
+                    {workflowResult.status === 'approved' ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    ) : workflowResult.status === 'threshold_blocked' || workflowResult.status === 'error' ? (
+                      <XCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    )}
+                    <span className="truncate">
+                      {workflowResult.status === 'approved'
+                        ? `Approved in ${workflowResult.rounds.length} round(s)`
+                        : workflowResult.status === 'threshold_blocked'
+                          ? 'Blocked by Token/USD Threshold'
+                          : workflowResult.status === 'error'
+                            ? 'Workflow Error'
+                            : `Completed ${workflowResult.rounds.length} round(s)`}
+                    </span>
+                  </span>
+                  <Badge
+                    variant={
+                      workflowResult.finalScore >= minApprovalScore
+                        ? 'success'
+                        : workflowResult.finalScore >= 6.5
+                          ? 'warning'
+                          : 'destructive'
+                    }
+                    className="shrink-0 tabular-nums"
+                  >
+                    {workflowResult.finalScore.toFixed(1)}/10
+                  </Badge>
+                </div>
+                {workflowResult.errorMessage && (
+                  <div className="text-[11px] text-red-300 break-words">{workflowResult.errorMessage}</div>
+                )}
+                <div className="flex flex-wrap items-center gap-1 text-[10.5px] tabular-nums text-muted-foreground">
+                  <span className="truncate">Asset: {workflowResult.finalSpec.name}</span>
+                  <span>·</span>
+                  <span>{formatTokensShort(workflowResult.totalTokens)} tok</span>
+                  <span>·</span>
+                  <span>${workflowResult.totalCostUsd.toFixed(5)}</span>
+                </div>
+              </CardContent>
+            </Card>
           )}
 
           {/* Live Round-by-Round Critique Cards */}
           {liveRounds.map((roundRes) => (
-            <div key={roundRes.round} className="ms-section" style={{ gap: 7 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 12 }}>Round {roundRes.round}</span>
-                  <span
-                    className={`ms-badge ${
-                      roundRes.allApproved ? 'green' : roundRes.averageScore >= 7 ? 'amber' : ''
-                    }`}
+            <Card key={roundRes.round}>
+              <CardHeader>
+                <CardTitle className="normal-case tracking-normal">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="text-xs font-semibold text-foreground">Round {roundRes.round}</span>
+                    <Badge
+                      variant={roundRes.allApproved ? 'success' : roundRes.averageScore >= 7 ? 'warning' : 'secondary'}
+                      className="tabular-nums"
+                    >
+                      {roundRes.averageScore.toFixed(1)}/10 · {roundRes.allApproved ? 'Approved' : 'Refining'}
+                    </Badge>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    className="shrink-0"
+                    onClick={() => handleApplyRoundSpec(roundRes)}
+                    title="Apply this round's AssetSpec snapshot to the 3D viewport"
                   >
-                    {roundRes.averageScore.toFixed(1)}/10 · {roundRes.allApproved ? 'Approved' : 'Refining'}
-                  </span>
+                    <RefreshCw className="h-2.5 w-2.5" /> Apply
+                  </Button>
+                </CardTitle>
+              </CardHeader>
+
+              <CardContent className="gap-1.5">
+                <div className="text-[11px] leading-snug text-foreground/90 break-words">
+                  <strong className="font-semibold text-sky-300">Generator ({roundRes.generatorModel}):</strong>{' '}
+                  {roundRes.generatorSummary}
                 </div>
-                <button
-                  className="ms-btn ms-btn-sm"
-                  onClick={() => handleApplyRoundSpec(roundRes)}
-                  title="Apply this round's AssetSpec snapshot to the 3D viewport"
-                >
-                  <RefreshCw size={10} /> Apply
-                </button>
-              </div>
 
-              <div style={{ fontSize: 11.5, color: '#cbd5e1', lineHeight: 1.4 }}>
-                <strong style={{ color: '#7dd3fc' }}>Generator ({roundRes.generatorModel}):</strong>{' '}
-                {roundRes.generatorSummary}
-              </div>
+                {roundRes.toolCalls.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {roundRes.toolCalls.map((tc, i) => (
+                      <Badge key={`${tc.tool}-${i}`} variant="info">
+                        {tc.tool}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
 
-              {roundRes.toolCalls.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                  {roundRes.toolCalls.map((tc, i) => (
-                    <span key={`${tc.tool}-${i}`} className="ms-badge cyan">
-                      {tc.tool}
-                    </span>
+                {/* Individual Critic Verdicts */}
+                <div className="flex flex-col gap-1.5">
+                  {roundRes.verdicts.map((v) => (
+                    <div
+                      key={v.criticId}
+                      className={cn(
+                        'flex flex-col gap-1 rounded-md border bg-background/60 p-2',
+                        v.approved ? 'border-emerald-500/35' : 'border-amber-500/35'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[11px] font-semibold text-foreground">{v.criticName}</span>
+                        <Badge variant={v.approved ? 'success' : 'warning'} className="shrink-0 tabular-nums">
+                          {v.score.toFixed(1)}/10 {v.approved ? '✓' : '· Fix'}
+                        </Badge>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums text-muted-foreground">
+                        <Badge variant="secondary" className="max-w-full truncate">
+                          {v.model}
+                        </Badge>
+                        {v.tokensUsed > 0 && <Badge variant="purple">{formatTokensShort(v.tokensUsed)} tok</Badge>}
+                        {v.costUsd > 0 && <Badge variant="secondary">${v.costUsd.toFixed(5)}</Badge>}
+                        <span>{v.latencyMs}ms</span>
+                      </div>
+
+                      <p className="text-[11px] leading-snug text-foreground/85 break-words">{v.summary}</p>
+
+                      {v.issues.length > 0 && (
+                        <div className="mt-0.5 flex flex-col gap-1">
+                          {v.issues.map((iss, idx) => (
+                            <div
+                              key={`${iss.area}-${idx}`}
+                              className={cn(
+                                'rounded-sm border-l-2 bg-secondary/50 px-2 py-1 text-[10.5px] leading-snug break-words',
+                                iss.severity === 'critical'
+                                  ? 'border-l-red-500'
+                                  : iss.severity === 'major'
+                                    ? 'border-l-amber-500'
+                                    : 'border-l-sky-400'
+                              )}
+                            >
+                              <div className="font-semibold text-foreground">
+                                [{iss.severity.toUpperCase()}] {iss.area}
+                              </div>
+                              <div className="text-muted-foreground">{iss.description}</div>
+                              {iss.suggestedFix && (
+                                <div className="mt-0.5 text-sky-300">Fix: {iss.suggestedFix}</div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   ))}
                 </div>
-              )}
+              </CardContent>
+            </Card>
+          ))}
+        </TabsContent>
 
-              {/* Individual Critic Verdicts */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {roundRes.verdicts.map((v) => (
+        {/* Quick Command Chat Mode */}
+        <TabsContent value="command" className="mt-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <span className="inline-flex items-center gap-1.5">
+                  <Terminal className="h-3 w-3 shrink-0" /> Studio Command Runner
+                </span>
+                <Badge variant="info">MCP Schema</Badge>
+              </CardTitle>
+            </CardHeader>
+
+            <CardContent>
+              <div className="flex max-h-[280px] flex-col gap-1.5 overflow-y-auto pr-0.5">
+                {chatHistory.map((msg) => (
                   <div
-                    key={v.criticId}
-                    style={{
-                      padding: '7px 8px',
-                      borderRadius: 8,
-                      background: '#090f1d',
-                      border: `1px solid ${
-                        v.approved ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'
-                      }`,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 5
-                    }}
+                    key={msg.id}
+                    className={cn(
+                      'rounded-md border px-2 py-1.5 text-[11px] leading-snug break-words',
+                      msg.role === 'user'
+                        ? 'border-sky-500/35 bg-sky-500/12 text-foreground'
+                        : 'border-border/70 bg-background/60 text-foreground/90'
+                    )}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                      <span style={{ fontWeight: 600, fontSize: 11.5 }}>{v.criticName}</span>
-                      <span className={`ms-badge ${v.approved ? 'green' : 'amber'}`}>
-                        {v.score.toFixed(1)}/10 {v.approved ? '✓' : '· Fix'}
-                      </span>
+                    <div className="mb-0.5 text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {msg.role === 'user' ? 'YOU' : 'MODELSCAPER TOOL RUNNER'}
                     </div>
-
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, fontSize: 10, color: '#94a3b8' }}>
-                      <span className="ms-badge">{v.model}</span>
-                      {v.tokensUsed > 0 && <span className="ms-badge purple">{formatTokensShort(v.tokensUsed)} tok</span>}
-                      {v.costUsd > 0 && <span className="ms-badge">${v.costUsd.toFixed(5)}</span>}
-                      <span>{v.latencyMs}ms</span>
-                    </div>
-
-                    <div style={{ fontSize: 11, color: '#cbd5e1', lineHeight: 1.35 }}>{v.summary}</div>
-
-                    {v.issues.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 2 }}>
-                        {v.issues.map((iss, idx) => (
-                          <div
-                            key={`${iss.area}-${idx}`}
-                            style={{
-                              padding: '5px 7px',
-                              borderRadius: 6,
-                              background: 'rgba(15, 23, 42, 0.85)',
-                              borderLeft: `2px solid ${
-                                iss.severity === 'critical'
-                                  ? '#ef4444'
-                                  : iss.severity === 'major'
-                                    ? '#f59e0b'
-                                    : '#38bdf8'
-                              }`,
-                              fontSize: 10.5,
-                              lineHeight: 1.35
-                            }}
-                          >
-                            <div style={{ fontWeight: 600, color: '#e2e8f0' }}>
-                              [{iss.severity.toUpperCase()}] {iss.area}
-                            </div>
-                            <div style={{ color: '#94a3b8' }}>{iss.description}</div>
-                            {iss.suggestedFix && (
-                              <div style={{ color: '#7dd3fc', marginTop: 2 }}>Fix: {iss.suggestedFix}</div>
-                            )}
-                          </div>
+                    <div>{msg.text}</div>
+                    {msg.toolCalls && msg.toolCalls.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {msg.toolCalls.map((tc, i) => (
+                          <Badge key={`${tc.tool}-${i}`} variant="success" title={tc.result}>
+                            <Play className="h-2.5 w-2.5" />
+                            {tc.tool}
+                          </Badge>
                         ))}
                       </div>
                     )}
                   </div>
                 ))}
               </div>
-            </div>
-          ))}
-        </>
-      ) : (
-        /* Quick Command Chat Mode */
-        <div className="ms-section" style={{ gap: 8 }}>
-          <div className="ms-section-title">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Terminal size={12} /> Studio Command Runner
-            </span>
-            <span className="ms-badge cyan">MCP Schema</span>
-          </div>
 
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-              maxHeight: 280,
-              overflowY: 'auto',
-              paddingRight: 2
-            }}
-          >
-            {chatHistory.map((msg) => (
-              <div
-                key={msg.id}
-                style={{
-                  padding: '7px 9px',
-                  borderRadius: 8,
-                  background: msg.role === 'user' ? 'rgba(56, 189, 248, 0.14)' : '#0a101f',
-                  border: `1px solid ${msg.role === 'user' ? 'rgba(56, 189, 248, 0.35)' : '#1f2d4a'}`,
-                  fontSize: 11.5,
-                  lineHeight: 1.4
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: 10, color: '#94a3b8', marginBottom: 3 }}>
-                  {msg.role === 'user' ? 'YOU' : 'MODELSCAPER TOOL RUNNER'}
-                </div>
-                <div>{msg.text}</div>
-                {msg.toolCalls && msg.toolCalls.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
-                    {msg.toolCalls.map((tc, i) => (
-                      <span key={`${tc.tool}-${i}`} className="ms-badge green" title={tc.result}>
-                        <Play size={9} style={{ marginRight: 3 }} />
-                        {tc.tool}
-                      </span>
-                    ))}
-                  </div>
-                )}
+              <div className="flex items-center gap-1">
+                <Input
+                  value={cmdInput}
+                  onChange={(e) => setCmdInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleRunQuickCommand();
+                    }
+                  }}
+                  placeholder='e.g. "anime dwarf smith with greatsword"'
+                  aria-label="Studio command input"
+                />
+                <Button
+                  variant="default"
+                  size="icon"
+                  className="shrink-0"
+                  onClick={() => void handleRunQuickCommand()}
+                  title="Run command"
+                  aria-label="Run command"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </Button>
               </div>
-            ))}
-          </div>
-
-          <div style={{ display: 'flex', gap: 5 }}>
-            <input
-              className="ms-input"
-              value={cmdInput}
-              onChange={(e) => setCmdInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleRunQuickCommand();
-                }
-              }}
-              placeholder='e.g. "anime dwarf smith with greatsword and combo"'
-            />
-            <button className="ms-btn primary" onClick={() => void handleRunQuickCommand()} title="Run command">
-              <Send size={13} />
-            </button>
-          </div>
-        </div>
-      )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 };

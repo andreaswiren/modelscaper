@@ -1,6 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Play, Pause, Sparkles, Grid } from 'lucide-react';
+import { Download, Grid, Pause, Play, Sparkles } from 'lucide-react';
 import { PIXEL_FX_PRESETS, renderPixelFxFrame, triggerBlobDownload } from '@modelscaper/export';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Label,
+  Separator,
+  Slider
+} from '@/components/ui';
 
 interface TwoDPanelProps {
   onCaptureSpriteSheet: () => { dataUrl: string; metadata: object } | null;
@@ -58,116 +68,122 @@ export const TwoDPanel: React.FC<TwoDPanelProps> = ({ onCaptureSpriteSheet }) =>
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>3D → 2D 8-Direction Sprite Sheet</span>
-          <Grid size={13} />
-        </div>
-        <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-          Renders the active 3D asset & pose from 8 isometric directions with consistent pivot and JSON metadata.
-        </div>
-        <button className="ms-btn primary" onClick={handleCapture3DTo2D}>
-          Render 8-Direction Sprite Sheet
-        </button>
-        {spriteResult && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <img
-              src={spriteResult.dataUrl}
-              alt="8-direction sprite sheet"
-              style={{ width: '100%', borderRadius: 6, background: '#070a12', border: '1px solid #22304f', imageRendering: 'pixelated' }}
+    <div className="flex flex-col gap-2">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>3D → 2D 8-Direction Sprite Sheet</span>
+            <Grid className="h-3 w-3 shrink-0 text-muted-foreground" />
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            Renders the active 3D asset &amp; pose from 8 isometric directions with consistent pivot and JSON metadata.
+          </p>
+          <Button variant="default" size="sm" className="w-full" onClick={handleCapture3DTo2D}>
+            Render 8-Direction Sprite Sheet
+          </Button>
+          {spriteResult && (
+            <div className="flex flex-col gap-1.5">
+              <img
+                src={spriteResult.dataUrl}
+                alt="8-direction sprite sheet"
+                className="w-full rounded-md border border-border bg-zinc-950"
+                style={{ imageRendering: 'pixelated' }}
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button asChild variant="outline" size="xs" className="w-full">
+                  <a href={spriteResult.dataUrl} download="modelscaper_8dir_spritesheet.png">
+                    <Download className="h-3 w-3" /> PNG Sheet
+                  </a>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="w-full"
+                  onClick={() =>
+                    triggerBlobDownload(
+                      new Blob([JSON.stringify(spriteResult.metadata, null, 2)], { type: 'application/json' }),
+                      'modelscaper_8dir_spritesheet.json'
+                    )
+                  }
+                >
+                  <Download className="h-3 w-3" /> JSON Meta
+                </Button>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>Coded PixelFX Library (10 Effects)</span>
+            <Sparkles className="h-3 w-3 shrink-0 text-sky-400" />
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center gap-2.5">
+            <canvas
+              ref={canvasRef}
+              width={128}
+              height={128}
+              className="h-[88px] w-[88px] shrink-0 rounded-md border border-border bg-zinc-950"
+              style={{ imageRendering: 'pixelated' }}
             />
-            <div className="ms-grid-2">
-              <a
-                href={spriteResult.dataUrl}
-                download="modelscaper_8dir_spritesheet.png"
-                className="ms-btn ms-btn-sm"
-                style={{ textDecoration: 'none' }}
-              >
-                <Download size={12} /> PNG Sheet
-              </a>
-              <button
-                className="ms-btn ms-btn-sm"
-                onClick={() =>
-                  triggerBlobDownload(
-                    new Blob([JSON.stringify(spriteResult.metadata, null, 2)], { type: 'application/json' }),
-                    'modelscaper_8dir_spritesheet.json'
-                  )
-                }
-              >
-                <Download size={12} /> JSON Meta
-              </button>
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="truncate text-xs font-semibold text-foreground">{preset.name}</div>
+              <div className="text-[10.5px] tabular-nums text-muted-foreground">
+                Frame {frameIdx + 1}/{preset.frames} · Hit #{preset.hitFrame}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <Button variant="outline" size="xs" onClick={() => setFxPlaying((p) => !p)}>
+                  {fxPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                  {fxPlaying ? 'Pause' : 'Play'}
+                </Button>
+                <Button variant="default" size="xs" onClick={handleExportFxSheet}>
+                  <Download className="h-3 w-3" /> Strip PNG
+                </Button>
+              </div>
             </div>
           </div>
-        )}
-      </div>
 
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>Coded PixelFX Library (10 Effects)</span>
-          <Sparkles size={13} color="#38bdf8" />
-        </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <canvas
-            ref={canvasRef}
-            width={128}
-            height={128}
-            style={{
-              width: 96,
-              height: 96,
-              borderRadius: 8,
-              background: '#070a12',
-              border: '1px solid #334873',
-              imageRendering: 'pixelated'
-            }}
-          />
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontWeight: 600 }}>{preset.name}</div>
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>
-              Frame {frameIdx + 1}/{preset.frames} · Hit frame #{preset.hitFrame}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <Label>Recolour Hue Shift</Label>
+              <span className="text-[10.5px] font-medium tabular-nums text-muted-foreground">{hueShift}°</span>
             </div>
-            <div style={{ display: 'flex', gap: 5 }}>
-              <button className="ms-btn ms-btn-sm" onClick={() => setFxPlaying((p) => !p)}>
-                {fxPlaying ? <Pause size={12} /> : <Play size={12} />} {fxPlaying ? 'Pause' : 'Play'}
-              </button>
-              <button className="ms-btn ms-btn-sm primary" onClick={handleExportFxSheet}>
-                <Download size={12} /> Strip PNG
-              </button>
-            </div>
+            <Slider
+              min={-180}
+              max={180}
+              step={1}
+              value={[hueShift]}
+              onValueChange={([v]) => setHueShift(v)}
+              aria-label="Recolour Hue Shift"
+            />
           </div>
-        </div>
 
-        <div className="ms-field">
-          <label>
-            <span>Recolour Hue Shift</span>
-            <span>{hueShift}°</span>
-          </label>
-          <input
-            className="ms-range"
-            type="range"
-            min={-180}
-            max={180}
-            value={hueShift}
-            onChange={(e) => setHueShift(Number(e.target.value))}
-          />
-        </div>
+          <Separator />
 
-        <div className="ms-grid-2">
-          {PIXEL_FX_PRESETS.map((fx) => (
-            <button
-              key={fx.id}
-              className={`ms-btn ms-btn-sm ${fx.id === selectedFxId ? 'active' : ''}`}
-              onClick={() => {
-                setSelectedFxId(fx.id);
-                setFrameIdx(0);
-              }}
-              style={{ justifyContent: 'flex-start' }}
-            >
-              {fx.name}
-            </button>
-          ))}
-        </div>
-      </div>
+          <div className="grid grid-cols-2 gap-1">
+            {PIXEL_FX_PRESETS.map((fx) => (
+              <Button
+                key={fx.id}
+                variant={fx.id === selectedFxId ? 'active' : 'outline'}
+                size="xs"
+                className="w-full min-w-0 justify-start"
+                onClick={() => {
+                  setSelectedFxId(fx.id);
+                  setFrameIdx(0);
+                }}
+              >
+                <span className="truncate">{fx.name}</span>
+              </Button>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 };

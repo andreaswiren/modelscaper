@@ -123,6 +123,25 @@ import {
   saveVersionSnapshot,
   type AssetVersionSnapshot
 } from './storage';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+  NativeSelect,
+  Separator,
+  Slider,
+  Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Textarea
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 type StudioMode = 'create' | 'gear' | 'rig' | 'motion' | 'world' | 'review';
 type ReviewSubTab = 'qa' | 'library' | 'approval' | 'assistant';
@@ -801,228 +820,268 @@ export const App: React.FC = () => {
   // Shared Review/Ship Panel Body (used both in Desktop Right Dock and Mobile "Ship" Mode!)
   const renderReviewContent = () => (
     <>
-      <div className="ms-segmented">
-        <button className={`ms-seg-btn ${rightTab === 'qa' ? 'active' : ''}`} onClick={() => setRightTab('qa')}>
-          QA &amp; Export
-        </button>
-        <button className={`ms-seg-btn ${rightTab === 'library' ? 'active' : ''}`} onClick={() => setRightTab('library')}>
-          History
-        </button>
-        <button className={`ms-seg-btn ${rightTab === 'approval' ? 'active' : ''}`} onClick={() => setRightTab('approval')}>
-          Approval
-        </button>
-        <button className={`ms-seg-btn ${rightTab === 'assistant' ? 'active' : ''}`} onClick={() => setRightTab('assistant')}>
-          Tools
-        </button>
-      </div>
+      <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as ReviewSubTab)} className="w-full">
+        <TabsList className="w-full">
+          <TabsTrigger value="qa" className="px-1.5 text-[10.5px]">
+            QA &amp; Export
+          </TabsTrigger>
+          <TabsTrigger value="library" className="px-1.5 text-[10.5px]">
+            History
+          </TabsTrigger>
+          <TabsTrigger value="approval" className="px-1.5 text-[10.5px]">
+            Approval
+          </TabsTrigger>
+          <TabsTrigger value="assistant" className="px-1.5 text-[10.5px]">
+            Tools
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {rightTab === 'qa' && (
         <>
-          <div className="ms-section">
-            <div className="ms-section-title">
-              <span>Performance &amp; Stress Test</span>
-              <span className={`ms-badge ${metrics.profileStatus === 'pass' ? 'green' : 'amber'}`}>
-                {metrics.profileStatus.toUpperCase()}
-              </span>
-            </div>
-            <div className="ms-field">
-              <label>Engine Profile</label>
-              <select
-                className="ms-select"
-                value={spec.engineProfile}
-                onChange={(e) => setSpec((s) => ({ ...s, engineProfile: e.target.value as EngineProfileId }))}
-              >
-                {Object.values(ENGINE_PROFILES).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.recommendedTrianglesLod0.toLocaleString()} tris)
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="ms-grid-2" style={{ fontSize: 11.5 }}>
-              <div>Triangles: <b>{metrics.triangles.toLocaleString()}</b></div>
-              <div>Vertices: <b>{metrics.vertices.toLocaleString()}</b></div>
-              <div>Bones: <b>{metrics.bones}</b></div>
-              <div>Draw Calls: <b>{metrics.drawCalls}</b></div>
-              <div>GPU Mem: <b>{metrics.estimatedGpuMemoryMb} MB</b></div>
-              <div>1% Low FPS: <b>{metrics.slowest1PercentFps}</b></div>
-            </div>
-            <div className="ms-field">
-              <label>
-                <span>Stress Test Copies</span>
-                <span>{overlays.stressTestCount}x</span>
-              </label>
-              <div style={{ display: 'flex', gap: 5 }}>
-                {[1, 10, 25, 50].map((n) => (
-                  <button
-                    key={n}
-                    className={`ms-btn ms-btn-sm ${overlays.stressTestCount === n ? 'active' : ''}`}
-                    onClick={() => setOverlays((o) => ({ ...o, stressTestCount: n }))}
-                  >
-                    {n}x
-                  </button>
-                ))}
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <span>Performance &amp; Stress Test</span>
+                <Badge variant={metrics.profileStatus === 'pass' ? 'success' : 'warning'}>
+                  {metrics.profileStatus.toUpperCase()}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="qa-engine-profile">Engine Profile</Label>
+                <NativeSelect
+                  id="qa-engine-profile"
+                  value={spec.engineProfile}
+                  onChange={(e) => setSpec((s) => ({ ...s, engineProfile: e.target.value as EngineProfileId }))}
+                >
+                  {Object.values(ENGINE_PROFILES).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.recommendedTrianglesLod0.toLocaleString()} tris)
+                    </option>
+                  ))}
+                </NativeSelect>
               </div>
-            </div>
-          </div>
-
-          <div className="ms-section">
-            <div className="ms-section-title">
-              <span>Automatic QA Gate</span>
-              {qaReport.overall !== 'pass' && (
-                <button className="ms-btn ms-btn-sm primary" onClick={handleAutoFixQA}>
-                  Auto-Fix
-                </button>
-              )}
-            </div>
-            {qaReport.checks.map((chk) => (
-              <div
-                key={chk.id}
-                style={{
-                  padding: '6px 8px',
-                  borderRadius: 7,
-                  background: '#0a101f',
-                  border: `1px solid ${
-                    chk.status === 'pass'
-                      ? 'rgba(16,185,129,0.3)'
-                      : chk.status === 'warn'
-                        ? 'rgba(245,158,11,0.4)'
-                        : 'rgba(239,68,68,0.45)'
-                  }`
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 600 }}>
-                  <span>{chk.label}</span>
-                  <span style={{ color: chk.status === 'pass' ? '#6ee7b7' : chk.status === 'warn' ? '#fcd34d' : '#fca5a5' }}>
-                    {chk.status.toUpperCase()}
-                  </span>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="flex items-center justify-between rounded-md border border-border/70 bg-background/60 px-2 py-1">
+                  <span className="text-muted-foreground">Tris</span>
+                  <span className="font-semibold tabular-nums">{metrics.triangles.toLocaleString()}</span>
                 </div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{chk.detail}</div>
+                <div className="flex items-center justify-between rounded-md border border-border/70 bg-background/60 px-2 py-1">
+                  <span className="text-muted-foreground">Verts</span>
+                  <span className="font-semibold tabular-nums">{metrics.vertices.toLocaleString()}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-border/70 bg-background/60 px-2 py-1">
+                  <span className="text-muted-foreground">Bones</span>
+                  <span className="font-semibold tabular-nums">{metrics.bones}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-border/70 bg-background/60 px-2 py-1">
+                  <span className="text-muted-foreground">Draws</span>
+                  <span className="font-semibold tabular-nums">{metrics.drawCalls}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-border/70 bg-background/60 px-2 py-1">
+                  <span className="text-muted-foreground">GPU Mem</span>
+                  <span className="font-semibold tabular-nums">{metrics.estimatedGpuMemoryMb} MB</span>
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-border/70 bg-background/60 px-2 py-1">
+                  <span className="text-muted-foreground">1% Low</span>
+                  <span className="font-semibold tabular-nums">{metrics.slowest1PercentFps} fps</span>
+                </div>
               </div>
-            ))}
-          </div>
+              <div className="flex flex-col gap-1">
+                <Label className="flex items-center justify-between">
+                  <span>Stress Test Copies</span>
+                  <span className="font-mono text-foreground tabular-nums">{overlays.stressTestCount}x</span>
+                </Label>
+                <div className="grid grid-cols-4 gap-1">
+                  {[1, 10, 25, 50].map((n) => (
+                    <Button
+                      key={n}
+                      size="xs"
+                      variant={overlays.stressTestCount === n ? 'active' : 'outline'}
+                      onClick={() => setOverlays((o) => ({ ...o, stressTestCount: n }))}
+                    >
+                      {n}x
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
 
-          <div className="ms-section">
-            <div className="ms-section-title">Multi-Engine &amp; 3D Print Export</div>
-            <div className="ms-field">
-              <label>Target Engine Package</label>
-              <select
-                className="ms-select"
-                value={exportTarget}
-                onChange={(e) => setExportTarget(e.target.value as ExportTargetId)}
-              >
-                <option value="unity">Unity (URP/HDRP UPM)</option>
-                <option value="ue5">Unreal Engine 5+ (FBX + Py)</option>
-                <option value="godot">Godot 4 (GLB + BoneMap)</option>
-                <option value="blender">Blender 5.2 LTS (.blend)</option>
-                <option value="threejs">Three.js (Typed ES Module)</option>
-                <option value="babylonjs">Babylon.js (AnimGroups)</option>
-                <option value="print_3mf_stl">3D Print (STL / 3MF)</option>
-              </select>
-            </div>
-            <div className="ms-grid-2">
-              <button className="ms-btn primary" onClick={() => void handleExportGLB()}>
-                <Download size={13} /> GLB Binary
-              </button>
-              <button className="ms-btn" onClick={handleExportSTL}>
-                <Download size={13} /> 3D Print STL
-              </button>
-            </div>
-            <button className="ms-btn" onClick={handleExportPackageManifest}>
-              <CheckCircle2 size={13} /> Export {exportTarget.toUpperCase()} Manifest + CREDITS
-            </button>
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <span>Automatic QA Gate</span>
+                {qaReport.overall !== 'pass' && (
+                  <Button size="xs" variant="default" onClick={handleAutoFixQA}>
+                    Auto-Fix
+                  </Button>
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="gap-1.5">
+              {qaReport.checks.map((chk) => (
+                <div
+                  key={chk.id}
+                  className={cn(
+                    'rounded-md border bg-background/70 px-2 py-1.5',
+                    chk.status === 'pass'
+                      ? 'border-emerald-500/30'
+                      : chk.status === 'warn'
+                        ? 'border-amber-500/40'
+                        : 'border-red-500/45'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium">
+                    <span className="truncate text-foreground">{chk.label}</span>
+                    <Badge
+                      variant={chk.status === 'pass' ? 'success' : chk.status === 'warn' ? 'warning' : 'destructive'}
+                      className="px-1.5 py-0 text-[9.5px]"
+                    >
+                      {chk.status.toUpperCase()}
+                    </Badge>
+                  </div>
+                  <div className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">{chk.detail}</div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Multi-Engine &amp; 3D Print Export</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="export-target-select">Target Engine Package</Label>
+                <NativeSelect
+                  id="export-target-select"
+                  value={exportTarget}
+                  onChange={(e) => setExportTarget(e.target.value as ExportTargetId)}
+                >
+                  <option value="unity">Unity (URP/HDRP UPM)</option>
+                  <option value="ue5">Unreal Engine 5+ (FBX + Py)</option>
+                  <option value="godot">Godot 4 (GLB + BoneMap)</option>
+                  <option value="blender">Blender 5.2 LTS (.blend)</option>
+                  <option value="threejs">Three.js (Typed ES Module)</option>
+                  <option value="babylonjs">Babylon.js (AnimGroups)</option>
+                  <option value="print_3mf_stl">3D Print (STL / 3MF)</option>
+                </NativeSelect>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button size="sm" variant="default" onClick={() => void handleExportGLB()}>
+                  <Download size={13} /> GLB Binary
+                </Button>
+                <Button size="sm" variant="outline" onClick={handleExportSTL}>
+                  <Download size={13} /> 3D Print STL
+                </Button>
+              </div>
+              <Button size="sm" variant="outline" className="w-full" onClick={handleExportPackageManifest}>
+                <CheckCircle2 size={13} /> Export {exportTarget.toUpperCase()} Manifest + CREDITS
+              </Button>
+            </CardContent>
+          </Card>
         </>
       )}
 
       {rightTab === 'library' && (
         <>
-          <div className="ms-section">
-            <div className="ms-section-title">Model Library &amp; IndexedDB History</div>
-            <div style={{ fontSize: 11, color: '#fcd34d', background: 'rgba(245,158,11,0.1)', padding: '6px 8px', borderRadius: 6 }}>
-              Stored locally in this browser. Export a backup file to save or transfer.
-            </div>
-            <div className="ms-grid-2">
-              <button
-                className="ms-btn ms-btn-sm primary"
-                onClick={() => {
-                  const backup = buildProjectBackup(
-                    spec,
-                    versions,
-                    savedVariants,
-                    approvalCards,
-                    direction,
-                    budgetPolicy,
-                    providers
-                  );
-                  triggerBlobDownload(
-                    new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }),
-                    `modelscaper_backup_${new Date().toISOString().slice(0, 10)}.modelscaper.json`
-                  );
-                  setStatusBanner('Exported project backup (provider secrets stripped).');
-                }}
-              >
-                <Download size={12} /> Backup
-              </button>
-              <label className="ms-btn ms-btn-sm" style={{ cursor: 'pointer' }}>
-                <Upload size={12} /> Import
-                <input
-                  type="file"
-                  accept=".json"
-                  style={{ display: 'none' }}
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    try {
-                      const parsed = JSON.parse(await f.text());
-                      if (parsed.activeSpec) {
-                        setSpec(parsed.activeSpec);
-                        if (parsed.versions) setVersions(parsed.versions);
-                        setStatusBanner('Restored project backup.');
-                      } else if (parsed.category) {
-                        commitSpecChange(parsed, `Imported ${f.name}`);
-                      }
-                    } catch {
-                      setStatusBanner('Invalid JSON spec file.');
-                    }
-                  }}
-                />
-              </label>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {versions.length === 0 ? (
-              <div className="ms-section" style={{ color: '#94a3b8', fontSize: 11.5 }}>
-                Make any change to record immutable version snapshots here.
+          <Card>
+            <CardHeader>
+              <CardTitle>Model Library &amp; IndexedDB History</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10.5px] leading-snug text-amber-200">
+                Stored locally in this browser. Export a backup file to save or transfer.
               </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  size="xs"
+                  variant="default"
+                  onClick={() => {
+                    const backup = buildProjectBackup(
+                      spec,
+                      versions,
+                      savedVariants,
+                      approvalCards,
+                      direction,
+                      budgetPolicy,
+                      providers
+                    );
+                    triggerBlobDownload(
+                      new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }),
+                      `modelscaper_backup_${new Date().toISOString().slice(0, 10)}.modelscaper.json`
+                    );
+                    setStatusBanner('Exported project backup (provider secrets stripped).');
+                  }}
+                >
+                  <Download size={12} /> Backup
+                </Button>
+                <Button size="xs" variant="outline" asChild>
+                  <label className="cursor-pointer">
+                    <Upload size={12} /> Import
+                    <input
+                      type="file"
+                      accept=".json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          const parsed = JSON.parse(await f.text());
+                          if (parsed.activeSpec) {
+                            setSpec(parsed.activeSpec);
+                            if (parsed.versions) setVersions(parsed.versions);
+                            setStatusBanner('Restored project backup.');
+                          } else if (parsed.category) {
+                            commitSpecChange(parsed, `Imported ${f.name}`);
+                          }
+                        } catch {
+                          setStatusBanner('Invalid JSON spec file.');
+                        }
+                      }}
+                    />
+                  </label>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="flex flex-col gap-1.5">
+            {versions.length === 0 ? (
+              <Card>
+                <CardContent className="pt-2.5 text-[11px] text-muted-foreground">
+                  Make any change to record immutable version snapshots here.
+                </CardContent>
+              </Card>
             ) : (
               versions.map((v) => (
-                <div key={v.versionId} className="ms-section" style={{ padding: 8 }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <Card key={v.versionId} className="p-2">
+                  <div className="flex items-center gap-2">
                     {v.thumbnailDataUrl && (
                       <img
                         src={v.thumbnailDataUrl}
                         alt={`v${v.version}`}
-                        style={{ width: 52, height: 36, borderRadius: 5, objectFit: 'cover', border: '1px solid #22304f' }}
+                        className="h-9 w-13 shrink-0 rounded border border-border object-cover"
                       />
                     )}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 11.5 }}>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11px] font-semibold text-foreground">
                         v{v.version} · {v.spec.name}
                       </div>
-                      <div style={{ fontSize: 10.5, color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {v.reason}
-                      </div>
+                      <div className="truncate text-[10px] text-muted-foreground">{v.reason}</div>
                     </div>
-                    <button
-                      className="ms-btn ms-btn-sm"
+                    <Button
+                      size="xs"
+                      variant="outline"
                       onClick={() => commitSpecChange(v.spec, `Restored from v${v.version}`)}
                     >
                       Restore
-                    </button>
+                    </Button>
                   </div>
-                </div>
+                </Card>
               ))
             )}
           </div>
@@ -1068,27 +1127,29 @@ export const App: React.FC = () => {
       )}
 
       {rightTab === 'assistant' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <div className="flex flex-1 flex-col gap-2">
+          <div className="flex items-center justify-between gap-1.5">
             <a
               href="/llms.txt"
               target="_blank"
               rel="noreferrer"
-              className="ms-badge cyan"
-              style={{ textDecoration: 'none' }}
+              className="no-underline"
               title="Open machine-readable llms.txt instructions for Claude Code & external MCP agents"
             >
-              /llms.txt (Agent &amp; MCP Guide) ↗
+              <Badge variant="info" className="cursor-pointer hover:bg-sky-500/20">
+                /llms.txt (Agent &amp; MCP Guide) ↗
+              </Badge>
             </a>
-            <button
-              className="ms-btn ms-btn-sm"
+            <Button
+              size="xs"
+              variant="outline"
               onClick={() => {
                 setSettingsSection('ai_llms');
                 setSettingsOpen(true);
               }}
             >
               AI Keys &amp; Caps
-            </button>
+            </Button>
           </div>
           <AiHarnessPanel
             spec={spec}
@@ -1126,10 +1187,7 @@ export const App: React.FC = () => {
 
   if (authLoading) {
     return (
-      <div
-        className="ms-shell"
-        style={{ alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 13 }}
-      >
+      <div className="ms-shell items-center justify-center text-xs text-muted-foreground">
         Loading ModelScaper Studio...
       </div>
     );
@@ -1141,53 +1199,67 @@ export const App: React.FC = () => {
 
   return (
     <div className="ms-shell">
-      {/* CLEAN 46PX TOP BAR (UNIFIED DESKTOP + MOBILE) */}
+      {/* COMPACT 40PX TOP BAR (UNIFIED DESKTOP + MOBILE) */}
       <header className="ms-topbar">
         <div className="ms-brand">
           <div className="ms-brand-badge">
-            <Box size={14} color="#fff" />
+            <Box size={13} color="#fff" />
           </div>
-          <span>{authState?.studioTitle || 'ModelScaper'}</span>
-          <span className="ms-badge cyan ms-desktop-only">v0.1</span>
-          <span
-            className="ms-desktop-only"
-            style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-          >
+          <span className="truncate">{authState?.studioTitle || 'ModelScaper'}</span>
+          <Badge variant="info" className="ms-desktop-only">
+            v0.1
+          </Badge>
+          <Separator orientation="vertical" className="ms-desktop-only h-3.5" />
+          <span className="ms-desktop-only truncate text-[11px] font-normal text-muted-foreground">
             {spec.name} · v{spec.version}
           </span>
         </div>
 
         <div className="ms-topbar-actions">
-          <button className="ms-btn ms-btn-sm" onClick={() => setCmdOpen(true)} title="Command Palette (Cmd/Ctrl+K)">
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => setCmdOpen(true)}
+            title="Command Palette (Cmd/Ctrl+K)"
+          >
             <Command size={12} /> <span className="ms-desktop-only">Search ⌘K</span>
-          </button>
+          </Button>
 
-          <button
-            className={`ms-btn ms-btn-sm ${overlays.multiView ? 'active' : ''}`}
+          <Button
+            size="xs"
+            variant={overlays.multiView ? 'active' : 'outline'}
             onClick={() => setOverlays((o) => ({ ...o, multiView: !o.multiView }))}
             title="Toggle Quad Multi-View (Orbit + Front + Side + Back)"
           >
-            <Columns2 size={13} /> <span>4-View</span>
-          </button>
+            <Columns2 size={12} /> <span>4-View</span>
+          </Button>
 
-          <button
-            className={`ms-btn ms-btn-sm ${overlays.obstacleCourseMode !== 'off' ? 'success' : ''}`}
+          <Button
+            size="xs"
+            variant={overlays.obstacleCourseMode !== 'off' ? 'success' : 'outline'}
             onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'off' ? 'auto_run' : 'off')}
             title="Send Character Through Stride 36m Obstacle Course"
           >
-            <Footprints size={13} /> <span><span className="ms-desktop-only">Stride&nbsp;</span>Course</span>
-          </button>
+            <Footprints size={12} />{' '}
+            <span>
+              <span className="ms-desktop-only">Stride&nbsp;</span>Course
+            </span>
+          </Button>
 
-          <button
-            className={`ms-btn ms-btn-sm ms-desktop-only ${overlays.platformerMode !== 'off' ? 'success' : ''}`}
+          <Button
+            size="xs"
+            variant={overlays.platformerMode !== 'off' ? 'success' : 'outline'}
+            className="ms-desktop-only"
             onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
             title="QuickPlay 2.5D Side-Scroller Platformer & Side-Shooter (Super Dario Style)"
           >
-            <Gamepad2 size={13} /> 2D Run
-          </button>
+            <Gamepad2 size={12} /> 2D Run
+          </Button>
 
-          <button
-            className={`ms-btn ms-btn-sm ms-desktop-only ${overlays.playMode ? 'success' : ''}`}
+          <Button
+            size="xs"
+            variant={overlays.playMode ? 'success' : 'outline'}
+            className="ms-desktop-only"
             onClick={() => {
               const nextPlay = !overlays.playMode;
               setOverlays((o) => ({
@@ -1198,58 +1270,86 @@ export const App: React.FC = () => {
                 showDungeonAroundChar: nextPlay
               }));
               setPlatformerHud(null);
+              setStatusBanner(
+                nextPlay
+                  ? '5-Room Dungeon Play Mode: WASD/D-Pad to explore, Space jump, E interact, F slash.'
+                  : 'Exited Dungeon Play Mode.'
+              );
               if (nextPlay && spec.category !== 'character_humanoid' && !spec.externalGlbUrl) {
                 commitSpecChange({ category: 'character_humanoid' }, 'Enter Dungeon Play Mode');
               }
             }}
           >
-            <Castle size={13} /> Play
-          </button>
+            <Castle size={12} /> Play
+          </Button>
 
-          <button className="ms-btn ms-btn-sm ms-desktop-only" onClick={handleCopySpec} title="Copy AssetSpec JSON">
-            <ClipboardCopy size={13} />
-          </button>
+          <Separator orientation="vertical" className="ms-desktop-only mx-0.5 h-4" />
 
-          <button className="ms-btn ms-btn-sm primary ms-desktop-only" onClick={() => void handleExportGLB()}>
-            <Download size={13} /> GLB
-          </button>
+          <Button
+            size="iconXs"
+            variant="outline"
+            className="ms-desktop-only"
+            onClick={handleCopySpec}
+            title="Copy AssetSpec JSON"
+          >
+            <ClipboardCopy size={12} />
+          </Button>
 
-          <button
-            className="ms-btn ms-btn-sm"
+          <Button
+            size="xs"
+            variant="default"
+            className="ms-desktop-only"
+            onClick={() => void handleExportGLB()}
+          >
+            <Download size={12} /> GLB
+          </Button>
+
+          <Button
+            size="xs"
+            variant="active"
+            className="gap-1"
             onClick={() => setSettingsOpen(true)}
-            style={{ borderColor: '#38bdf8', background: 'rgba(56, 189, 248, 0.14)', color: '#e0f2fe' }}
             title="External Asset Providers, AI LLMs & Token Ledger"
           >
-            <Settings size={13} />
+            <Settings size={12} />
             <span className="ms-desktop-only">Providers</span>
-            <span className="ms-badge cyan">{providers.length}</span>
-            {enabledExternalCount > 0 && <span className="ms-badge green ms-desktop-only">{enabledExternalCount}</span>}
-          </button>
+            <Badge variant="info" className="px-1 py-0 text-[9.5px]">
+              {providers.length}
+            </Badge>
+            {enabledExternalCount > 0 && (
+              <Badge variant="success" className="ms-desktop-only px-1 py-0 text-[9.5px]">
+                {enabledExternalCount}
+              </Badge>
+            )}
+          </Button>
 
           {authState && (
-            <button
-              className="ms-btn ms-btn-sm"
+            <Button
+              size="xs"
+              variant="success"
+              className="gap-1"
               onClick={() => setSecurityOpen(true)}
-              style={{ borderColor: 'rgba(16,185,129,0.55)', background: 'rgba(16,185,129,0.12)', color: '#d1fae5' }}
               title="Account, Passkeys, 2FA OTP, API/MCP Tokens, Roles & Audit Log"
             >
-              {authState.user ? <UserCheck size={13} /> : <KeyRound size={13} />}
+              {authState.user ? <UserCheck size={12} /> : <KeyRound size={12} />}
               <span className="ms-desktop-only">{authState.user ? authState.user.username : 'Security'}</span>
               {authState.user && (
-                <span className="ms-badge green ms-desktop-only" style={{ textTransform: 'uppercase' }}>
+                <Badge variant="success" className="ms-desktop-only px-1 py-0 text-[9.5px] uppercase">
                   {authState.user.role}
-                </span>
+                </Badge>
               )}
-            </button>
+            </Button>
           )}
 
-          <button
-            className="ms-btn ms-btn-sm ms-desktop-only"
+          <Button
+            size="iconXs"
+            variant="ghost"
+            className="ms-desktop-only"
             onClick={() => setRightDockOpen((v) => !v)}
             title="Toggle Right Dock (])"
           >
             {rightDockOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -1260,7 +1360,8 @@ export const App: React.FC = () => {
           {MODE_META.map((m) => (
             <button
               key={m.id}
-              className={`ms-rail-btn ${activeMode === m.id && leftDockOpen ? 'active' : ''}`}
+              type="button"
+              className={cn('ms-rail-btn', activeMode === m.id && leftDockOpen && 'active')}
               onClick={() => handleSelectMode(m.id, false)}
               title={`${m.label} (${MODE_META.indexOf(m) + 1})`}
             >
@@ -1268,8 +1369,9 @@ export const App: React.FC = () => {
               <span>{m.shortLabel}</span>
             </button>
           ))}
-          <div style={{ flex: 1 }} />
+          <div className="flex-1" />
           <button
+            type="button"
             className="ms-rail-btn"
             onClick={() => setLeftDockOpen((v) => !v)}
             title="Toggle Left Inspector ([)"
@@ -1281,49 +1383,67 @@ export const App: React.FC = () => {
         {/* CENTER 3D VIEWPORT (Placed before inspector in flex column on mobile so 3D model is ALWAYS on top!) */}
         {/* On desktop we order via CSS order: rail(1) -> inspector(2) -> viewport(3) -> right-dock(4) */}
         <main className="ms-viewport-wrap" style={{ order: 2 }}>
-          <div className={`ms-hud-top ${overlays.multiView ? 'multiview' : ''}`}>
+          <div className={cn('ms-hud-top', overlays.multiView && 'multiview')}>
             <div className="ms-hud-group">
-              <button
-                className={`ms-btn ms-btn-sm ${overlays.wireframe ? 'active' : ''}`}
+              <Button
+                size="xs"
+                variant={overlays.wireframe ? 'active' : 'outline'}
+                className={cn('backdrop-blur-md', !overlays.wireframe && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90')}
                 onClick={() => setOverlays((o) => ({ ...o, wireframe: !o.wireframe }))}
               >
                 Wire
-              </button>
-              <button
-                className={`ms-btn ms-btn-sm ${overlays.skeleton ? 'active' : ''}`}
+              </Button>
+              <Button
+                size="xs"
+                variant={overlays.skeleton ? 'active' : 'outline'}
+                className={cn('backdrop-blur-md', !overlays.skeleton && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90')}
                 onClick={() => setOverlays((o) => ({ ...o, skeleton: !o.skeleton }))}
               >
                 Skel
-              </button>
-              <button
-                className={`ms-btn ms-btn-sm ms-desktop-only ${overlays.weights ? 'active' : ''}`}
+              </Button>
+              <Button
+                size="xs"
+                variant={overlays.weights ? 'active' : 'outline'}
+                className={cn(
+                  'ms-desktop-only backdrop-blur-md',
+                  !overlays.weights && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90'
+                )}
                 onClick={() => setOverlays((o) => ({ ...o, weights: !o.weights }))}
               >
                 Weights
-              </button>
-              <button
-                className={`ms-btn ms-btn-sm ms-desktop-only ${overlays.jointLimits ? 'active' : ''}`}
+              </Button>
+              <Button
+                size="xs"
+                variant={overlays.jointLimits ? 'active' : 'outline'}
+                className={cn(
+                  'ms-desktop-only backdrop-blur-md',
+                  !overlays.jointLimits && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90'
+                )}
                 onClick={() => setOverlays((o) => ({ ...o, jointLimits: !o.jointLimits }))}
               >
                 Limits
-              </button>
+              </Button>
             </div>
 
             <div className="ms-hud-group">
               {platformerHud && overlays.platformerMode !== 'off' && (
-                <span className="ms-pill pass">
-                  <Gamepad2 size={12} /> {platformerHud.zoneLabel} · 🪙 {platformerHud.coins}/{platformerHud.totalCoins} · ⭐ {platformerHud.score}
-                </span>
+                <Badge variant="success" className="h-6 bg-card/85 px-2.5 text-[11px] backdrop-blur-md tabular-nums">
+                  <Gamepad2 size={12} /> {platformerHud.zoneLabel} · 🪙 {platformerHud.coins}/{platformerHud.totalCoins} · ⭐{' '}
+                  {platformerHud.score}
+                </Badge>
               )}
               {courseZone && overlays.obstacleCourseMode === 'auto_run' && (
-                <span className="ms-pill pass">
+                <Badge variant="success" className="h-6 bg-card/85 px-2.5 text-[11px] backdrop-blur-md">
                   <Footprints size={12} /> {courseZone}
-                </span>
+                </Badge>
               )}
-              <button
-                type="button"
-                className={`ms-pill ${qaReport.overall}`}
-                style={{ cursor: 'pointer' }}
+              <Button
+                size="xs"
+                variant={qaReport.overall === 'pass' ? 'success' : qaReport.overall === 'fail' ? 'destructive' : 'outline'}
+                className={cn(
+                  'rounded-full bg-card/85 backdrop-blur-md tabular-nums',
+                  qaReport.overall === 'warn' && 'border-amber-500/45 text-amber-300 hover:bg-amber-500/15'
+                )}
                 onClick={() => {
                   setRightTab('qa');
                   setRightDockOpen(true);
@@ -1331,31 +1451,34 @@ export const App: React.FC = () => {
                 }}
               >
                 <ShieldCheck size={12} /> {qaReport.overall.toUpperCase()} · {metrics.triangles.toLocaleString()} tris
-              </button>
-              <span className="ms-pill ms-desktop-only">
-                <Activity size={12} color="#38bdf8" /> {metrics.fps} fps · {metrics.bones} bones
-              </span>
+              </Button>
+              <Badge
+                variant="outline"
+                className="ms-desktop-only h-6 border-zinc-700/80 bg-card/85 px-2.5 text-[11px] font-medium text-zinc-200 backdrop-blur-md tabular-nums"
+              >
+                <Activity size={12} className="text-sky-400" /> {metrics.fps} fps · {metrics.bones} bones
+              </Badge>
             </div>
           </div>
 
           {/* 1-TAP CAMERA PRESET & ZOOM STRIP (Works identically on Desktop & Mobile!) */}
           <div className="ms-cam-strip">
-            <button className="ms-cam-btn" onClick={() => cam('three_quarter')} title="3/4 Orbit View">
+            <button type="button" className="ms-cam-btn" onClick={() => cam('three_quarter')} title="3/4 Orbit View">
               3/4
             </button>
-            <button className="ms-cam-btn" onClick={() => cam('front')} title="Front View">
+            <button type="button" className="ms-cam-btn" onClick={() => cam('front')} title="Front View">
               FRT
             </button>
-            <button className="ms-cam-btn" onClick={() => cam('back')} title="Back View (Inspect Backpack)">
+            <button type="button" className="ms-cam-btn" onClick={() => cam('back')} title="Back View (Inspect Backpack)">
               BCK
             </button>
-            <button className="ms-cam-btn" onClick={() => cam('left')} title="Side View">
+            <button type="button" className="ms-cam-btn" onClick={() => cam('left')} title="Side View">
               SID
             </button>
-            <button className="ms-cam-btn" onClick={() => cam('zoom_in')} title="Zoom In">
+            <button type="button" className="ms-cam-btn" onClick={() => cam('zoom_in')} title="Zoom In">
               <ZoomIn size={14} />
             </button>
-            <button className="ms-cam-btn" onClick={() => cam('zoom_out')} title="Zoom Out">
+            <button type="button" className="ms-cam-btn" onClick={() => cam('zoom_out')} title="Zoom Out">
               <ZoomOut size={14} />
             </button>
           </div>
@@ -1387,6 +1510,7 @@ export const App: React.FC = () => {
               <div className="ms-touch-dpad">
                 <div />
                 <button
+                  type="button"
                   className="ms-cam-btn"
                   onPointerDown={() => viewportRef.current?.setPlayMoveKey('w', true)}
                   onPointerUp={() => viewportRef.current?.setPlayMoveKey('w', false)}
@@ -1396,6 +1520,7 @@ export const App: React.FC = () => {
                 </button>
                 <div />
                 <button
+                  type="button"
                   className="ms-cam-btn"
                   onPointerDown={() => viewportRef.current?.setPlayMoveKey('a', true)}
                   onPointerUp={() => viewportRef.current?.setPlayMoveKey('a', false)}
@@ -1404,6 +1529,7 @@ export const App: React.FC = () => {
                   ◀
                 </button>
                 <button
+                  type="button"
                   className="ms-cam-btn"
                   onPointerDown={() => viewportRef.current?.setPlayMoveKey('s', true)}
                   onPointerUp={() => viewportRef.current?.setPlayMoveKey('s', false)}
@@ -1412,6 +1538,7 @@ export const App: React.FC = () => {
                   ▼
                 </button>
                 <button
+                  type="button"
                   className="ms-cam-btn"
                   onPointerDown={() => viewportRef.current?.setPlayMoveKey('d', true)}
                   onPointerUp={() => viewportRef.current?.setPlayMoveKey('d', false)}
@@ -1420,74 +1547,80 @@ export const App: React.FC = () => {
                   ▶
                 </button>
               </div>
-              <div
-                style={{
-                  position: 'absolute',
-                  bottom: 46,
-                  right: 12,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                  zIndex: 16
-                }}
-              >
-                <button className="ms-btn ms-btn-sm primary" onClick={() => viewportRef.current?.sendPlayInput('jump')}>
+              <div className="absolute right-3 bottom-11 z-16 flex flex-col gap-1.5">
+                <Button size="xs" variant="default" onClick={() => viewportRef.current?.sendPlayInput('jump')}>
                   Jump
-                </button>
-                <button className="ms-btn ms-btn-sm" onClick={() => viewportRef.current?.sendPlayInput('crouch')}>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
+                  onClick={() => viewportRef.current?.sendPlayInput('crouch')}
+                >
                   Slide / Crouch
-                </button>
-                <button
-                  className="ms-btn ms-btn-sm"
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
                   onClick={() =>
                     viewportRef.current?.sendPlayInput(overlays.platformerMode === 'manual' ? 'shoot' : 'slash')
                   }
                 >
                   {overlays.platformerMode === 'manual' ? 'Shoot Bolt (F)' : 'Slash'}
-                </button>
-                <button className="ms-btn ms-btn-sm" onClick={() => viewportRef.current?.sendPlayInput('reset')}>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
+                  onClick={() => viewportRef.current?.sendPlayInput('reset')}
+                >
                   Reset
-                </button>
+                </Button>
               </div>
             </>
           )}
 
           <div className="ms-hud-bottom">
-            <div className="ms-pill" style={{ maxWidth: '72%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <Badge
+              variant="outline"
+              className="h-6 max-w-[72%] truncate border-zinc-700/80 bg-card/88 px-2.5 text-[11px] font-normal text-zinc-200 backdrop-blur-md"
+            >
               {statusBanner}
-            </div>
+            </Badge>
           </div>
         </main>
 
         {/* CONTEXT-AWARE INSPECTOR (Desktop Left Dock / Mobile 3-Detent Bottom Sheet) */}
         {(leftDockOpen || mobileSheet !== 'collapsed') && (
           <aside
-            className={`ms-inspector sheet-${mobileSheet}`}
+            className={cn('ms-inspector', `sheet-${mobileSheet}`)}
             style={{ order: 1 }}
             aria-label={activeModeLabel}
           >
             {/* Desktop Inspector Header */}
             <div className="ms-inspector-header">
               <span>{activeModeLabel}</span>
-              <button className="ms-btn ms-btn-sm" onClick={() => setLeftDockOpen(false)} title="Collapse Panel ([)">
+              <Button size="iconXs" variant="ghost" onClick={() => setLeftDockOpen(false)} title="Collapse Panel ([)">
                 <PanelLeftClose size={12} />
-              </button>
+              </Button>
             </div>
 
             {/* Mobile 3-Detent Bottom Sheet Header (Half / Expanded / Collapse) */}
             <div className="ms-mobile-sheet-bar">
               <span>{activeModeLabel}</span>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  className="ms-btn ms-btn-sm"
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
                   onClick={() => setMobileSheet((s) => (s === 'expanded' ? 'half' : 'expanded'))}
                 >
                   {mobileSheet === 'expanded' ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
                   {mobileSheet === 'expanded' ? 'Half' : 'Full'}
-                </button>
-                <button className="ms-btn ms-btn-sm" onClick={() => setMobileSheet('collapsed')}>
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setMobileSheet('collapsed')}>
                   Hide
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -1495,20 +1628,12 @@ export const App: React.FC = () => {
               {/* MODE 1: CREATE & AI PROVIDERS */}
               {activeMode === 'create' && (
                 <>
-                  <div className="ms-segmented">
-                    <button
-                      className={`ms-seg-btn ${createSubTab === 'ai' ? 'active' : ''}`}
-                      onClick={() => setCreateSubTab('ai')}
-                    >
-                      GNM &amp; Tripo3D
-                    </button>
-                    <button
-                      className={`ms-seg-btn ${createSubTab === 'local' ? 'active' : ''}`}
-                      onClick={() => setCreateSubTab('local')}
-                    >
-                      Universal Studio (Free)
-                    </button>
-                  </div>
+                  <Tabs value={createSubTab} onValueChange={(v) => setCreateSubTab(v as 'local' | 'ai')} className="w-full">
+                    <TabsList className="w-full">
+                      <TabsTrigger value="ai">GNM &amp; Tripo3D</TabsTrigger>
+                      <TabsTrigger value="local">Universal Studio (Free)</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
 
                   {createSubTab === 'ai' && (
                     <>
@@ -1561,145 +1686,158 @@ export const App: React.FC = () => {
                   )}
 
                   {createSubTab === 'local' && (
-                    <div className="ms-section">
-                      <div className="ms-section-title">
-                        <span>Bundled Humanoid Rigs &amp; Generators</span>
-                        <button
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => commitSpecChange({ seed: Math.floor(Math.random() * 9999) }, 'Randomize Seed')}
-                        >
-                          Seed #{spec.seed}
-                        </button>
-                      </div>
-                      <div className="ms-grid-2">
-                        <button
-                          className={`ms-btn ms-btn-sm ${spec.externalGlbUrl === BUNDLED_BASE_HUMANS.male.glbUrl ? 'success' : ''}`}
-                          onClick={() =>
-                            commitSpecChange(
-                              {
-                                category: 'character_humanoid',
-                                name: BUNDLED_BASE_HUMANS.male.label,
-                                engine: 'provider',
-                                providerId: 'tripo3d',
-                                externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
-                                externalTaskId: 'bundled-tripo-male-base',
-                                externalPrompt: BUNDLED_BASE_HUMANS.male.prompt
-                              },
-                              'Switch to Bundled Male Base Human'
-                            )
-                          }
-                        >
-                          Male Base (Rigged)
-                        </button>
-                        <button
-                          className={`ms-btn ms-btn-sm ${spec.externalGlbUrl === BUNDLED_BASE_HUMANS.female.glbUrl ? 'success' : ''}`}
-                          onClick={() =>
-                            commitSpecChange(
-                              {
-                                category: 'character_humanoid',
-                                name: BUNDLED_BASE_HUMANS.female.label,
-                                engine: 'provider',
-                                providerId: 'tripo3d',
-                                externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
-                                externalTaskId: 'bundled-tripo-female-base',
-                                externalPrompt: BUNDLED_BASE_HUMANS.female.prompt
-                              },
-                              'Switch to Bundled Female Base Human'
-                            )
-                          }
-                        >
-                          Female Base (Rigged)
-                        </button>
-                      </div>
-                      {(['Characters', 'Creatures & Robots', 'Nature & Cosmic', 'Architecture & Props'] as const).map((groupName) => (
-                        <div key={groupName} style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
-                          <div style={{ fontSize: 10.5, fontWeight: 700, color: '#7dd3fc', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                            {groupName}
-                          </div>
-                          <div className="ms-grid-2">
-                            {ASSET_CATEGORIES.filter((c) => c.group === groupName).map((cat) => (
-                              <button
-                                key={cat.id}
-                                className={`ms-btn ms-btn-sm ${!spec.externalGlbUrl && spec.category === cat.id ? 'active' : ''}`}
-                                onClick={() => {
-                                  const defaultClip = cat.id === 'character_quadruped' ? 'quad_trot' : 'idle';
-                                  commitSpecChange(
-                                    {
-                                      category: cat.id,
-                                      name: cat.id === 'character_humanoid' ? 'Low-Poly Procedural Rig' : cat.label,
-                                      activeClipId: defaultClip,
-                                      externalGlbUrl: null,
-                                      externalTaskId: null,
-                                      engine: 'local_procedural',
-                                      providerId: null
-                                    },
-                                    `Switch to ${cat.label}`
-                                  );
-                                }}
-                                style={{ justifyContent: 'flex-start' }}
-                              >
-                                {cat.id === 'character_humanoid' ? 'Low-Poly Rig' : cat.label}
-                              </button>
-                            ))}
-                          </div>
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>
+                          <span>Bundled Humanoid Rigs &amp; Generators</span>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => commitSpecChange({ seed: Math.floor(Math.random() * 9999) }, 'Randomize Seed')}
+                          >
+                            Seed #{spec.seed}
+                          </Button>
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Button
+                            size="xs"
+                            variant={spec.externalGlbUrl === BUNDLED_BASE_HUMANS.male.glbUrl ? 'success' : 'outline'}
+                            onClick={() =>
+                              commitSpecChange(
+                                {
+                                  category: 'character_humanoid',
+                                  name: BUNDLED_BASE_HUMANS.male.label,
+                                  engine: 'provider',
+                                  providerId: 'tripo3d',
+                                  externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
+                                  externalTaskId: 'bundled-tripo-male-base',
+                                  externalPrompt: BUNDLED_BASE_HUMANS.male.prompt
+                                },
+                                'Switch to Bundled Male Base Human'
+                              )
+                            }
+                          >
+                            Male Base (Rigged)
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant={spec.externalGlbUrl === BUNDLED_BASE_HUMANS.female.glbUrl ? 'success' : 'outline'}
+                            onClick={() =>
+                              commitSpecChange(
+                                {
+                                  category: 'character_humanoid',
+                                  name: BUNDLED_BASE_HUMANS.female.label,
+                                  engine: 'provider',
+                                  providerId: 'tripo3d',
+                                  externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
+                                  externalTaskId: 'bundled-tripo-female-base',
+                                  externalPrompt: BUNDLED_BASE_HUMANS.female.prompt
+                                },
+                                'Switch to Bundled Female Base Human'
+                              )
+                            }
+                          >
+                            Female Base (Rigged)
+                          </Button>
                         </div>
-                      ))}
-                    </div>
+
+                        <Separator className="my-0.5" />
+
+                        {(['Characters', 'Creatures & Robots', 'Nature & Cosmic', 'Architecture & Props'] as const).map(
+                          (groupName) => (
+                            <div key={groupName} className="flex flex-col gap-1">
+                              <div className="text-[10px] font-semibold tracking-wider text-sky-400/90 uppercase">
+                                {groupName}
+                              </div>
+                              <div className="grid grid-cols-2 gap-1">
+                                {ASSET_CATEGORIES.filter((c) => c.group === groupName).map((cat) => (
+                                  <Button
+                                    key={cat.id}
+                                    size="xs"
+                                    variant={!spec.externalGlbUrl && spec.category === cat.id ? 'active' : 'outline'}
+                                    className="justify-start truncate"
+                                    onClick={() => {
+                                      const defaultClip = cat.id === 'character_quadruped' ? 'quad_trot' : 'idle';
+                                      commitSpecChange(
+                                        {
+                                          category: cat.id,
+                                          name: cat.id === 'character_humanoid' ? 'Low-Poly Procedural Rig' : cat.label,
+                                          activeClipId: defaultClip,
+                                          externalGlbUrl: null,
+                                          externalTaskId: null,
+                                          engine: 'local_procedural',
+                                          providerId: null
+                                        },
+                                        `Switch to ${cat.label}`
+                                      );
+                                    }}
+                                  >
+                                    {cat.id === 'character_humanoid' ? 'Low-Poly Rig' : cat.label}
+                                  </Button>
+                                ))}
+                              </div>
+                            </div>
+                          )
+                        )}
+                      </CardContent>
+                    </Card>
                   )}
 
                   {/* Quick testing shortcuts */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">Quick Inspect &amp; Test</div>
-                    <div className="ms-grid-2">
-                      <button
-                        className={`ms-btn ms-btn-sm ${overlays.multiView ? 'active' : ''}`}
-                        onClick={() => setOverlays((o) => ({ ...o, multiView: !o.multiView }))}
-                      >
-                        <Columns2 size={12} /> {overlays.multiView ? 'Single View' : '4-Side Multi-View'}
-                      </button>
-                      <button
-                        className={`ms-btn ms-btn-sm ${overlays.platformerMode !== 'off' ? 'success' : ''}`}
-                        onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
-                      >
-                        <Gamepad2 size={12} /> 2D Side-Scroller
-                      </button>
-                      <button
-                        className={`ms-btn ms-btn-sm ${overlays.obstacleCourseMode === 'auto_run' ? 'success' : ''}`}
-                        onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')}
-                      >
-                        <Footprints size={12} /> Stride Course
-                      </button>
-                      <button
-                        className="ms-btn ms-btn-sm"
-                        onClick={() => {
-                          setActiveMode('world');
-                          setWorldSubTab('2d');
-                        }}
-                      >
-                        <Sparkles size={12} /> 3D→2D Pixels
-                      </button>
-                    </div>
-                  </div>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Quick Inspect &amp; Test</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <Button
+                          size="xs"
+                          variant={overlays.multiView ? 'active' : 'outline'}
+                          onClick={() => setOverlays((o) => ({ ...o, multiView: !o.multiView }))}
+                        >
+                          <Columns2 size={12} /> {overlays.multiView ? 'Single View' : '4-Side Multi-View'}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant={overlays.platformerMode !== 'off' ? 'success' : 'outline'}
+                          onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
+                        >
+                          <Gamepad2 size={12} /> 2D Side-Scroller
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant={overlays.obstacleCourseMode === 'auto_run' ? 'success' : 'outline'}
+                          onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')}
+                        >
+                          <Footprints size={12} /> Stride Course
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            setActiveMode('world');
+                            setWorldSubTab('2d');
+                          }}
+                        >
+                          <Sparkles size={12} /> 3D→2D Pixels
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
                 </>
               )}
 
               {/* MODE 2: GEAR & LOOK */}
               {activeMode === 'gear' && (
                 <>
-                  <div className="ms-segmented">
-                    <button
-                      className={`ms-seg-btn ${gearSubTab === 'wardrobe' ? 'active' : ''}`}
-                      onClick={() => setGearSubTab('wardrobe')}
-                    >
-                      Gear &amp; Wardrobe
-                    </button>
-                    <button
-                      className={`ms-seg-btn ${gearSubTab === 'style' ? 'active' : ''}`}
-                      onClick={() => setGearSubTab('style')}
-                    >
-                      Style &amp; Body
-                    </button>
-                  </div>
+                  <Tabs value={gearSubTab} onValueChange={(v) => setGearSubTab(v as 'wardrobe' | 'style')} className="w-full">
+                    <TabsList className="w-full">
+                      <TabsTrigger value="wardrobe">Gear &amp; Wardrobe</TabsTrigger>
+                      <TabsTrigger value="style">Style &amp; Body</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
 
                   {gearSubTab === 'wardrobe' && (
                     <GearWardrobePanel
@@ -1718,173 +1856,182 @@ export const App: React.FC = () => {
 
                   {gearSubTab === 'style' && (
                     <>
-                      <div className="ms-section">
-                        <div className="ms-section-title">Style Gallery (6 Live Looks)</div>
-                        <div className="ms-grid-2">
-                          {PHASE1_LOOKS.map((look) => (
-                            <button
-                              key={look.id}
-                              className={`ms-btn ms-btn-sm ${spec.style.look === look.id ? 'active' : ''}`}
-                              onClick={() =>
-                                commitSpecChange(
-                                  {
-                                    style: {
-                                      ...spec.style,
-                                      look: look.id,
-                                      shadeSteps: look.defaultShadeSteps,
-                                      outlineWidth: look.defaultOutlineWidth,
-                                      outlineColor: look.defaultOutlineColor
-                                    }
-                                  },
-                                  `Look: ${look.label}`
-                                )
-                              }
-                            >
-                              {look.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="ms-grid-2">
-                          <div className="ms-field">
-                            <label>Proportions</label>
-                            <select
-                              className="ms-select"
-                              value={spec.style.proportions}
-                              onChange={(e) =>
-                                commitSpecChange(
-                                  { style: { ...spec.style, proportions: e.target.value as AssetSpec['style']['proportions'] } },
-                                  `Proportions: ${e.target.value}`
-                                )
-                              }
-                            >
-                              <option value="real">Real (1:7.5)</option>
-                              <option value="heroic">Heroic (1:8)</option>
-                              <option value="chibi">Chibi (1:3)</option>
-                            </select>
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>Style Gallery (6 Live Looks)</CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <div className="grid grid-cols-2 gap-1">
+                            {PHASE1_LOOKS.map((look) => (
+                              <Button
+                                key={look.id}
+                                size="xs"
+                                variant={spec.style.look === look.id ? 'active' : 'outline'}
+                                onClick={() =>
+                                  commitSpecChange(
+                                    {
+                                      style: {
+                                        ...spec.style,
+                                        look: look.id,
+                                        shadeSteps: look.defaultShadeSteps,
+                                        outlineWidth: look.defaultOutlineWidth,
+                                        outlineColor: look.defaultOutlineColor
+                                      }
+                                    },
+                                    `Look: ${look.label}`
+                                  )
+                                }
+                              >
+                                {look.label}
+                              </Button>
+                            ))}
                           </div>
-                          <div className="ms-field">
-                            <label>Detail Level</label>
-                            <select
-                              className="ms-select"
-                              value={spec.style.detailLevel}
-                              onChange={(e) =>
-                                commitSpecChange(
-                                  { style: { ...spec.style, detailLevel: e.target.value as AssetSpec['style']['detailLevel'] } },
-                                  `Detail: ${e.target.value}`
-                                )
-                              }
-                            >
-                              <option value="hero">Hero (Fingers+Toes)</option>
-                              <option value="standard">Standard</option>
-                              <option value="crowd">Crowd</option>
-                            </select>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div className="flex flex-col gap-1">
+                              <Label htmlFor="style-proportions">Proportions</Label>
+                              <NativeSelect
+                                id="style-proportions"
+                                value={spec.style.proportions}
+                                onChange={(e) =>
+                                  commitSpecChange(
+                                    { style: { ...spec.style, proportions: e.target.value as AssetSpec['style']['proportions'] } },
+                                    `Proportions: ${e.target.value}`
+                                  )
+                                }
+                              >
+                                <option value="real">Real (1:7.5)</option>
+                                <option value="heroic">Heroic (1:8)</option>
+                                <option value="chibi">Chibi (1:3)</option>
+                              </NativeSelect>
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <Label htmlFor="style-detail">Detail Level</Label>
+                              <NativeSelect
+                                id="style-detail"
+                                value={spec.style.detailLevel}
+                                onChange={(e) =>
+                                  commitSpecChange(
+                                    { style: { ...spec.style, detailLevel: e.target.value as AssetSpec['style']['detailLevel'] } },
+                                    `Detail: ${e.target.value}`
+                                  )
+                                }
+                              >
+                                <option value="hero">Hero (Fingers+Toes)</option>
+                                <option value="standard">Standard</option>
+                                <option value="crowd">Crowd</option>
+                              </NativeSelect>
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="ms-field">
-                          <label>
-                            <span>Triangle Target</span>
-                            <span>{spec.triangleTarget.toLocaleString()}</span>
-                          </label>
-                          <input
-                            className="ms-range"
-                            type="range"
-                            min={1500}
-                            max={45000}
-                            step={500}
-                            value={spec.triangleTarget}
-                            onChange={(e) => setSpec((s) => ({ ...s, triangleTarget: Number(e.target.value) }))}
-                          />
-                        </div>
+                          <div className="flex flex-col gap-1">
+                            <Label className="flex items-center justify-between">
+                              <span>Triangle Target</span>
+                              <span className="font-mono text-foreground tabular-nums">
+                                {spec.triangleTarget.toLocaleString()}
+                              </span>
+                            </Label>
+                            <Slider
+                              min={1500}
+                              max={45000}
+                              step={500}
+                              value={[spec.triangleTarget]}
+                              onValueChange={([val]) => setSpec((s) => ({ ...s, triangleTarget: val }))}
+                            />
+                          </div>
 
-                        <div className="ms-grid-2">
-                          <div className="ms-field">
-                            <label>
-                              <span>Outline</span>
-                              <span>{spec.style.outlineWidth.toFixed(1)}</span>
-                            </label>
-                            <input
-                              className="ms-range"
-                              type="range"
-                              min={0}
-                              max={3.5}
-                              step={0.1}
-                              value={spec.style.outlineWidth}
-                              onChange={(e) =>
-                                setSpec((s) => ({ ...s, style: { ...s.style, outlineWidth: Number(e.target.value) } }))
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div className="flex flex-col gap-1">
+                              <Label className="flex items-center justify-between">
+                                <span>Outline</span>
+                                <span className="font-mono text-foreground tabular-nums">
+                                  {spec.style.outlineWidth.toFixed(1)}
+                                </span>
+                              </Label>
+                              <Slider
+                                min={0}
+                                max={3.5}
+                                step={0.1}
+                                value={[spec.style.outlineWidth]}
+                                onValueChange={([val]) =>
+                                  setSpec((s) => ({ ...s, style: { ...s.style, outlineWidth: val } }))
+                                }
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <Label htmlFor="style-stepped-fps">Stepped FPS</Label>
+                              <NativeSelect
+                                id="style-stepped-fps"
+                                value={spec.style.steppedFps}
+                                onChange={(e) =>
+                                  setSpec((s) => ({
+                                    ...s,
+                                    style: { ...s.style, steppedFps: Number(e.target.value) as 0 | 8 | 12 | 15 }
+                                  }))
+                                }
+                              >
+                                <option value={0}>Smooth 60</option>
+                                <option value={8}>8 fps</option>
+                                <option value={12}>12 fps</option>
+                                <option value={15}>15 fps</option>
+                              </NativeSelect>
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
+
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>
+                            <span>Body Measurements</span>
+                            <Button size="xs" variant="outline" onClick={() => setUseImperial((v) => !v)}>
+                              {useImperial ? 'Imperial' : 'Metric'}
+                            </Button>
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <div className="flex flex-col gap-1">
+                            <Label className="flex items-center justify-between">
+                              <span>Height</span>
+                              <span className="font-mono text-foreground tabular-nums">
+                                {formatMeasure(spec.measurements.heightM)}
+                              </span>
+                            </Label>
+                            <Slider
+                              min={0.9}
+                              max={2.4}
+                              step={0.05}
+                              value={[spec.measurements.heightM]}
+                              onValueChange={([val]) =>
+                                setSpec((s) => ({
+                                  ...s,
+                                  measurements: { ...s.measurements, heightM: val }
+                                }))
                               }
                             />
                           </div>
-                          <div className="ms-field">
-                            <label>Stepped FPS</label>
-                            <select
-                              className="ms-select"
-                              value={spec.style.steppedFps}
-                              onChange={(e) =>
+                          <div className="flex flex-col gap-1">
+                            <Label className="flex items-center justify-between">
+                              <span>Shoulder Width</span>
+                              <span className="font-mono text-foreground tabular-nums">
+                                {formatMeasure(spec.measurements.shoulderWidthM)}
+                              </span>
+                            </Label>
+                            <Slider
+                              min={0.3}
+                              max={0.75}
+                              step={0.02}
+                              value={[spec.measurements.shoulderWidthM]}
+                              onValueChange={([val]) =>
                                 setSpec((s) => ({
                                   ...s,
-                                  style: { ...s.style, steppedFps: Number(e.target.value) as 0 | 8 | 12 | 15 }
+                                  measurements: { ...s.measurements, shoulderWidthM: val }
                                 }))
                               }
-                            >
-                              <option value={0}>Smooth 60</option>
-                              <option value={8}>8 fps</option>
-                              <option value={12}>12 fps</option>
-                              <option value={15}>15 fps</option>
-                            </select>
+                            />
                           </div>
-                        </div>
-                      </div>
-
-                      <div className="ms-section">
-                        <div className="ms-section-title">
-                          <span>Body Measurements</span>
-                          <button className="ms-btn ms-btn-sm" onClick={() => setUseImperial((v) => !v)}>
-                            {useImperial ? 'Imperial' : 'Metric'}
-                          </button>
-                        </div>
-                        <div className="ms-field">
-                          <label>
-                            <span>Height</span>
-                            <span>{formatMeasure(spec.measurements.heightM)}</span>
-                          </label>
-                          <input
-                            className="ms-range"
-                            type="range"
-                            min={0.9}
-                            max={2.4}
-                            step={0.05}
-                            value={spec.measurements.heightM}
-                            onChange={(e) =>
-                              setSpec((s) => ({
-                                ...s,
-                                measurements: { ...s.measurements, heightM: Number(e.target.value) }
-                              }))
-                            }
-                          />
-                        </div>
-                        <div className="ms-field">
-                          <label>
-                            <span>Shoulder Width</span>
-                            <span>{formatMeasure(spec.measurements.shoulderWidthM)}</span>
-                          </label>
-                          <input
-                            className="ms-range"
-                            type="range"
-                            min={0.3}
-                            max={0.75}
-                            step={0.02}
-                            value={spec.measurements.shoulderWidthM}
-                            onChange={(e) =>
-                              setSpec((s) => ({
-                                ...s,
-                                measurements: { ...s.measurements, shoulderWidthM: Number(e.target.value) }
-                              }))
-                            }
-                          />
-                        </div>
-                      </div>
+                        </CardContent>
+                      </Card>
                     </>
                   )}
                 </>
@@ -1893,395 +2040,484 @@ export const App: React.FC = () => {
               {/* MODE 3: RIG & FACE */}
               {activeMode === 'rig' && (
                 <>
-                  <div className="ms-section">
-                    <div className="ms-section-title">Joint Limits &amp; Two-Bone IK</div>
-                    <div className="ms-field">
-                      <label>Limit Profile</label>
-                      <select
-                        className="ms-select"
-                        value={spec.jointLimitProfile}
-                        onChange={(e) =>
-                          commitSpecChange(
-                            { jointLimitProfile: e.target.value as JointLimitProfile },
-                            `Joint limits: ${e.target.value}`
-                          )
-                        }
-                      >
-                        <option value="anatomical">Anatomical (Strict Hinges)</option>
-                        <option value="stylised">Stylised (+25% Range)</option>
-                        <option value="unlimited">Unlimited (Logged in QA)</option>
-                      </select>
-                    </div>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
-                      <input
-                        type="checkbox"
-                        checked={ik.enabled}
-                        onChange={(e) => setIk((prev) => ({ ...prev, enabled: e.target.checked }))}
-                      />
-                      Enable Live Hand IK Targets
-                    </label>
-                    {ik.enabled && (
-                      <div className="ms-grid-2">
-                        <div className="ms-field">
-                          <label>R-Hand Y ({ik.rightHandTarget[1].toFixed(2)}m)</label>
-                          <input
-                            className="ms-range"
-                            type="range"
-                            min={0.6}
-                            max={2.1}
-                            step={0.05}
-                            value={ik.rightHandTarget[1]}
-                            onChange={(e) =>
-                              setIk((p) => ({
-                                ...p,
-                                rightHandTarget: [p.rightHandTarget[0], Number(e.target.value), p.rightHandTarget[2]]
-                              }))
-                            }
-                          />
-                        </div>
-                        <div className="ms-field">
-                          <label>R-Hand Z ({ik.rightHandTarget[2].toFixed(2)}m)</label>
-                          <input
-                            className="ms-range"
-                            type="range"
-                            min={-0.3}
-                            max={1.1}
-                            step={0.05}
-                            value={ik.rightHandTarget[2]}
-                            onChange={(e) =>
-                              setIk((p) => ({
-                                ...p,
-                                rightHandTarget: [p.rightHandTarget[0], p.rightHandTarget[1], Number(e.target.value)]
-                              }))
-                            }
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span>Face, Eyes &amp; 13 Expressions</span>
-                      <Smile size={13} />
-                    </div>
-                    <div className="ms-grid-3">
-                      {EXPRESSIONS.map((ex) => (
-                        <button
-                          key={ex}
-                          className={`ms-btn ms-btn-sm ${spec.expression === ex ? 'active' : ''}`}
-                          onClick={() => setSpec((s) => ({ ...s, expression: ex }))}
-                        >
-                          {ex}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="ms-grid-2">
-                      <div className="ms-field">
-                        <label>Eye Gaze X</label>
-                        <input
-                          className="ms-range"
-                          type="range"
-                          min={-2.5}
-                          max={2.5}
-                          step={0.1}
-                          value={overlays.eyeTarget[0]}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Joint Limits &amp; Two-Bone IK</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor="rig-limit-profile">Limit Profile</Label>
+                        <NativeSelect
+                          id="rig-limit-profile"
+                          value={spec.jointLimitProfile}
                           onChange={(e) =>
-                            setOverlays((o) => ({ ...o, eyeTarget: [Number(e.target.value), o.eyeTarget[1], o.eyeTarget[2]] }))
+                            commitSpecChange(
+                              { jointLimitProfile: e.target.value as JointLimitProfile },
+                              `Joint limits: ${e.target.value}`
+                            )
                           }
+                        >
+                          <option value="anatomical">Anatomical (Strict Hinges)</option>
+                          <option value="stylised">Stylised (+25% Range)</option>
+                          <option value="unlimited">Unlimited (Logged in QA)</option>
+                        </NativeSelect>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2 py-1.5">
+                        <Label htmlFor="ik-toggle" className="cursor-pointer text-[11.5px] font-medium text-foreground">
+                          Enable Live Hand IK Targets
+                        </Label>
+                        <Switch
+                          id="ik-toggle"
+                          checked={ik.enabled}
+                          onCheckedChange={(checked) => setIk((prev) => ({ ...prev, enabled: checked }))}
                         />
                       </div>
-                      <div className="ms-field">
-                        <label>Blink</label>
-                        <input
-                          className="ms-range"
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          value={overlays.blinkAmount}
-                          onChange={(e) => setOverlays((o) => ({ ...o, blinkAmount: Number(e.target.value) }))}
-                        />
-                      </div>
-                    </div>
-                  </div>
+                      {ik.enabled && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div className="flex flex-col gap-1">
+                            <Label className="flex items-center justify-between">
+                              <span>R-Hand Y</span>
+                              <span className="font-mono text-foreground tabular-nums">
+                                {ik.rightHandTarget[1].toFixed(2)}m
+                              </span>
+                            </Label>
+                            <Slider
+                              min={0.6}
+                              max={2.1}
+                              step={0.05}
+                              value={[ik.rightHandTarget[1]]}
+                              onValueChange={([val]) =>
+                                setIk((p) => ({
+                                  ...p,
+                                  rightHandTarget: [p.rightHandTarget[0], val, p.rightHandTarget[2]]
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <Label className="flex items-center justify-between">
+                              <span>R-Hand Z</span>
+                              <span className="font-mono text-foreground tabular-nums">
+                                {ik.rightHandTarget[2].toFixed(2)}m
+                              </span>
+                            </Label>
+                            <Slider
+                              min={-0.3}
+                              max={1.1}
+                              step={0.05}
+                              value={[ik.rightHandTarget[2]]}
+                              onValueChange={([val]) =>
+                                setIk((p) => ({
+                                  ...p,
+                                  rightHandTarget: [p.rightHandTarget[0], p.rightHandTarget[1], val]
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
 
-                  <div className="ms-section">
-                    <div className="ms-section-title">Hand Poses (14) &amp; Toes</div>
-                    <div className="ms-grid-2">
-                      <div className="ms-field">
-                        <label>Right Hand</label>
-                        <select
-                          className="ms-select"
-                          value={spec.handPoseRight}
-                          onChange={(e) => setSpec((s) => ({ ...s, handPoseRight: e.target.value as HandPoseId }))}
-                        >
-                          {Object.keys(HAND_POSE_PRESETS).map((k) => (
-                            <option key={k} value={k}>
-                              {k.replace(/_/g, ' ')}
-                            </option>
-                          ))}
-                        </select>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>
+                        <span>Face, Eyes &amp; 13 Expressions</span>
+                        <Smile size={13} className="text-sky-400" />
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="grid grid-cols-3 gap-1">
+                        {EXPRESSIONS.map((ex) => (
+                          <Button
+                            key={ex}
+                            size="xs"
+                            variant={spec.expression === ex ? 'active' : 'outline'}
+                            className="capitalize"
+                            onClick={() => setSpec((s) => ({ ...s, expression: ex }))}
+                          >
+                            {ex}
+                          </Button>
+                        ))}
                       </div>
-                      <div className="ms-field">
-                        <label>Left Hand</label>
-                        <select
-                          className="ms-select"
-                          value={spec.handPoseLeft}
-                          onChange={(e) => setSpec((s) => ({ ...s, handPoseLeft: e.target.value as HandPoseId }))}
-                        >
-                          {Object.keys(HAND_POSE_PRESETS).map((k) => (
-                            <option key={k} value={k}>
-                              {k.replace(/_/g, ' ')}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="flex flex-col gap-1">
+                          <Label className="flex items-center justify-between">
+                            <span>Eye Gaze X</span>
+                            <span className="font-mono text-foreground tabular-nums">{overlays.eyeTarget[0].toFixed(1)}</span>
+                          </Label>
+                          <Slider
+                            min={-2.5}
+                            max={2.5}
+                            step={0.1}
+                            value={[overlays.eyeTarget[0]]}
+                            onValueChange={([val]) =>
+                              setOverlays((o) => ({ ...o, eyeTarget: [val, o.eyeTarget[1], o.eyeTarget[2]] }))
+                            }
+                          />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label className="flex items-center justify-between">
+                            <span>Blink</span>
+                            <span className="font-mono text-foreground tabular-nums">
+                              {Math.round(overlays.blinkAmount * 100)}%
+                            </span>
+                          </Label>
+                          <Slider
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={[overlays.blinkAmount]}
+                            onValueChange={([val]) => setOverlays((o) => ({ ...o, blinkAmount: val }))}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Hand Poses (14) &amp; Toes</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="flex flex-col gap-1">
+                          <Label htmlFor="rig-right-hand">Right Hand</Label>
+                          <NativeSelect
+                            id="rig-right-hand"
+                            value={spec.handPoseRight}
+                            onChange={(e) => setSpec((s) => ({ ...s, handPoseRight: e.target.value as HandPoseId }))}
+                          >
+                            {Object.keys(HAND_POSE_PRESETS).map((k) => (
+                              <option key={k} value={k}>
+                                {k.replace(/_/g, ' ')}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label htmlFor="rig-left-hand">Left Hand</Label>
+                          <NativeSelect
+                            id="rig-left-hand"
+                            value={spec.handPoseLeft}
+                            onChange={(e) => setSpec((s) => ({ ...s, handPoseLeft: e.target.value as HandPoseId }))}
+                          >
+                            {Object.keys(HAND_POSE_PRESETS).map((k) => (
+                              <option key={k} value={k}>
+                                {k.replace(/_/g, ' ')}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
                 </>
               )}
 
               {/* MODE 4: MOTION & STRIDE OBSTACLE COURSE */}
               {activeMode === 'motion' && (
                 <>
-                  <div className="ms-segmented">
-                    <button
-                      className={`ms-seg-btn ${motionSubTab === 'course' ? 'active' : ''}`}
-                      onClick={() => setMotionSubTab('course')}
-                    >
-                      Stride Course
-                    </button>
-                    <button
-                      className={`ms-seg-btn ${motionSubTab === 'library' ? 'active' : ''}`}
-                      onClick={() => setMotionSubTab('library')}
-                    >
-                      Clips ({visibleClips.length})
-                    </button>
-                    <button
-                      className={`ms-seg-btn ${motionSubTab === 'labs' ? 'active' : ''}`}
-                      onClick={() => setMotionSubTab('labs')}
-                    >
-                      Combat &amp; Impact
-                    </button>
-                  </div>
+                  <Tabs
+                    value={motionSubTab}
+                    onValueChange={(v) => setMotionSubTab(v as 'course' | 'library' | 'labs')}
+                    className="w-full"
+                  >
+                    <TabsList className="w-full">
+                      <TabsTrigger value="course">Stride Course</TabsTrigger>
+                      <TabsTrigger value="library">Clips ({visibleClips.length})</TabsTrigger>
+                      <TabsTrigger value="labs">Combat &amp; Impact</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
 
                   {motionSubTab === 'course' && (
                     <>
-                      <div className="ms-section" style={{ borderColor: 'rgba(56,189,248,0.45)' }}>
-                        <div className="ms-section-title">
-                          <span>QuickPlay: 2.5D Side-Scroller Platformer</span>
-                          <Gamepad2 size={13} color="#38bdf8" />
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.45 }}>
-                          Mario-physics 2.5D side-view course with <b>coyote time</b>, <b>jump buffer</b>,{' '}
-                          <b>apex hang-time</b>, <b>crouch backflip</b>, <b>sprint long-jump</b>,{' '}
-                          <b>mid-air stomp</b>, <b>warp pipe slide</b>, <b>19 coins</b>, and{' '}
-                          <b>side-shooter energy bolts (F)</b>!
-                        </div>
-                        <div className="ms-grid-2">
-                          <button
-                            className={`ms-btn ${overlays.platformerMode === 'auto_demo' ? 'success' : 'primary'}`}
-                            onClick={() =>
-                              togglePlatformerMode(overlays.platformerMode === 'auto_demo' ? 'off' : 'auto_demo')
-                            }
-                          >
-                            <Play size={13} /> {overlays.platformerMode === 'auto_demo' ? 'Stop 2D Demo' : '2D Auto-Demo'}
-                          </button>
-                          <button
-                            className={`ms-btn ${overlays.platformerMode === 'manual' ? 'success' : ''}`}
-                            onClick={() =>
-                              togglePlatformerMode(overlays.platformerMode === 'manual' ? 'off' : 'manual')
-                            }
-                          >
-                            <Gamepad2 size={13} /> {overlays.platformerMode === 'manual' ? 'Exit 2D Play' : 'Manual 2D Play'}
-                          </button>
-                        </div>
-                        {overlays.platformerMode !== 'off' && (
-                          <button className="ms-btn ms-btn-sm" onClick={() => togglePlatformerMode('off')}>
-                            Return to Studio Pedestal
-                          </button>
-                        )}
-                      </div>
+                      <Card className="border-sky-500/40">
+                        <CardHeader>
+                          <CardTitle>
+                            <span>QuickPlay: 2.5D Side-Scroller Platformer</span>
+                            <Gamepad2 size={13} className="text-sky-400" />
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
+                            Mario-physics 2.5D side-view course with <b className="text-foreground">coyote time</b>,{' '}
+                            <b className="text-foreground">jump buffer</b>, <b className="text-foreground">apex hang-time</b>,{' '}
+                            <b className="text-foreground">crouch backflip</b>, <b className="text-foreground">sprint long-jump</b>,{' '}
+                            <b className="text-foreground">mid-air stomp</b>, <b className="text-foreground">warp pipe slide</b>,{' '}
+                            <b className="text-foreground">19 coins</b>, and{' '}
+                            <b className="text-foreground">side-shooter energy bolts (F)</b>!
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <Button
+                              size="sm"
+                              variant={overlays.platformerMode === 'auto_demo' ? 'success' : 'default'}
+                              onClick={() =>
+                                togglePlatformerMode(overlays.platformerMode === 'auto_demo' ? 'off' : 'auto_demo')
+                              }
+                            >
+                              <Play size={12} /> {overlays.platformerMode === 'auto_demo' ? 'Stop 2D Demo' : '2D Auto-Demo'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant={overlays.platformerMode === 'manual' ? 'success' : 'outline'}
+                              onClick={() =>
+                                togglePlatformerMode(overlays.platformerMode === 'manual' ? 'off' : 'manual')
+                              }
+                            >
+                              <Gamepad2 size={12} /> {overlays.platformerMode === 'manual' ? 'Exit 2D Play' : 'Manual 2D Play'}
+                            </Button>
+                          </div>
+                          {overlays.platformerMode !== 'off' && (
+                            <Button size="xs" variant="outline" className="w-full" onClick={() => togglePlatformerMode('off')}>
+                              Return to Studio Pedestal
+                            </Button>
+                          )}
+                        </CardContent>
+                      </Card>
 
-                      <div className="ms-section">
-                        <div className="ms-section-title">
-                          <span>Stride 36m Obstacle Testing Track</span>
-                          <Footprints size={13} color="#38bdf8" />
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.45 }}>
-                          Send your character (Local Rig or Tripo3D Rigged Human with any equipped armor &amp; backpack) through a
-                          metered 36m locomotion track: <b>Sprint → Low Hurdle → Tactical Slide → Chasm Gap Jump → Vault Block → Stairs → Drop Roll → Target Strike</b>.
-                        </div>
-                        <div className="ms-grid-2">
-                          <button
-                            className={`ms-btn ${overlays.obstacleCourseMode === 'auto_run' ? 'success' : 'primary'}`}
-                            onClick={() =>
-                              toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')
-                            }
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>
+                            <span>Stride 36m Obstacle Testing Track</span>
+                            <Footprints size={13} className="text-sky-400" />
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
+                            Send your character (Local Rig or Tripo3D Rigged Human with any equipped armor &amp; backpack) through a
+                            metered 36m locomotion track:{' '}
+                            <b className="text-foreground">
+                              Sprint → Low Hurdle → Tactical Slide → Chasm Gap Jump → Vault Block → Stairs → Drop Roll → Target
+                              Strike
+                            </b>
+                            .
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <Button
+                              size="sm"
+                              variant={overlays.obstacleCourseMode === 'auto_run' ? 'success' : 'default'}
+                              onClick={() =>
+                                toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')
+                              }
+                            >
+                              <Play size={12} /> {overlays.obstacleCourseMode === 'auto_run' ? 'Stop Auto-Run' : 'Auto-Run Course'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant={overlays.obstacleCourseMode === 'manual' ? 'success' : 'outline'}
+                              onClick={() =>
+                                toggleStrideCourse(overlays.obstacleCourseMode === 'manual' ? 'off' : 'manual')
+                              }
+                            >
+                              <Gamepad2 size={12} /> Manual Drive
+                            </Button>
+                          </div>
+                          {overlays.obstacleCourseMode !== 'off' && (
+                            <Button size="xs" variant="outline" className="w-full" onClick={() => toggleStrideCourse('off')}>
+                              Return to Studio Pedestal
+                            </Button>
+                          )}
+                          <Separator />
+                          <div className="text-[10.5px] font-medium text-muted-foreground">Quick Parkour Test Kit</div>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            className="w-full"
+                            onClick={() => {
+                              const runner = GEAR_LOADOUT_PRESETS[0];
+                              commitSpecChange({ gear: { ...spec.gear, ...runner.gear } }, 'Equip Stride Runner Kit');
+                            }}
                           >
-                            <Play size={13} /> {overlays.obstacleCourseMode === 'auto_run' ? 'Stop Auto-Run' : 'Auto-Run Course'}
-                          </button>
-                          <button
-                            className={`ms-btn ${overlays.obstacleCourseMode === 'manual' ? 'success' : ''}`}
-                            onClick={() =>
-                              toggleStrideCourse(overlays.obstacleCourseMode === 'manual' ? 'off' : 'manual')
-                            }
-                          >
-                            <Gamepad2 size={13} /> Manual Drive
-                          </button>
-                        </div>
-                        {overlays.obstacleCourseMode !== 'off' && (
-                          <button className="ms-btn ms-btn-sm" onClick={() => toggleStrideCourse('off')}>
-                            Return to Studio Pedestal
-                          </button>
-                        )}
-                        <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 4 }}>
-                          Quick Parkour Test Kit:
-                        </div>
-                        <button
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => {
-                            const runner = GEAR_LOADOUT_PRESETS[0];
-                            commitSpecChange({ gear: { ...spec.gear, ...runner.gear } }, 'Equip Stride Runner Kit');
-                          }}
-                        >
-                          Equip Standard &ldquo;Stride Runner&rdquo; Gear Kit
-                        </button>
-                      </div>
+                            Equip Standard &ldquo;Stride Runner&rdquo; Gear Kit
+                          </Button>
+                        </CardContent>
+                      </Card>
                     </>
                   )}
 
                   {motionSubTab === 'library' && (
                     <>
-                      <div className="ms-section">
-                        <input
-                          className="ms-input"
-                          placeholder="Search clips (sprint, slide, sword, bow, rifle, crawl...)"
-                          value={clipSearch}
-                          onChange={(e) => setClipSearch(e.target.value)}
-                        />
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          {visibleClips.map((c) => (
-                            <button
-                              key={c.id}
-                              className={`ms-btn ms-btn-sm ${spec.activeClipId === c.id ? 'active' : ''}`}
-                              style={{ justifyContent: 'space-between' }}
+                      <Card>
+                        <CardContent className="pt-2.5">
+                          <Input
+                            placeholder="Search clips (sprint, slide, sword, bow, rifle, crawl...)"
+                            value={clipSearch}
+                            onChange={(e) => setClipSearch(e.target.value)}
+                          />
+                          <div className="flex flex-col gap-1">
+                            {visibleClips.map((c) => (
+                              <Button
+                                key={c.id}
+                                size="xs"
+                                variant={spec.activeClipId === c.id ? 'active' : 'outline'}
+                                className="w-full justify-between"
+                                onClick={() => {
+                                  const gearPatch =
+                                    c.requiredGear && spec.category === 'character_humanoid'
+                                      ? { gear: { ...spec.gear, mainHand: c.requiredGear } }
+                                      : {};
+                                  setSpec((s) => ({ ...s, ...gearPatch, activeClipId: c.id }));
+                                  setScrubTime(null);
+                                  setPlaying(true);
+                                }}
+                              >
+                                <span className="truncate">{c.name}</span>
+                                <Badge variant="secondary" className="px-1.5 py-0 text-[9.5px]">
+                                  {c.group.replace('_', ' ')}
+                                </Badge>
+                              </Button>
+                            ))}
+                          </div>
+                        </CardContent>
+                      </Card>
+
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>
+                            <span>ClipVariant Sliders</span>
+                            <Button
+                              size="xs"
+                              variant="outline"
                               onClick={() => {
-                                const gearPatch =
-                                  c.requiredGear && spec.category === 'character_humanoid'
-                                    ? { gear: { ...spec.gear, mainHand: c.requiredGear } }
-                                    : {};
-                                setSpec((s) => ({ ...s, ...gearPatch, activeClipId: c.id }));
-                                setScrubTime(null);
-                                setPlaying(true);
+                                const saved = {
+                                  ...clipVariant,
+                                  id: `var-${Date.now()}`,
+                                  baseClipId: spec.activeClipId,
+                                  name: `${activeClip.name} (${clipVariant.speed.toFixed(1)}x)`
+                                };
+                                const next = [saved, ...savedVariants].slice(0, 12);
+                                setSavedVariants(next);
+                                void saveKv('clip_variants', next);
+                                setStatusBanner(`Saved ClipVariant "${saved.name}".`);
                               }}
                             >
-                              <span>{c.name}</span>
-                              <span className="ms-badge">{c.group.replace('_', ' ')}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="ms-section">
-                        <div className="ms-section-title">
-                          <span>ClipVariant Sliders</span>
-                          <button
-                            className="ms-btn ms-btn-sm"
-                            onClick={() => {
-                              const saved = {
-                                ...clipVariant,
-                                id: `var-${Date.now()}`,
-                                baseClipId: spec.activeClipId,
-                                name: `${activeClip.name} (${clipVariant.speed.toFixed(1)}x)`
-                              };
-                              const next = [saved, ...savedVariants].slice(0, 12);
-                              setSavedVariants(next);
-                              void saveKv('clip_variants', next);
-                              setStatusBanner(`Saved ClipVariant "${saved.name}".`);
-                            }}
-                          >
-                            Save
-                          </button>
-                        </div>
-                        <div className="ms-grid-2">
-                          <div className="ms-field">
-                            <label>Speed ({clipVariant.speed.toFixed(2)}x)</label>
-                            <input
-                              className="ms-range"
-                              type="range"
-                              min={0.3}
-                              max={2.2}
-                              step={0.05}
-                              value={clipVariant.speed}
-                              onChange={(e) => setClipVariant((v) => ({ ...v, speed: Number(e.target.value) }))}
-                            />
+                              Save
+                            </Button>
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div className="flex flex-col gap-1">
+                              <Label className="flex items-center justify-between">
+                                <span>Speed</span>
+                                <span className="font-mono text-foreground tabular-nums">{clipVariant.speed.toFixed(2)}x</span>
+                              </Label>
+                              <Slider
+                                min={0.3}
+                                max={2.2}
+                                step={0.05}
+                                value={[clipVariant.speed]}
+                                onValueChange={([val]) => setClipVariant((v) => ({ ...v, speed: val }))}
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <Label className="flex items-center justify-between">
+                                <span>Stride</span>
+                                <span className="font-mono text-foreground tabular-nums">
+                                  {clipVariant.strideLength.toFixed(2)}
+                                </span>
+                              </Label>
+                              <Slider
+                                min={0.5}
+                                max={1.6}
+                                step={0.05}
+                                value={[clipVariant.strideLength]}
+                                onValueChange={([val]) => setClipVariant((v) => ({ ...v, strideLength: val }))}
+                              />
+                            </div>
                           </div>
-                          <div className="ms-field">
-                            <label>Stride ({clipVariant.strideLength.toFixed(2)})</label>
-                            <input
-                              className="ms-range"
-                              type="range"
-                              min={0.5}
-                              max={1.6}
-                              step={0.05}
-                              value={clipVariant.strideLength}
-                              onChange={(e) => setClipVariant((v) => ({ ...v, strideLength: Number(e.target.value) }))}
-                            />
-                          </div>
-                        </div>
-                      </div>
+                        </CardContent>
+                      </Card>
                     </>
                   )}
 
                   {motionSubTab === 'labs' && (
-                    <div className="ms-section">
-                      <div className="ms-section-title">
-                        <span>Combat Lab &amp; Active-Ragdoll Impact Lab</span>
-                        <Swords size={13} color="#f59e0b" />
-                      </div>
-                      <div className="ms-grid-2">
-                        <button
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => setSpec((s) => ({ ...s, gear: { ...s.gear, mainHand: 'sword' }, activeClipId: 'sword_combo_3' }))}
-                        >
-                          3-Hit Combo
-                        </button>
-                        <button
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => setSpec((s) => ({ ...s, gear: { ...s.gear, mainHand: 'greatsword' }, activeClipId: 'two_hand_heavy' }))}
-                        >
-                          2H Heavy Sweep
-                        </button>
-                        <button
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => setSpec((s) => ({ ...s, activeClipId: 'throw_overhand' }))}
-                        >
-                          Overhand Throw
-                        </button>
-                        <button
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => setSpec((s) => ({ ...s, gear: { ...s.gear, mainHand: 'staff' }, activeClipId: 'spell_charged_cast' }))}
-                        >
-                          Charged Spell
-                        </button>
-                      </div>
-                      <div className="ms-grid-2" style={{ marginTop: 6 }}>
-                        <button className="ms-btn ms-btn-sm danger" onClick={() => viewportRef.current?.triggerImpact('shoulder', 1.1)}>
-                          <Zap size={12} /> Shoulder Hit
-                        </button>
-                        <button className="ms-btn ms-btn-sm danger" onClick={() => viewportRef.current?.triggerImpact('chest', 1.2)}>
-                          <Zap size={12} /> Chest Stagger
-                        </button>
-                        <button className="ms-btn ms-btn-sm danger" onClick={() => viewportRef.current?.triggerImpact('legs', 1.0)}>
-                          <Zap size={12} /> Trip Stumble
-                        </button>
-                        <button className="ms-btn ms-btn-sm danger" onClick={() => viewportRef.current?.triggerImpact('full_fall', 1.3)}>
-                          <Zap size={12} /> Full Fall
-                        </button>
-                      </div>
-                    </div>
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>
+                          <span>Combat Lab &amp; Active-Ragdoll Impact Lab</span>
+                          <Swords size={13} className="text-amber-400" />
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              setSpec((s) => ({ ...s, gear: { ...s.gear, mainHand: 'sword' }, activeClipId: 'sword_combo_3' }))
+                            }
+                          >
+                            3-Hit Combo
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              setSpec((s) => ({
+                                ...s,
+                                gear: { ...s.gear, mainHand: 'greatsword' },
+                                activeClipId: 'two_hand_heavy'
+                              }))
+                            }
+                          >
+                            2H Heavy Sweep
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => setSpec((s) => ({ ...s, activeClipId: 'throw_overhand' }))}
+                          >
+                            Overhand Throw
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              setSpec((s) => ({
+                                ...s,
+                                gear: { ...s.gear, mainHand: 'staff' },
+                                activeClipId: 'spell_charged_cast'
+                              }))
+                            }
+                          >
+                            Charged Spell
+                          </Button>
+                        </div>
+                        <Separator />
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Button
+                            size="xs"
+                            variant="destructive"
+                            onClick={() => viewportRef.current?.triggerImpact('shoulder', 1.1)}
+                          >
+                            <Zap size={12} /> Shoulder Hit
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="destructive"
+                            onClick={() => viewportRef.current?.triggerImpact('chest', 1.2)}
+                          >
+                            <Zap size={12} /> Chest Stagger
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="destructive"
+                            onClick={() => viewportRef.current?.triggerImpact('legs', 1.0)}
+                          >
+                            <Zap size={12} /> Trip Stumble
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="destructive"
+                            onClick={() => viewportRef.current?.triggerImpact('full_fall', 1.3)}
+                          >
+                            <Zap size={12} /> Full Fall
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
                   )}
                 </>
               )}
@@ -2289,149 +2525,159 @@ export const App: React.FC = () => {
               {/* MODE 5: WORLD, SPEECH & 2D */}
               {activeMode === 'world' && (
                 <>
-                  <div className="ms-segmented">
-                    <button
-                      className={`ms-seg-btn ${worldSubTab === 'dungeon' ? 'active' : ''}`}
-                      onClick={() => setWorldSubTab('dungeon')}
-                    >
-                      Dungeon
-                    </button>
-                    <button
-                      className={`ms-seg-btn ${worldSubTab === 'speech' ? 'active' : ''}`}
-                      onClick={() => setWorldSubTab('speech')}
-                    >
-                      Speech
-                    </button>
-                    <button
-                      className={`ms-seg-btn ${worldSubTab === '2d' ? 'active' : ''}`}
-                      onClick={() => setWorldSubTab('2d')}
-                    >
-                      2D &amp; FX
-                    </button>
-                  </div>
+                  <Tabs
+                    value={worldSubTab}
+                    onValueChange={(v) => setWorldSubTab(v as 'dungeon' | 'speech' | '2d')}
+                    className="w-full"
+                  >
+                    <TabsList className="w-full">
+                      <TabsTrigger value="dungeon">Dungeon</TabsTrigger>
+                      <TabsTrigger value="speech">Speech</TabsTrigger>
+                      <TabsTrigger value="2d">2D &amp; FX</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
 
                   {worldSubTab === 'dungeon' && (
-                    <div className="ms-section">
-                      <div className="ms-section-title">5-Room Dungeon (7 Live Themes)</div>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
-                        <input
-                          type="checkbox"
-                          checked={overlays.showDungeonAroundChar || spec.category === 'dungeon'}
-                          onChange={(e) =>
-                            setOverlays((o) => ({
-                              ...o,
-                              obstacleCourseMode: 'off',
-                              showDungeonAroundChar: e.target.checked
-                            }))
-                          }
-                        />
-                        Show 5-Room Dungeon Around Character
-                      </label>
-                      <div className="ms-grid-2">
-                        {Object.values(PHASE1_THEMES).map((t) => (
-                          <button
-                            key={t.id}
-                            className={`ms-btn ms-btn-sm ${spec.dungeonTheme === t.id ? 'active' : ''}`}
-                            onClick={() => {
-                              setOverlays((o) => ({ ...o, obstacleCourseMode: 'off', showDungeonAroundChar: true }));
-                              commitSpecChange({ dungeonTheme: t.id as DungeonTheme }, `Theme: ${t.label}`);
-                            }}
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>5-Room Dungeon (7 Live Themes)</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2 py-1.5">
+                          <Label
+                            htmlFor="dungeon-around-toggle"
+                            className="cursor-pointer text-[11.5px] font-medium text-foreground"
                           >
-                            {t.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="ms-field">
-                        <label>Gore Level</label>
-                        <select
-                          className="ms-select"
-                          value={spec.goreLevel}
-                          onChange={(e) => commitSpecChange({ goreLevel: e.target.value as GoreLevel }, `Gore: ${e.target.value}`)}
-                        >
-                          <option value="off">Off (Clean)</option>
-                          <option value="mild">Mild</option>
-                          <option value="full">Full (Gory/Hell)</option>
-                        </select>
-                      </div>
-                      <div className="ms-grid-3">
-                        <button
-                          className={`ms-btn ms-btn-sm ${overlays.doorOpen ? 'active' : ''}`}
-                          onClick={() => setOverlays((o) => ({ ...o, doorOpen: !o.doorOpen }))}
-                        >
-                          Door
-                        </button>
-                        <button
-                          className={`ms-btn ms-btn-sm ${overlays.leverPulled ? 'active' : ''}`}
-                          onClick={() => setOverlays((o) => ({ ...o, leverPulled: !o.leverPulled, doorOpen: !o.leverPulled }))}
-                        >
-                          Lever
-                        </button>
-                        <button
-                          className={`ms-btn ms-btn-sm ${overlays.chestOpen ? 'active' : ''}`}
-                          onClick={() => setOverlays((o) => ({ ...o, chestOpen: !o.chestOpen }))}
-                        >
-                          Chest
-                        </button>
-                      </div>
-                    </div>
+                            Show 5-Room Dungeon Around Character
+                          </Label>
+                          <Switch
+                            id="dungeon-around-toggle"
+                            checked={overlays.showDungeonAroundChar || spec.category === 'dungeon'}
+                            onCheckedChange={(checked) =>
+                              setOverlays((o) => ({
+                                ...o,
+                                obstacleCourseMode: 'off',
+                                showDungeonAroundChar: checked
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {Object.values(PHASE1_THEMES).map((t) => (
+                            <Button
+                              key={t.id}
+                              size="xs"
+                              variant={spec.dungeonTheme === t.id ? 'active' : 'outline'}
+                              onClick={() => {
+                                setOverlays((o) => ({ ...o, obstacleCourseMode: 'off', showDungeonAroundChar: true }));
+                                commitSpecChange({ dungeonTheme: t.id as DungeonTheme }, `Theme: ${t.label}`);
+                              }}
+                            >
+                              {t.label}
+                            </Button>
+                          ))}
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label htmlFor="world-gore-level">Gore Level</Label>
+                          <NativeSelect
+                            id="world-gore-level"
+                            value={spec.goreLevel}
+                            onChange={(e) => commitSpecChange({ goreLevel: e.target.value as GoreLevel }, `Gore: ${e.target.value}`)}
+                          >
+                            <option value="off">Off (Clean)</option>
+                            <option value="mild">Mild</option>
+                            <option value="full">Full (Gory/Hell)</option>
+                          </NativeSelect>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          <Button
+                            size="xs"
+                            variant={overlays.doorOpen ? 'active' : 'outline'}
+                            onClick={() => setOverlays((o) => ({ ...o, doorOpen: !o.doorOpen }))}
+                          >
+                            Door
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant={overlays.leverPulled ? 'active' : 'outline'}
+                            onClick={() => setOverlays((o) => ({ ...o, leverPulled: !o.leverPulled, doorOpen: !o.leverPulled }))}
+                          >
+                            Lever
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant={overlays.chestOpen ? 'active' : 'outline'}
+                            onClick={() => setOverlays((o) => ({ ...o, chestOpen: !o.chestOpen }))}
+                          >
+                            Chest
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
                   )}
 
                   {worldSubTab === 'speech' && (
-                    <div className="ms-section">
-                      <div className="ms-section-title">
-                        <span>Speech &amp; Lip Sync (EN / SV)</span>
-                        <Mic size={13} color="#38bdf8" />
-                      </div>
-                      <div className="ms-grid-2">
-                        <button
-                          className={`ms-btn ms-btn-sm ${speechLang === 'en' ? 'active' : ''}`}
-                          onClick={() => {
-                            setSpeechLang('en');
-                            setSpeechText('Stand ready! The northern gate opens at dusk.');
-                          }}
-                        >
-                          English
-                        </button>
-                        <button
-                          className={`ms-btn ms-btn-sm ${speechLang === 'sv' ? 'active' : ''}`}
-                          onClick={() => {
-                            setSpeechLang('sv');
-                            setSpeechText('Håll dig redo! Den norra porten öppnas vid skymningen.');
-                          }}
-                        >
-                          Svenska
-                        </button>
-                      </div>
-                      <textarea
-                        className="ms-textarea"
-                        rows={3}
-                        value={speechText}
-                        onChange={(e) => setSpeechText(e.target.value)}
-                      />
-                      <div className="ms-grid-2">
-                        <button className="ms-btn primary" onClick={handleSpeakLine}>
-                          <Play size={13} /> Speak &amp; Sync
-                        </button>
-                        <button className="ms-btn" onClick={() => setLipSyncPlaying((p) => !p)}>
-                          {lipSyncPlaying ? 'Stop' : 'Loop'}
-                        </button>
-                      </div>
-                      <div className="ms-field">
-                        <label>Upload Audio (.wav / .mp3)</label>
-                        <input
-                          type="file"
-                          accept="audio/*"
-                          className="ms-input"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) void handleAudioUpload(file);
-                          }}
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>
+                          <span>Speech &amp; Lip Sync (EN / SV)</span>
+                          <Mic size={13} className="text-sky-400" />
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Button
+                            size="xs"
+                            variant={speechLang === 'en' ? 'active' : 'outline'}
+                            onClick={() => {
+                              setSpeechLang('en');
+                              setSpeechText('Stand ready! The northern gate opens at dusk.');
+                            }}
+                          >
+                            English
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant={speechLang === 'sv' ? 'active' : 'outline'}
+                            onClick={() => {
+                              setSpeechLang('sv');
+                              setSpeechText('Håll dig redo! Den norra porten öppnas vid skymningen.');
+                            }}
+                          >
+                            Svenska
+                          </Button>
+                        </div>
+                        <Textarea
+                          rows={3}
+                          value={speechText}
+                          onChange={(e) => setSpeechText(e.target.value)}
                         />
-                      </div>
-                      <button className="ms-btn ms-btn-sm" onClick={() => setSettingsOpen(true)}>
-                        <Plug size={12} /> ElevenLabs.io Adapter
-                      </button>
-                    </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Button size="sm" variant="default" onClick={handleSpeakLine}>
+                            <Play size={12} /> Speak &amp; Sync
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => setLipSyncPlaying((p) => !p)}>
+                            {lipSyncPlaying ? 'Stop' : 'Loop'}
+                          </Button>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label htmlFor="speech-audio-upload">Upload Audio (.wav / .mp3)</Label>
+                          <Input
+                            id="speech-audio-upload"
+                            type="file"
+                            accept="audio/*"
+                            className="file:text-[11px] file:text-muted-foreground"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void handleAudioUpload(file);
+                            }}
+                          />
+                        </div>
+                        <Button size="xs" variant="outline" className="w-full" onClick={() => setSettingsOpen(true)}>
+                          <Plug size={12} /> ElevenLabs.io Adapter
+                        </Button>
+                      </CardContent>
+                    </Card>
                   )}
 
                   {worldSubTab === '2d' && (
@@ -2460,77 +2706,75 @@ export const App: React.FC = () => {
           <aside className="ms-right-dock" style={{ order: 3 }}>
             <div className="ms-inspector-header">
               <span>Inspector &amp; QA</span>
-              <button className="ms-btn ms-btn-sm" onClick={() => setRightDockOpen(false)} title="Collapse Right Dock (])">
+              <Button size="iconXs" variant="ghost" onClick={() => setRightDockOpen(false)} title="Collapse Right Dock (])">
                 <PanelRightClose size={12} />
-              </button>
+              </Button>
             </div>
             <div className="ms-panel-body">{renderReviewContent()}</div>
           </aside>
         )}
       </div>
 
-      {/* ADAPTIVE DESKTOP BOTTOM TIMELINE (0px hidden on static props, slim 44px by default on animated rigs) */}
+      {/* ADAPTIVE DESKTOP BOTTOM TIMELINE (0px hidden on static props, slim 36px by default on animated rigs) */}
       {isAnimatedAsset && (
         <footer className="ms-timeline">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                className="ms-btn ms-btn-sm primary"
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Button
+                size="xs"
+                variant="default"
                 onClick={() => {
                   setScrubTime(null);
                   setPlaying((p) => !p);
                 }}
               >
                 {playing ? <Pause size={12} /> : <Play size={12} />} {playing ? 'Pause' : 'Play'}
-              </button>
-              <span style={{ fontWeight: 600, fontSize: 12 }}>
+              </Button>
+              <span className="truncate text-xs font-semibold text-foreground">
                 {overlays.platformerMode !== 'off'
                   ? platformerHud?.zoneLabel || '2.5D Side-Scroller'
                   : overlays.obstacleCourseMode === 'auto_run'
                     ? courseZone || 'Stride Course'
                     : activeClip.name}
               </span>
-              <span className="ms-badge cyan">{activeClip.group.replace('_', ' ')}</span>
-              <span style={{ fontSize: 11, color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
+              <Badge variant="info">{activeClip.group.replace('_', ' ')}</Badge>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
                 {(scrubTime ?? (currentTime % activeClip.durationSec)).toFixed(2)}s / {activeClip.durationSec.toFixed(2)}s
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="flex shrink-0 items-center gap-1.5">
               {activeClip.events.map((ev, idx) => (
-                <span key={idx} className="ms-badge amber">
+                <Badge key={idx} variant="warning">
                   @{Math.round(ev.timeNorm * 100)}% {ev.label}
-                </span>
+                </Badge>
               ))}
-              <button
-                className="ms-btn ms-btn-sm"
-                onClick={() => setTimelineExpanded((v) => !v)}
-              >
+              <Button size="xs" variant="outline" onClick={() => setTimelineExpanded((v) => !v)}>
                 {timelineExpanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
                 {timelineExpanded ? 'Slim' : 'Scrub'}
-              </button>
+              </Button>
             </div>
           </div>
 
           {timelineExpanded && (
-            <>
-              <input
-                className="ms-range"
-                type="range"
+            <div className="flex flex-col gap-1 pt-0.5">
+              <Slider
                 min={0}
-                max={activeClip.durationSec}
+                max={Math.max(0.01, activeClip.durationSec)}
                 step={0.01}
-                value={scrubTime ?? (currentTime % activeClip.durationSec)}
-                onChange={(e) => {
+                value={[scrubTime ?? (currentTime % Math.max(0.01, activeClip.durationSec))]}
+                onValueChange={([val]) => {
                   setPlaying(false);
-                  setScrubTime(Number(e.target.value));
+                  setScrubTime(val);
                 }}
               />
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#64748b' }}>
+              <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
                 <span>Layers: Base Locomotion · Upper-Body Weapon/Aim · Face/ARKit Visemes · Fingers &amp; Toes</span>
-                <span>Engine: {spec.engine} · Limits: {spec.jointLimitProfile}</span>
+                <span>
+                  Engine: {spec.engine} · Limits: {spec.jointLimitProfile}
+                </span>
               </div>
-            </>
+            </div>
           )}
         </footer>
       )}
@@ -2540,7 +2784,8 @@ export const App: React.FC = () => {
         {MODE_META.map((m) => (
           <button
             key={m.id}
-            className={`ms-mobile-nav-btn ${activeMode === m.id && mobileSheet !== 'collapsed' ? 'active' : ''}`}
+            type="button"
+            className={cn('ms-mobile-nav-btn', activeMode === m.id && mobileSheet !== 'collapsed' && 'active')}
             onClick={() => handleSelectMode(m.id, true)}
           >
             {m.icon}

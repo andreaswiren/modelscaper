@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, RefreshCw, Smile, Sparkles, User } from 'lucide-react';
+import { CheckCircle2, Dices, Loader2, RefreshCw, Smile, Sparkles, User } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+  NativeSelect,
+  Separator,
+  Slider
+} from '@/components/ui';
 
 interface GnmGenerateCardProps {
   onModelReady: (payload: {
@@ -98,115 +111,157 @@ export const GnmGenerateCard: React.FC<GnmGenerateCardProps> = ({ onModelReady, 
   };
 
   return (
-    <div className="ms-section" style={{ borderColor: 'rgba(16,185,129,0.45)' }}>
-      <div className="ms-section-title">
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <Sparkles size={13} color="#10b981" /> Google GNM (Built-in Body &amp; Face)
-        </span>
-        <button className="ms-btn ms-btn-sm" onClick={() => void checkStatus()} title="Refresh GNM status">
-          <RefreshCw size={11} />
-        </button>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-        <span className={`ms-badge ${status?.available ? 'green' : 'amber'}`}>
-          {status?.available ? 'Built-in Engine Ready (No API Key)' : 'Checking Built-in GNM...'}
-        </span>
-        <span className="ms-badge cyan">Apache 2.0 · Local CPU · 6 Morphs</span>
-      </div>
-
-      <div className="ms-grid-2">
-        <button
-          className="ms-btn success ms-btn-sm"
-          onClick={() => handleLoadCached('body')}
-          title="Load Google GNM Body V4 (37k verts, 64 joints, 6 facial blendshapes)"
-        >
-          <User size={12} /> GNM Body V4
-        </button>
-        <button
-          className="ms-btn success ms-btn-sm"
-          onClick={() => handleLoadCached('head')}
-          title="Load Google GNM Head V4 (17.8k verts, eyes/teeth/tongue, 6 facial blendshapes)"
-        >
-          <Smile size={12} /> GNM Head V4
-        </button>
-      </div>
-
-      <div className="ms-grid-2">
-        <div className="ms-field">
-          <label>Variant</label>
-          <select
-            className="ms-select"
-            value={variant}
-            onChange={(e) => setVariant(e.target.value as 'body' | 'head')}
+    <Card className="border-emerald-500/40">
+      <CardHeader>
+        <CardTitle>
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground">
+            <Sparkles className="h-3 w-3 shrink-0 text-emerald-400" />
+            <span className="truncate">Google GNM · Built-in</span>
+          </span>
+          <Button
+            variant="ghost"
+            size="iconXs"
+            onClick={() => void checkStatus()}
+            title="Refresh GNM status"
+            aria-label="Refresh GNM status"
           >
-            <option value="body">Full Body + Face (V4)</option>
-            <option value="head">Detailed Head + Eyes (V4)</option>
-          </select>
+            <RefreshCw className="h-3 w-3" />
+          </Button>
+        </CardTitle>
+      </CardHeader>
+
+      <CardContent>
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <Badge variant={status?.available ? 'success' : 'warning'} className="max-w-full truncate">
+            {status?.available ? 'Built-in Engine Ready (No API Key)' : 'Checking Built-in GNM...'}
+          </Badge>
+          <Badge variant="info" className="max-w-full truncate">
+            Apache 2.0 · Local CPU · 6 Morphs
+          </Badge>
         </div>
-        <div className="ms-field">
-          <label>Identity Seed</label>
-          <div style={{ display: 'flex', gap: 4 }}>
-            <input
-              type="number"
-              className="ms-input"
-              value={seed}
-              min={0}
-              max={99999}
-              onChange={(e) => setSeed(Number(e.target.value))}
-            />
-            <button
-              className="ms-btn ms-btn-sm"
-              onClick={() => setSeed(Math.floor(Math.random() * 9000) + 1)}
-              title="Randomize GNM identity"
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            variant="success"
+            size="xs"
+            className="w-full min-w-0"
+            onClick={() => handleLoadCached('body')}
+            title="Load Google GNM Body V4 (37k verts, 64 joints, 6 facial blendshapes)"
+          >
+            <User className="h-3 w-3 shrink-0" />
+            <span className="truncate">GNM Body V4</span>
+          </Button>
+          <Button
+            variant="success"
+            size="xs"
+            className="w-full min-w-0"
+            onClick={() => handleLoadCached('head')}
+            title="Load Google GNM Head V4 (17.8k verts, eyes/teeth/tongue, 6 facial blendshapes)"
+          >
+            <Smile className="h-3 w-3 shrink-0" />
+            <span className="truncate">GNM Head V4</span>
+          </Button>
+        </div>
+
+        <Separator />
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label htmlFor="gnm-variant">Variant</Label>
+            <NativeSelect
+              id="gnm-variant"
+              value={variant}
+              onChange={(e) => setVariant(e.target.value as 'body' | 'head')}
             >
-              🎲
-            </button>
+              <option value="body">Full Body + Face (V4)</option>
+              <option value="head">Detailed Head + Eyes (V4)</option>
+            </NativeSelect>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label htmlFor="gnm-seed">Identity Seed</Label>
+            <div className="flex items-center gap-1">
+              <Input
+                id="gnm-seed"
+                type="number"
+                className="min-w-0 tabular-nums"
+                value={seed}
+                min={0}
+                max={99999}
+                onChange={(e) => setSeed(Number(e.target.value))}
+              />
+              <Button
+                variant="outline"
+                size="icon"
+                className="shrink-0"
+                onClick={() => setSeed(Math.floor(Math.random() * 9000) + 1)}
+                title="Randomize GNM identity"
+                aria-label="Randomize GNM identity"
+              >
+                <Dices className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="ms-grid-2">
-        <div className="ms-field">
-          <label>Height ({heightScale.toFixed(2)}×)</label>
-          <input
-            type="range"
-            className="ms-range"
-            min={0.82}
-            max={1.2}
-            step={0.02}
-            value={heightScale}
-            onChange={(e) => setHeightScale(Number(e.target.value))}
-          />
+        <div className="grid grid-cols-2 items-end gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <Label>Height</Label>
+              <span className="text-[10.5px] font-medium tabular-nums text-muted-foreground">
+                {heightScale.toFixed(2)}×
+              </span>
+            </div>
+            <Slider
+              min={0.82}
+              max={1.2}
+              step={0.02}
+              value={[heightScale]}
+              onValueChange={([v]) => setHeightScale(v)}
+              className="h-7"
+              aria-label="Height scale"
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label htmlFor="gnm-expression">Base Expression</Label>
+            <NativeSelect
+              id="gnm-expression"
+              value={expression}
+              onChange={(e) => setExpression(e.target.value)}
+            >
+              <option value="neutral">Neutral</option>
+              <option value="happy">Happy</option>
+              <option value="sad">Sad</option>
+              <option value="angry">Angry</option>
+              <option value="surprised">Surprised</option>
+              <option value="jawOpen">Jaw Open</option>
+              <option value="blink">Blink</option>
+            </NativeSelect>
+          </div>
         </div>
-        <div className="ms-field">
-          <label>Base Expression</label>
-          <select className="ms-select" value={expression} onChange={(e) => setExpression(e.target.value)}>
-            <option value="neutral">Neutral</option>
-            <option value="happy">Happy</option>
-            <option value="sad">Sad</option>
-            <option value="angry">Angry</option>
-            <option value="surprised">Surprised</option>
-            <option value="jawOpen">Jaw Open</option>
-            <option value="blink">Blink</option>
-          </select>
-        </div>
-      </div>
 
-      <button className="ms-btn primary ms-btn-sm" disabled={generating} onClick={() => void handleGenerateCustom()}>
-        {generating ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />}
-        {generating ? 'Synthesizing GNM Mesh...' : `Generate Parametric GNM ${variant === 'body' ? 'Body' : 'Head'}`}
-      </button>
+        <Button
+          variant="default"
+          size="sm"
+          className="w-full"
+          disabled={generating}
+          onClick={() => void handleGenerateCustom()}
+        >
+          {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+          <span className="truncate">
+            {generating ? 'Synthesizing GNM Mesh...' : `Generate Parametric GNM ${variant === 'body' ? 'Body' : 'Head'}`}
+          </span>
+        </Button>
 
-      <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
-        Supports live Rig &amp; Face expressions, Blink, and EN/SV Lip Sync via embedded glTF morph targets.
-      </div>
+        <p className="text-[10.5px] leading-snug text-muted-foreground">
+          Supports live Rig &amp; Face expressions, Blink, and EN/SV Lip Sync via embedded glTF morph targets.
+        </p>
 
-      {error && (
-        <div style={{ fontSize: 11, color: '#fca5a5', background: 'rgba(239,68,68,0.14)', padding: '6px 8px', borderRadius: 6 }}>
-          {error}
-        </div>
-      )}
-    </div>
+        {error && (
+          <div className="rounded-md border border-red-500/35 bg-red-500/12 px-2 py-1.5 text-[11px] text-red-300 break-words">
+            {error}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 };

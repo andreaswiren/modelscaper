@@ -1,5 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CloudLightning, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Label,
+  NativeSelect,
+  Separator,
+  Switch,
+  Textarea
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 interface TripoGenerateCardProps {
   onModelReady: (payload: {
@@ -207,142 +221,187 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
   const liveBalance = serverStatus?.balance?.data?.balance;
 
   return (
-    <div className="ms-section" style={{ borderColor: serverStatus?.configured ? 'rgba(56,189,248,0.45)' : '#22304f' }}>
-      <div className="ms-section-title">
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <CloudLightning size={13} color="#38bdf8" /> Tripo3D Live AI Human
-        </span>
-        <button className="ms-btn ms-btn-sm" onClick={() => void checkStatus()} title="Refresh server key status">
-          <RefreshCw size={11} />
-        </button>
-      </div>
+    <Card className={cn(serverStatus?.configured && 'border-sky-500/40')}>
+      <CardHeader>
+        <CardTitle>
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground">
+            <CloudLightning className="h-3 w-3 shrink-0 text-sky-400" />
+            <span className="truncate">Tripo3D Live AI Human</span>
+          </span>
+          <Button
+            variant="ghost"
+            size="iconXs"
+            onClick={() => void checkStatus()}
+            title="Refresh server key status"
+            aria-label="Refresh server key status"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </Button>
+        </CardTitle>
+      </CardHeader>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
-        <span className={`ms-badge ${serverStatus?.configured ? 'green' : 'amber'}`}>
-          {serverStatus?.configured ? 'Server Key Connected' : 'Waiting for TRIPO3D_API_KEY'}
-        </span>
-        {typeof liveBalance === 'number' && (
-          <span className="ms-badge cyan">Balance: {liveBalance.toLocaleString()} credits</span>
+      <CardContent>
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <Badge variant={serverStatus?.configured ? 'success' : 'warning'} className="max-w-full truncate">
+            {serverStatus?.configured ? 'Server Key Connected' : 'Waiting for TRIPO3D_API_KEY'}
+          </Badge>
+          {typeof liveBalance === 'number' && (
+            <Badge variant="info" className="tabular-nums">
+              Balance: {liveBalance.toLocaleString()} credits
+            </Badge>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            variant="success"
+            size="xs"
+            className="w-full min-w-0"
+            onClick={() => {
+              const m = cachedBases?.male;
+              onModelReady({
+                glbUrl: '/models/tripo-base-male-rigged.glb',
+                taskId: m?.rigTaskId || m?.genTaskId || 'bundled-tripo-male-base',
+                prompt: m?.prompt || 'Bundled Tripo3D Bald Male Base Human in Briefs (66-bone Mixamo Rig)',
+                creditsConsumed: 0,
+                rigged: true,
+                label: 'Tripo3D Male Base',
+                clearGear: true
+              });
+            }}
+            title="Bundled Bald Male Base Human in Briefs (Mixamo Rigged GLB, ready for gear)"
+          >
+            <CheckCircle2 className="h-3 w-3 shrink-0" />
+            <span className="truncate">Male Base</span>
+          </Button>
+          <Button
+            variant="success"
+            size="xs"
+            className="w-full min-w-0"
+            onClick={() => {
+              const f = cachedBases?.female;
+              onModelReady({
+                glbUrl: '/models/tripo-base-female-rigged.glb',
+                taskId: f?.rigTaskId || f?.genTaskId || 'bundled-tripo-female-base',
+                prompt: f?.prompt || 'Bundled Tripo3D Bald Female Base Human in Bra & Briefs (66-bone Mixamo Rig)',
+                creditsConsumed: 0,
+                rigged: true,
+                label: 'Tripo3D Female Base',
+                clearGear: true
+              });
+            }}
+            title="Bundled Bald Female Base Human in Bra & Briefs (Mixamo Rigged GLB, ready for gear)"
+          >
+            <CheckCircle2 className="h-3 w-3 shrink-0" />
+            <span className="truncate">Female Base</span>
+          </Button>
+        </div>
+
+        {cachedHuman && (
+          <Button
+            variant="secondary"
+            size="xs"
+            className="w-full min-w-0 justify-start"
+            onClick={() => {
+              const url = cachedHuman.riggedGlbUrl || cachedHuman.meshGlbUrl || '';
+              if (!url) return;
+              onModelReady({
+                glbUrl: url,
+                taskId: cachedHuman.rigTaskId || cachedHuman.genTaskId,
+                prompt: cachedHuman.prompt,
+                creditsConsumed: (cachedHuman.creditsConsumedGen ?? 0) + (cachedHuman.creditsConsumedRig ?? 0),
+                rigged: Boolean(cachedHuman.riggedGlbUrl),
+                label: 'Tripo3D Adventurer'
+              });
+            }}
+          >
+            <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+            <span className="truncate">
+              Load Saved Explorer ({cachedHuman.riggedGlbUrl ? 'Rigged GLB' : 'PBR GLB'})
+            </span>
+          </Button>
         )}
-      </div>
 
-      <div className="ms-grid-2">
-        <button
-          className="ms-btn success ms-btn-sm"
-          onClick={() => {
-            const m = cachedBases?.male;
-            onModelReady({
-              glbUrl: '/models/tripo-base-male-rigged.glb',
-              taskId: m?.rigTaskId || m?.genTaskId || 'bundled-tripo-male-base',
-              prompt: m?.prompt || 'Bundled Tripo3D Bald Male Base Human in Briefs (66-bone Mixamo Rig)',
-              creditsConsumed: 0,
-              rigged: true,
-              label: 'Tripo3D Male Base',
-              clearGear: true
-            });
-          }}
-          title="Bundled Bald Male Base Human in Briefs (Mixamo Rigged GLB, ready for gear)"
-        >
-          <CheckCircle2 size={12} /> Male Base (Bundled)
-        </button>
-        <button
-          className="ms-btn success ms-btn-sm"
-          onClick={() => {
-            const f = cachedBases?.female;
-            onModelReady({
-              glbUrl: '/models/tripo-base-female-rigged.glb',
-              taskId: f?.rigTaskId || f?.genTaskId || 'bundled-tripo-female-base',
-              prompt: f?.prompt || 'Bundled Tripo3D Bald Female Base Human in Bra & Briefs (66-bone Mixamo Rig)',
-              creditsConsumed: 0,
-              rigged: true,
-              label: 'Tripo3D Female Base',
-              clearGear: true
-            });
-          }}
-          title="Bundled Bald Female Base Human in Bra & Briefs (Mixamo Rigged GLB, ready for gear)"
-        >
-          <CheckCircle2 size={12} /> Female Base (Bundled)
-        </button>
-      </div>
+        <Separator />
 
-      {cachedHuman && (
-        <button
-          className="ms-btn ms-btn-sm"
-          onClick={() => {
-            const url = cachedHuman.riggedGlbUrl || cachedHuman.meshGlbUrl || '';
-            if (!url) return;
-            onModelReady({
-              glbUrl: url,
-              taskId: cachedHuman.rigTaskId || cachedHuman.genTaskId,
-              prompt: cachedHuman.prompt,
-              creditsConsumed: (cachedHuman.creditsConsumedGen ?? 0) + (cachedHuman.creditsConsumedRig ?? 0),
-              rigged: Boolean(cachedHuman.riggedGlbUrl),
-              label: 'Tripo3D Adventurer'
-            });
-          }}
-        >
-          <CheckCircle2 size={13} /> Load Saved Explorer ({cachedHuman.riggedGlbUrl ? 'Rigged GLB' : 'PBR GLB'})
-        </button>
-      )}
+        <Textarea
+          rows={3}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder="Describe your human character in A-pose..."
+          aria-label="Tripo3D character prompt"
+        />
 
-      <textarea
-        className="ms-textarea"
-        rows={3}
-        value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
-        placeholder="Describe your human character in A-pose..."
-      />
-
-      <div className="ms-grid-2">
-        <div className="ms-field">
-          <label>Tripo v3 Model</label>
-          <select className="ms-select" value={model} onChange={(e) => setModel(e.target.value)}>
-            <option value="v3.1-20260211">H3.1 PBR (Recommended)</option>
-            <option value="v3.5-20261108">H3.5 Preview</option>
-            <option value="P2-20260801">P2 Clean Low-Poly</option>
-          </select>
-        </div>
-        <div className="ms-field">
-          <label>Est. Spend</label>
-          <div style={{ padding: '6px 8px', borderRadius: 7, background: '#0a101f', border: '1px solid #22304f', fontSize: 11.5, color: '#fcd34d' }}>
-            ~{estCredits} credits (~${(estCredits * 0.01).toFixed(2)})
+        <div className="grid grid-cols-2 gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label htmlFor="tripo-model">Tripo v3 Model</Label>
+            <NativeSelect id="tripo-model" value={model} onChange={(e) => setModel(e.target.value)}>
+              <option value="v3.1-20260211">H3.1 PBR (Recommended)</option>
+              <option value="v3.5-20261108">H3.5 Preview</option>
+              <option value="P2-20260801">P2 Clean Low-Poly</option>
+            </NativeSelect>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label>Est. Spend</Label>
+            <div className="flex h-7 items-center rounded-md border border-border bg-background/80 px-2 text-[11px] font-medium tabular-nums text-amber-300">
+              <span className="truncate">
+                ~{estCredits} cr (~${(estCredits * 0.01).toFixed(2)})
+              </span>
+            </div>
           </div>
         </div>
-      </div>
 
-      <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, cursor: 'pointer' }}>
-        <input type="checkbox" checked={autoRig} onChange={(e) => setAutoRig(e.target.checked)} />
-        Run Rig-Check + Biped Auto-Rig (+20 credits)
-      </label>
+        <div className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-2 py-1.5">
+          <Label htmlFor="tripo-autorig" className="cursor-pointer text-[11px] leading-tight text-foreground/90">
+            Run Rig-Check + Biped Auto-Rig (+20 credits)
+          </Label>
+          <Switch id="tripo-autorig" checked={autoRig} onCheckedChange={setAutoRig} />
+        </div>
 
-      {serverStatus?.configured ? (
-        <button className="ms-btn primary" disabled={running} onClick={() => void handleGenerate()}>
-          {running ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />}
-          {running ? stageText || 'Generating...' : `Approve & Generate Human (~${estCredits} cr)`}
-        </button>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontSize: 11, color: '#fcd34d', display: 'flex', gap: 5, alignItems: 'flex-start' }}>
-            <ShieldAlert size={13} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>Save your Tripo3D key via the secure credential prompt in chat (stays server-side, never in browser).</span>
+        {serverStatus?.configured ? (
+          <Button
+            variant="default"
+            size="sm"
+            className="w-full min-w-0"
+            disabled={running}
+            onClick={() => void handleGenerate()}
+          >
+            {running ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span className="truncate">
+              {running ? stageText || 'Generating...' : `Approve & Generate Human (~${estCredits} cr)`}
+            </span>
+          </Button>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-start gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-300">
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>Save your Tripo3D key via the secure credential prompt in chat (stays server-side, never in browser).</span>
+            </div>
+            <Button variant="outline" size="xs" className="w-full" onClick={onOpenSettings}>
+              Inspect Tripo3D Adapter Settings
+            </Button>
           </div>
-          <button className="ms-btn ms-btn-sm" onClick={onOpenSettings}>
-            Inspect Tripo3D Adapter Settings
-          </button>
-        </div>
-      )}
+        )}
 
-      {running && (
-        <div style={{ width: '100%', height: 6, borderRadius: 99, background: '#0a101f', overflow: 'hidden' }}>
-          <div style={{ width: `${Math.max(6, progress)}%`, height: '100%', background: '#38bdf8', transition: 'width 0.3s ease' }} />
-        </div>
-      )}
+        {running && (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+            <div
+              className="h-full bg-sky-400 transition-all duration-300"
+              style={{ width: `${Math.max(6, progress)}%` }}
+            />
+          </div>
+        )}
 
-      {error && (
-        <div style={{ fontSize: 11, color: '#fca5a5', background: 'rgba(239,68,68,0.14)', padding: '6px 8px', borderRadius: 6 }}>
-          {error}
-        </div>
-      )}
-    </div>
+        {error && (
+          <div className="rounded-md border border-red-500/35 bg-red-500/12 px-2 py-1.5 text-[11px] text-red-300 break-words">
+            {error}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 };

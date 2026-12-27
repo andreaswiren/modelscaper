@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 const execFileAsync = promisify(execFile);
 
@@ -406,7 +407,12 @@ function modelscaperServerPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), modelscaperServerPlugin()],
+  plugins: [react(), tailwindcss(), modelscaperServerPlugin()],
+  resolve: {
+    alias: {
+      '@': path.resolve(import.meta.dirname, 'src')
+    }
+  },
   server: {
     port: 5173,
     host: '0.0.0.0',

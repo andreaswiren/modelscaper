@@ -11,6 +11,21 @@ import {
   type PixelPaletteId,
   type PixelResolution
 } from '@modelscaper/export';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Label,
+  Separator,
+  Slider,
+  Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger
+} from '@/components/ui';
 
 export interface PixelConverterPanelProps {
   onConvert3DTo2D: (config: PixelConverterConfig) => PixelConversionResult | null;
@@ -19,9 +34,9 @@ export interface PixelConverterPanelProps {
 }
 
 const CHECKER_BG: React.CSSProperties = {
-  backgroundColor: '#090e1a',
+  backgroundColor: '#09090b',
   backgroundImage:
-    'linear-gradient(45deg, #131c31 25%, transparent 25%), linear-gradient(-45deg, #131c31 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #131c31 75%), linear-gradient(-45deg, transparent 75%, #131c31 75%)',
+    'linear-gradient(45deg, #18181b 25%, transparent 25%), linear-gradient(-45deg, #18181b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #18181b 75%), linear-gradient(-45deg, transparent 75%, #18181b 75%)',
   backgroundSize: '12px 12px',
   backgroundPosition: '0 0, 0 6px, 6px -6px, -6px 0px'
 };
@@ -178,272 +193,274 @@ export const PixelConverterPanel: React.FC<PixelConverterPanelProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="flex flex-col gap-2">
       {/* 1. Game Type Selector */}
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>3D → 2D Pixel Art Converter</span>
-          <Sparkles size={13} color="#38bdf8" />
-        </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>3D → 2D Pixel Art Converter</span>
+            <Sparkles className="h-3 w-3 shrink-0 text-sky-400" />
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Tabs value={preset} onValueChange={(v) => handleSelectPreset(v as PixelGamePresetId)}>
+            <TabsList className="w-full">
+              {PIXEL_GAME_PRESETS.map((p) => (
+                <TabsTrigger
+                  key={p.id}
+                  value={p.id}
+                  title={p.description}
+                  className="min-w-0 truncate px-1 text-[10.5px]"
+                >
+                  {p.shortLabel}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
-        <div className="ms-segmented">
-          {PIXEL_GAME_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`ms-seg-btn ${preset === p.id ? 'active' : ''}`}
-              onClick={() => handleSelectPreset(p.id)}
-              title={p.description}
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            {activePresetDef.description}
+          </p>
+
+          {preset === 'platformer_side' && (
+            <Button
+              variant={includePlatformerActionStrip ? 'active' : 'outline'}
+              size="xs"
+              className="w-full min-w-0 justify-between"
+              onClick={() => setIncludePlatformerActionStrip((v) => !v)}
             >
-              {p.shortLabel}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.4 }}>
-          {activePresetDef.description}
-        </div>
-
-        {preset === 'platformer_side' && (
-          <button
-            type="button"
-            className={`ms-btn ms-btn-sm ${includePlatformerActionStrip ? 'active' : ''}`}
-            onClick={() => setIncludePlatformerActionStrip((v) => !v)}
-            style={{ justifyContent: 'space-between' }}
-          >
-            <span>Multi-Action Strip (Idle / Run / Jump / Attack)</span>
-            <span className={`ms-badge ${includePlatformerActionStrip ? 'cyan' : ''}`}>
-              {includePlatformerActionStrip ? '8 Rows' : 'Active Clip'}
-            </span>
-          </button>
-        )}
-      </div>
+              <span className="truncate">Multi-Action Strip (Idle/Run/Jump/Atk)</span>
+              <Badge variant={includePlatformerActionStrip ? 'info' : 'secondary'} className="shrink-0">
+                {includePlatformerActionStrip ? '8 Rows' : 'Active Clip'}
+              </Badge>
+            </Button>
+          )}
+        </CardContent>
+      </Card>
 
       {/* 2. Resolution, Palette & Pixel Outline Controls */}
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>Pixel Resolution & Palette</span>
-          <span className="ms-badge cyan">{pixelSize}×{pixelSize}px</span>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
-          {PIXEL_RESOLUTIONS.map((sz) => (
-            <button
-              key={sz}
-              type="button"
-              className={`ms-btn ms-btn-sm ${pixelSize === sz ? 'active' : ''}`}
-              onClick={() => setPixelSize(sz)}
-            >
-              {sz}px
-            </button>
-          ))}
-        </div>
-
-        <div className="ms-grid-2">
-          {PIXEL_PALETTES.map((pal) => (
-            <button
-              key={pal.id}
-              type="button"
-              className={`ms-btn ms-btn-sm ${palette === pal.id ? 'active' : ''}`}
-              onClick={() => setPalette(pal.id)}
-              title={pal.description}
-              style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4, padding: '6px 7px' }}
-            >
-              <span style={{ fontWeight: 600, fontSize: 11 }}>{pal.label}</span>
-              <span style={{ display: 'flex', gap: 2, width: '100%' }}>
-                {pal.colors.slice(0, 6).map((hex, i) => (
-                  <span
-                    key={`${pal.id}_${i}`}
-                    style={{
-                      flex: 1,
-                      height: 5,
-                      borderRadius: 2,
-                      backgroundColor: hex,
-                      border: '1px solid rgba(255,255,255,0.12)'
-                    }}
-                  />
-                ))}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        <div className="ms-grid-2">
-          <button
-            type="button"
-            className={`ms-btn ms-btn-sm ${outline ? 'active' : ''}`}
-            onClick={() => setOutline((v) => !v)}
-          >
-            1px Dark Outline: {outline ? 'ON' : 'OFF'}
-          </button>
-          <button
-            type="button"
-            className={`ms-btn ms-btn-sm ${dither ? 'active' : ''}`}
-            onClick={() => setDither((v) => !v)}
-            disabled={palette === 'full'}
-          >
-            Retro Dither: {dither && palette !== 'full' ? 'ON' : 'OFF'}
-          </button>
-        </div>
-
-        <div className="ms-field">
-          <label>
-            <span>Frames per Direction</span>
-            <span>{framesPerDirection} frames</span>
-          </label>
-          <input
-            className="ms-range"
-            type="range"
-            min={1}
-            max={8}
-            step={1}
-            value={framesPerDirection}
-            onChange={(e) => setFramesPerDirection(Number(e.target.value))}
-          />
-        </div>
-
-        <button type="button" className="ms-btn primary" onClick={runConversion}>
-          <RefreshCw size={13} /> {result ? 'Re-Render Pixel Sprite Sheet' : 'Convert 3D Model → 2D Pixel Sheet'}
-        </button>
-
-        {statusMsg && (
-          <div style={{ fontSize: 11, color: '#7dd3fc' }}>{statusMsg}</div>
-        )}
-      </div>
-
-      {/* 3. Live Animated 2D Sprite Preview */}
-      {result && (
-        <div className="ms-section">
-          <div className="ms-section-title">
-            <span>Live Animated Sprite Preview</span>
-            <span className="ms-badge green">
-              Frame {(frameIdx % Math.max(1, activeRowFrames.length)) + 1}/{activeRowFrames.length}
-            </span>
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>Pixel Resolution &amp; Palette</span>
+            <Badge variant="info" className="tabular-nums">
+              {pixelSize}×{pixelSize}px
+            </Badge>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-4 gap-1">
+            {PIXEL_RESOLUTIONS.map((sz) => (
+              <Button
+                key={sz}
+                variant={pixelSize === sz ? 'active' : 'outline'}
+                size="xs"
+                className="w-full tabular-nums"
+                onClick={() => setPixelSize(sz)}
+              >
+                {sz}px
+              </Button>
+            ))}
           </div>
 
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <canvas
-              ref={previewCanvasRef}
-              width={128}
-              height={128}
-              style={{
-                ...CHECKER_BG,
-                width: 104,
-                height: 104,
-                flexShrink: 0,
-                borderRadius: 8,
-                border: '1px solid #334873',
-                imageRendering: 'pixelated'
-              }}
-            />
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontWeight: 600, fontSize: 12, color: '#f1f5f9' }}>
-                Row: <span style={{ color: '#7dd3fc' }}>{result.rowLabels[selectedRowIdx] ?? 'default'}</span>
-              </div>
-              <div style={{ display: 'flex', gap: 5 }}>
-                <button
-                  type="button"
-                  className="ms-btn ms-btn-sm"
-                  onClick={() => setPlaying((p) => !p)}
-                >
-                  {playing ? <Pause size={12} /> : <Play size={12} />} {playing ? 'Pause' : 'Play'}
-                </button>
-                <button
-                  type="button"
-                  className="ms-btn ms-btn-sm"
-                  onClick={() => setFrameIdx((prev) => (prev + 1) % Math.max(1, activeRowFrames.length))}
-                >
-                  Step
-                </button>
-              </div>
-              <div className="ms-field">
-                <label>
-                  <span>Speed</span>
-                  <span>{fps} FPS</span>
-                </label>
-                <input
-                  className="ms-range"
-                  type="range"
-                  min={2}
-                  max={18}
-                  value={fps}
-                  onChange={(e) => setFps(Number(e.target.value))}
-                />
-              </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {PIXEL_PALETTES.map((pal) => (
+              <Button
+                key={pal.id}
+                variant={palette === pal.id ? 'active' : 'outline'}
+                size="xs"
+                onClick={() => setPalette(pal.id)}
+                title={pal.description}
+                className="h-auto w-full min-w-0 flex-col items-start gap-1 px-2 py-1.5"
+              >
+                <span className="w-full truncate text-left text-[10.5px] font-semibold">{pal.label}</span>
+                <span className="flex w-full gap-0.5">
+                  {pal.colors.slice(0, 6).map((hex, i) => (
+                    <span
+                      key={`${pal.id}_${i}`}
+                      className="h-1.5 flex-1 rounded-[2px] border border-white/15"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </span>
+              </Button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="flex items-center justify-between gap-1.5 rounded-md border border-border/70 bg-background/50 px-2 py-1">
+              <Label htmlFor="px-outline" className="cursor-pointer truncate text-[10.5px] text-foreground/90">
+                1px Outline
+              </Label>
+              <Switch id="px-outline" checked={outline} onCheckedChange={setOutline} />
+            </div>
+            <div className="flex items-center justify-between gap-1.5 rounded-md border border-border/70 bg-background/50 px-2 py-1">
+              <Label htmlFor="px-dither" className="cursor-pointer truncate text-[10.5px] text-foreground/90">
+                Retro Dither
+              </Label>
+              <Switch
+                id="px-dither"
+                checked={dither && palette !== 'full'}
+                disabled={palette === 'full'}
+                onCheckedChange={setDither}
+              />
             </div>
           </div>
 
-          {/* Direction / Action Row Selector */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            {result.rowLabels.map((label, idx) => (
-              <button
-                key={`${label}_${idx}`}
-                type="button"
-                className={`ms-btn ms-btn-sm ${selectedRowIdx === idx ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedRowIdx(idx);
-                  setFrameIdx(0);
-                }}
-                style={{ textTransform: 'uppercase', fontSize: 10 }}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <Label>Frames per Direction</Label>
+              <span className="text-[10.5px] font-medium tabular-nums text-muted-foreground">
+                {framesPerDirection} frames
+              </span>
+            </div>
+            <Slider
+              min={1}
+              max={8}
+              step={1}
+              value={[framesPerDirection]}
+              onValueChange={([v]) => setFramesPerDirection(v)}
+              aria-label="Frames per Direction"
+            />
           </div>
-        </div>
+
+          <Button variant="default" size="sm" className="w-full" onClick={runConversion}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span className="truncate">
+              {result ? 'Re-Render Pixel Sprite Sheet' : 'Convert 3D Model → 2D Pixel Sheet'}
+            </span>
+          </Button>
+
+          {statusMsg && <div className="text-[11px] leading-snug text-sky-300">{statusMsg}</div>}
+        </CardContent>
+      </Card>
+
+      {/* 3. Live Animated 2D Sprite Preview */}
+      {result && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <span>Live Animated Sprite Preview</span>
+              <Badge variant="success" className="tabular-nums">
+                Frame {(frameIdx % Math.max(1, activeRowFrames.length)) + 1}/{activeRowFrames.length}
+              </Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex items-center gap-2.5">
+              <canvas
+                ref={previewCanvasRef}
+                width={128}
+                height={128}
+                className="h-[96px] w-[96px] shrink-0 rounded-md border border-border"
+                style={{
+                  ...CHECKER_BG,
+                  imageRendering: 'pixelated'
+                }}
+              />
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <div className="truncate text-xs font-semibold text-foreground">
+                  Row: <span className="text-sky-300">{result.rowLabels[selectedRowIdx] ?? 'default'}</span>
+                </div>
+                <div className="flex gap-1">
+                  <Button variant="outline" size="xs" onClick={() => setPlaying((p) => !p)}>
+                    {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                    {playing ? 'Pause' : 'Play'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => setFrameIdx((prev) => (prev + 1) % Math.max(1, activeRowFrames.length))}
+                  >
+                    Step
+                  </Button>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <Label>Speed</Label>
+                    <span className="text-[10.5px] font-medium tabular-nums text-muted-foreground">{fps} FPS</span>
+                  </div>
+                  <Slider
+                    min={2}
+                    max={18}
+                    step={1}
+                    value={[fps]}
+                    onValueChange={([v]) => setFps(v)}
+                    aria-label="Playback FPS"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <Separator />
+
+            {/* Direction / Action Row Selector */}
+            <div className="flex flex-wrap gap-1">
+              {result.rowLabels.map((label, idx) => (
+                <Button
+                  key={`${label}_${idx}`}
+                  variant={selectedRowIdx === idx ? 'active' : 'outline'}
+                  size="xs"
+                  onClick={() => {
+                    setSelectedRowIdx(idx);
+                    setFrameIdx(0);
+                  }}
+                  className="h-5 px-1.5 text-[10px] uppercase"
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* 4. Full Sprite Sheet Preview & One-Click Export */}
       {result && (
-        <div className="ms-section">
-          <div className="ms-section-title">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Grid size={12} /> Sprite Sheet ({result.cols}×{result.rows})
-            </span>
-            <span className="ms-badge purple">
-              {result.width}×{result.height}px
-            </span>
-          </div>
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <span className="inline-flex items-center gap-1.5">
+                <Grid className="h-3 w-3 shrink-0" />
+                <span>
+                  Sprite Sheet ({result.cols}×{result.rows})
+                </span>
+              </span>
+              <Badge variant="purple" className="tabular-nums">
+                {result.width}×{result.height}px
+              </Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div
+              className="flex justify-center overflow-x-auto rounded-md border border-border p-1.5"
+              style={CHECKER_BG}
+            >
+              <img
+                src={result.previewSheetDataUrl}
+                alt="2D Pixel Art Sprite Sheet"
+                className="block h-auto max-w-full"
+                style={{ imageRendering: 'pixelated' }}
+              />
+            </div>
 
-          <div
-            style={{
-              ...CHECKER_BG,
-              borderRadius: 8,
-              border: '1px solid #22304f',
-              padding: 6,
-              overflowX: 'auto',
-              display: 'flex',
-              justifyContent: 'center'
-            }}
-          >
-            <img
-              src={result.previewSheetDataUrl}
-              alt="2D Pixel Art Sprite Sheet"
-              style={{
-                maxWidth: '100%',
-                height: 'auto',
-                imageRendering: 'pixelated',
-                display: 'block'
-              }}
-            />
-          </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button variant="default" size="xs" className="w-full" onClick={handleDownloadPng}>
+                <Download className="h-3 w-3" /> PNG Sheet
+              </Button>
+              <Button variant="outline" size="xs" className="w-full" onClick={handleDownloadJson}>
+                <Layers className="h-3 w-3" /> Atlas JSON
+              </Button>
+            </div>
 
-          <div className="ms-grid-2">
-            <button type="button" className="ms-btn ms-btn-sm primary" onClick={handleDownloadPng}>
-              <Download size={12} /> PNG Sheet
-            </button>
-            <button type="button" className="ms-btn ms-btn-sm" onClick={handleDownloadJson}>
-              <Layers size={12} /> Atlas JSON
-            </button>
-          </div>
-
-          <div style={{ fontSize: 10.5, color: '#94a3b8', lineHeight: 1.4 }}>
-            Ready for <strong style={{ color: '#cbd5e1' }}>Godot</strong>,{' '}
-            <strong style={{ color: '#cbd5e1' }}>Unity</strong>,{' '}
-            <strong style={{ color: '#cbd5e1' }}>Phaser</strong> &amp;{' '}
-            <strong style={{ color: '#cbd5e1' }}>RPG Maker</strong> ({result.tileSize}×{result.tileSize}px nearest-neighbor grid).
-          </div>
-        </div>
+            <p className="text-[10.5px] leading-snug text-muted-foreground">
+              Ready for <strong className="font-semibold text-foreground/90">Godot</strong>,{' '}
+              <strong className="font-semibold text-foreground/90">Unity</strong>,{' '}
+              <strong className="font-semibold text-foreground/90">Phaser</strong> &amp;{' '}
+              <strong className="font-semibold text-foreground/90">RPG Maker</strong> ({result.tileSize}×{result.tileSize}px nearest-neighbor grid).
+            </p>
+          </CardContent>
+        </Card>
       )}
     </div>
   );

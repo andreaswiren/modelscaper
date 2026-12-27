@@ -10,8 +10,7 @@ import {
   Plus,
   Plug,
   ShieldAlert,
-  Trash2,
-  X
+  Trash2
 } from 'lucide-react';
 import {
   compareProvidersForOperation,
@@ -26,6 +25,28 @@ import {
   type ThresholdPolicy,
   type TokenUsageLedger
 } from '@modelscaper/assistant';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  NativeSelect,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 import { AiProvidersSettingsTab } from './AiProvidersSettingsTab';
 
 interface ProviderSettingsModalProps {
@@ -166,8 +187,6 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
     [registry, providers, compareOp, budgetPolicy.currency]
   );
 
-  if (!open) return null;
-
   const updateProvider = (id: string, updater: (prev: ProviderInstanceConfig) => ProviderInstanceConfig) => {
     onChangeProviders(
       providers.map((p) => (p.id === id ? { ...updater(p), updatedAt: new Date().toISOString() } : p))
@@ -225,645 +244,705 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
     if (selectedId === id && next[0]) setSelectedId(next[0].id);
   };
 
+  const hasAiTab = Boolean(llmProviders && onChangeLlmProviders && thresholdPolicy && onChangeThresholdPolicy);
+
   return (
-    <div className="ms-modal-backdrop" role="dialog" aria-modal="true" aria-label="External Providers & Settings">
-      <div className="ms-modal">
-        <div className="ms-modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Plug size={18} color="#38bdf8" />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 15 }}>Settings & External Asset Providers</div>
-              <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                Extensible adapter architecture for Tripo3D, Meshy.ai, ElevenLabs.io, Higgsfield, and custom REST providers
-              </div>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <DialogContent
+        aria-label="External Providers & Settings"
+        className="max-w-4xl w-[min(940px,96vw)] max-h-[88dvh] gap-0 p-0 overflow-hidden"
+      >
+        <DialogHeader>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-500/30 bg-sky-500/10 text-sky-400">
+              <Plug className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0">
+              <DialogTitle>Settings &amp; External Asset Providers</DialogTitle>
+              <DialogDescription className="truncate">
+                Extensible adapter architecture for Tripo3D, Meshy.ai, ElevenLabs.io, Higgsfield, and custom REST
+                providers
+              </DialogDescription>
             </div>
           </div>
-          <button className="ms-btn ms-btn-sm" onClick={onClose} aria-label="Close Settings">
-            <X size={15} /> Close
-          </button>
-        </div>
+        </DialogHeader>
 
-        <div className="ms-tabs" style={{ padding: '8px 18px' }}>
-          <button className={`ms-tab ${section === 'providers' ? 'active' : ''}`} onClick={() => setSection('providers')}>
-            <Plug size={13} /> 3D &amp; Audio Providers ({providers.length})
-          </button>
-          {llmProviders && onChangeLlmProviders && thresholdPolicy && onChangeThresholdPolicy && (
-            <button className={`ms-tab ${section === 'ai_llms' ? 'active' : ''}`} onClick={() => setSection('ai_llms')}>
-              <Bot size={13} /> AI LLMs &amp; Token Ledger ({llmProviders.length})
-            </button>
-          )}
-          <button className={`ms-tab ${section === 'add' ? 'active' : ''}`} onClick={() => setSection('add')}>
-            <Plus size={13} /> Add External Provider
-          </button>
-          <button className={`ms-tab ${section === 'budgets' ? 'active' : ''}`} onClick={() => setSection('budgets')}>
-            <Coins size={13} /> Cost Comparison &amp; Budgets
-          </button>
-          <button className={`ms-tab ${section === 'sdk' ? 'active' : ''}`} onClick={() => setSection('sdk')}>
-            <Code2 size={13} /> Adapter Architecture
-          </button>
-        </div>
+        <Tabs
+          value={section}
+          onValueChange={(val) => setSection(val as typeof section)}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <div className="shrink-0 overflow-x-auto border-b border-border/80 bg-muted/30 px-4 py-1.5">
+            <TabsList className="w-max min-w-full sm:w-auto sm:min-w-0">
+              <TabsTrigger value="providers" className="flex-none px-2.5">
+                <Plug className="h-3 w-3" />
+                <span>3D &amp; Audio ({providers.length})</span>
+              </TabsTrigger>
+              {hasAiTab && llmProviders && (
+                <TabsTrigger value="ai_llms" className="flex-none px-2.5">
+                  <Bot className="h-3 w-3" />
+                  <span>AI LLMs &amp; Ledger ({llmProviders.length})</span>
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="add" className="flex-none px-2.5">
+                <Plus className="h-3 w-3" />
+                <span>Add Provider</span>
+              </TabsTrigger>
+              <TabsTrigger value="budgets" className="flex-none px-2.5">
+                <Coins className="h-3 w-3" />
+                <span>Costs &amp; Budgets</span>
+              </TabsTrigger>
+              <TabsTrigger value="sdk" className="flex-none px-2.5">
+                <Code2 className="h-3 w-3" />
+                <span>Adapter SDK</span>
+              </TabsTrigger>
+            </TabsList>
+          </div>
 
-        <div className="ms-modal-body">
-          {section === 'ai_llms' && llmProviders && onChangeLlmProviders && thresholdPolicy && onChangeThresholdPolicy && (
-            <AiProvidersSettingsTab
-              providers={llmProviders}
-              onChangeProviders={onChangeLlmProviders}
-              thresholdPolicy={thresholdPolicy}
-              onChangeThresholdPolicy={onChangeThresholdPolicy}
-              ledger={tokenLedger}
-            />
-          )}
+          <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+            {hasAiTab && llmProviders && onChangeLlmProviders && thresholdPolicy && onChangeThresholdPolicy && (
+              <TabsContent value="ai_llms" className="mt-0">
+                <AiProvidersSettingsTab
+                  providers={llmProviders}
+                  onChangeProviders={onChangeLlmProviders}
+                  thresholdPolicy={thresholdPolicy}
+                  onChangeThresholdPolicy={onChangeThresholdPolicy}
+                  ledger={tokenLedger}
+                />
+              </TabsContent>
+            )}
 
-          {section === 'providers' && (
-            <div className="ms-provider-grid">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {providers.map((p) => {
-                  const ad = registry.get(p.adapterId);
-                  const active = selectedProvider?.id === p.id;
-                  const isNoAuth = ad?.meta.authType === 'none' || p.adapterId === 'local_procedural' || p.adapterId === 'google_gnm';
-                  const hasKey = isNoAuth || Object.values(p.secrets).some((v) => v.trim().length > 0);
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => setSelectedId(p.id)}
-                      style={{
-                        padding: '10px 11px',
-                        borderRadius: 9,
-                        border: `1px solid ${active ? '#38bdf8' : '#22304f'}`,
-                        background: active ? 'rgba(56,189,248,0.1)' : '#131c31',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 5
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontWeight: 600, fontSize: 12.5 }}>{p.displayName}</span>
-                        <span className={`ms-badge ${p.enabled ? 'green' : ''}`}>{p.enabled ? 'Enabled' : 'Off'}</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                        <span className="ms-badge cyan">{ad?.meta.category.replace('_', ' ') ?? 'custom'}</span>
-                        <span className={`ms-badge ${hasKey ? 'green' : 'amber'}`}>
-                          {isNoAuth ? 'Built-in Local (No API)' : hasKey ? 'Key Set' : 'No Key Yet'}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-                <button className="ms-btn primary" onClick={() => setSection('add')}>
-                  <Plus size={14} /> Add Another Provider
-                </button>
-              </div>
-
-              {selectedProvider && selectedAdapter && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div className="ms-section">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                      <div>
-                        <div style={{ fontSize: 15, fontWeight: 700 }}>{selectedProvider.displayName}</div>
-                        <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>
-                          {selectedAdapter.meta.description}
+            <TabsContent value="providers" className="mt-0">
+              <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-[230px_1fr]">
+                {/* Provider Sidebar List */}
+                <div className="flex flex-col gap-1.5">
+                  {providers.map((p) => {
+                    const ad = registry.get(p.adapterId);
+                    const active = selectedProvider?.id === p.id;
+                    const isNoAuth =
+                      ad?.meta.authType === 'none' ||
+                      p.adapterId === 'local_procedural' ||
+                      p.adapterId === 'google_gnm';
+                    const hasKey = isNoAuth || Object.values(p.secrets).some((v) => v.trim().length > 0);
+                    return (
+                      <div
+                        key={p.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedId(p.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedId(p.id);
+                          }
+                        }}
+                        className={cn(
+                          'flex cursor-pointer flex-col gap-1.5 rounded-lg border p-2 text-left transition-colors',
+                          active
+                            ? 'border-sky-500/60 bg-sky-500/10'
+                            : 'border-border/80 bg-background/60 hover:bg-accent/40'
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground">{p.displayName}</span>
+                          <Badge variant={p.enabled ? 'success' : 'secondary'}>
+                            {p.enabled ? 'Enabled' : 'Off'}
+                          </Badge>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          <Badge variant="info">{ad?.meta.category.replace('_', ' ') ?? 'custom'}</Badge>
+                          <Badge variant={hasKey ? 'success' : 'warning'}>
+                            {isNoAuth ? 'Built-in Local (No API)' : hasKey ? 'Key Set' : 'No Key Yet'}
+                          </Badge>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          className={`ms-btn ms-btn-sm ${selectedProvider.enabled ? 'success' : ''}`}
-                          onClick={() =>
-                            updateProvider(selectedProvider.id, (prev) => ({ ...prev, enabled: !prev.enabled }))
-                          }
-                        >
-                          {selectedProvider.enabled ? 'Enabled' : 'Disabled'}
-                        </button>
-                        {selectedProvider.adapterId !== 'local_procedural' && selectedProvider.adapterId !== 'google_gnm' && (
-                          <button
-                            className="ms-btn ms-btn-sm danger"
-                            onClick={() => handleDeleteProvider(selectedProvider.id)}
-                            title="Remove provider"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                    );
+                  })}
 
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
-                      {selectedAdapter.capabilities(selectedProvider).map((cap) => (
-                        <span key={cap} className="ms-badge purple">
-                          {cap}
-                        </span>
-                      ))}
-                    </div>
+                  <Button variant="default" size="sm" className="mt-0.5 w-full" onClick={() => setSection('add')}>
+                    <Plus className="h-3.5 w-3.5" /> Add Another Provider
+                  </Button>
+                </div>
 
-                    {selectedAdapter.meta.expirationWarning && (
-                      <div
-                        style={{
-                          padding: '7px 9px',
-                          borderRadius: 7,
-                          background: 'rgba(245, 158, 11, 0.12)',
-                          border: '1px solid rgba(245, 158, 11, 0.35)',
-                          color: '#fcd34d',
-                          fontSize: 11.5
-                        }}
-                      >
-                        {selectedAdapter.meta.expirationWarning}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span>Adapter Configuration ({selectedAdapter.meta.adapterId})</span>
-                      {selectedAdapter.meta.docsUrl.startsWith('http') && (
-                        <a
-                          href={selectedAdapter.meta.docsUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ color: '#38bdf8', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                        >
-                          API Docs <ExternalLink size={11} />
-                        </a>
-                      )}
-                    </div>
-
-                    <div className="ms-grid-2">
-                      <div className="ms-field">
-                        <label>Display Name</label>
-                        <input
-                          className="ms-input"
-                          value={selectedProvider.displayName}
-                          onChange={(e) =>
-                            updateProvider(selectedProvider.id, (prev) => ({ ...prev, displayName: e.target.value }))
-                          }
-                        />
-                      </div>
-                      <div className="ms-field">
-                        <label>Base URL</label>
-                        <input
-                          className="ms-input"
-                          value={selectedProvider.baseUrl}
-                          onChange={(e) =>
-                            updateProvider(selectedProvider.id, (prev) => ({ ...prev, baseUrl: e.target.value }))
-                          }
-                        />
-                      </div>
-                    </div>
-
-                    <div className="ms-grid-2">
-                      {selectedAdapter.meta.configFields.map((field) => {
-                        const isSecret = field.type === 'secret';
-                        const rawVal = isSecret
-                          ? selectedProvider.secrets[field.key] ?? ''
-                          : selectedProvider.settings[field.key] ?? field.defaultValue ?? '';
-                        const visible = showSecrets[`${selectedProvider.id}_${field.key}`];
-
-                        return (
-                          <div key={field.key} className="ms-field">
-                            <label>
-                              <span>
-                                {field.label} {field.required ? '*' : ''}
+                {/* Selected Provider Detail */}
+                {selectedProvider && selectedAdapter && (
+                  <div className="flex flex-col gap-2.5">
+                    <Card>
+                      <CardContent className="gap-2 pt-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[13.5px] font-semibold text-foreground">
+                              {selectedProvider.displayName}
+                            </div>
+                            <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
+                              {selectedAdapter.meta.description}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <Switch
+                                checked={selectedProvider.enabled}
+                                onCheckedChange={(checked) =>
+                                  updateProvider(selectedProvider.id, (prev) => ({ ...prev, enabled: checked }))
+                                }
+                                aria-label={`Enable ${selectedProvider.displayName}`}
+                              />
+                              <span className={selectedProvider.enabled ? 'font-medium text-emerald-400' : ''}>
+                                {selectedProvider.enabled ? 'Enabled' : 'Disabled'}
                               </span>
                             </label>
-                            {field.type === 'select' && field.options ? (
-                              <select
-                                className="ms-select"
-                                value={String(rawVal)}
-                                onChange={(e) =>
-                                  updateProvider(selectedProvider.id, (prev) => ({
-                                    ...prev,
-                                    settings: { ...prev.settings, [field.key]: e.target.value }
-                                  }))
-                                }
-                              >
-                                {field.options.map((o) => (
-                                  <option key={o.value} value={o.value}>
-                                    {o.label}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : field.type === 'boolean' ? (
-                              <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#e2e8f0', cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(rawVal)}
-                                  onChange={(e) =>
-                                    updateProvider(selectedProvider.id, (prev) => ({
-                                      ...prev,
-                                      settings: { ...prev.settings, [field.key]: e.target.checked }
-                                    }))
-                                  }
-                                />
-                                <span>{Boolean(rawVal) ? 'Enabled' : 'Disabled'}</span>
-                              </label>
-                            ) : isSecret ? (
-                              <div style={{ display: 'flex', gap: 5 }}>
-                                <input
-                                  className="ms-input"
-                                  type={visible ? 'text' : 'password'}
-                                  placeholder={field.placeholder}
-                                  value={String(rawVal)}
-                                  onChange={(e) =>
-                                    updateProvider(selectedProvider.id, (prev) => ({
-                                      ...prev,
-                                      secrets: { ...prev.secrets, [field.key]: e.target.value }
-                                    }))
-                                  }
-                                />
-                                <button
-                                  type="button"
-                                  className="ms-btn ms-btn-sm"
-                                  onClick={() =>
-                                    setShowSecrets((prev) => ({
-                                      ...prev,
-                                      [`${selectedProvider.id}_${field.key}`]: !visible
-                                    }))
-                                  }
-                                  title="Toggle visibility"
+                            {selectedProvider.adapterId !== 'local_procedural' &&
+                              selectedProvider.adapterId !== 'google_gnm' && (
+                                <Button
+                                  variant="destructive"
+                                  size="iconXs"
+                                  onClick={() => handleDeleteProvider(selectedProvider.id)}
+                                  title="Remove provider"
+                                  aria-label="Remove provider"
                                 >
-                                  {visible ? <EyeOff size={13} /> : <Eye size={13} />}
-                                </button>
-                              </div>
-                            ) : (
-                              <input
-                                className="ms-input"
-                                type={field.type === 'number' ? 'number' : 'text'}
-                                step="any"
-                                placeholder={field.placeholder}
-                                value={String(rawVal)}
-                                onChange={(e) =>
-                                  updateProvider(selectedProvider.id, (prev) => ({
-                                    ...prev,
-                                    settings: {
-                                      ...prev.settings,
-                                      [field.key]: field.type === 'number' ? Number(e.target.value) : e.target.value
-                                    }
-                                  }))
-                                }
-                              />
-                            )}
-                            {field.helpText && <span style={{ fontSize: 10.5, color: '#64748b' }}>{field.helpText}</span>}
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
+                              )}
                           </div>
-                        );
-                      })}
+                        </div>
 
-                      <div className="ms-field">
-                        <label>Your Cost per Credit (USD)</label>
-                        <input
-                          className="ms-input"
-                          type="number"
-                          step="0.0001"
-                          value={selectedProvider.costPerCreditUsd}
-                          onChange={(e) =>
-                            updateProvider(selectedProvider.id, (prev) => ({
-                              ...prev,
-                              costPerCreditUsd: Number(e.target.value)
-                            }))
-                          }
-                        />
-                        <span style={{ fontSize: 10.5, color: '#64748b' }}>
-                          Used for pre-job cost estimates & budget guardrails.
-                        </span>
-                      </div>
-                    </div>
+                        <div className="flex flex-wrap gap-1">
+                          {selectedAdapter.capabilities(selectedProvider).map((cap) => (
+                            <Badge key={cap} variant="purple">
+                              {cap}
+                            </Badge>
+                          ))}
+                        </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
-                      <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                        Browser mode: keys stay local to this browser and are stripped from project backups. Server mode encrypts keys on Postgres.
-                      </span>
-                      <button className="ms-btn primary" onClick={() => handleTestConnection(selectedProvider)}>
-                        <CheckCircle2 size={14} /> Validate & Test Adapter
-                      </button>
-                    </div>
+                        {selectedAdapter.meta.expirationWarning && (
+                          <div className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">
+                            {selectedAdapter.meta.expirationWarning}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
 
-                    {testResults[selectedProvider.id] && (
-                      <div
-                        style={{
-                          padding: '8px 10px',
-                          borderRadius: 7,
-                          fontSize: 12,
-                          background: testResults[selectedProvider.id].ok
-                            ? 'rgba(16, 185, 129, 0.14)'
-                            : 'rgba(239, 68, 68, 0.14)',
-                          border: `1px solid ${testResults[selectedProvider.id].ok ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.45)'}`,
-                          color: testResults[selectedProvider.id].ok ? '#6ee7b7' : '#fca5a5'
-                        }}
-                      >
-                        {testResults[selectedProvider.id].message}
-                      </div>
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>
+                          <span>Adapter Configuration ({selectedAdapter.meta.adapterId})</span>
+                          {selectedAdapter.meta.docsUrl.startsWith('http') && (
+                            <a
+                              href={selectedAdapter.meta.docsUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium normal-case tracking-normal text-sky-400 hover:underline"
+                            >
+                              API Docs <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </CardTitle>
+                      </CardHeader>
+
+                      <CardContent className="gap-2.5">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <Label>Display Name</Label>
+                            <Input
+                              value={selectedProvider.displayName}
+                              onChange={(e) =>
+                                updateProvider(selectedProvider.id, (prev) => ({
+                                  ...prev,
+                                  displayName: e.target.value
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <Label>Base URL</Label>
+                            <Input
+                              value={selectedProvider.baseUrl}
+                              onChange={(e) =>
+                                updateProvider(selectedProvider.id, (prev) => ({ ...prev, baseUrl: e.target.value }))
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {selectedAdapter.meta.configFields.map((field) => {
+                            const isSecret = field.type === 'secret';
+                            const rawVal = isSecret
+                              ? selectedProvider.secrets[field.key] ?? ''
+                              : selectedProvider.settings[field.key] ?? field.defaultValue ?? '';
+                            const visible = showSecrets[`${selectedProvider.id}_${field.key}`];
+
+                            return (
+                              <div key={field.key} className="flex flex-col gap-1">
+                                <Label>
+                                  {field.label} {field.required ? '*' : ''}
+                                </Label>
+                                {field.type === 'select' && field.options ? (
+                                  <NativeSelect
+                                    value={String(rawVal)}
+                                    onChange={(e) =>
+                                      updateProvider(selectedProvider.id, (prev) => ({
+                                        ...prev,
+                                        settings: { ...prev.settings, [field.key]: e.target.value }
+                                      }))
+                                    }
+                                  >
+                                    {field.options.map((o) => (
+                                      <option key={o.value} value={o.value}>
+                                        {o.label}
+                                      </option>
+                                    ))}
+                                  </NativeSelect>
+                                ) : field.type === 'boolean' ? (
+                                  <label className="flex h-7 cursor-pointer items-center gap-2 text-xs text-foreground">
+                                    <Switch
+                                      checked={Boolean(rawVal)}
+                                      onCheckedChange={(checked) =>
+                                        updateProvider(selectedProvider.id, (prev) => ({
+                                          ...prev,
+                                          settings: { ...prev.settings, [field.key]: checked }
+                                        }))
+                                      }
+                                    />
+                                    <span>{Boolean(rawVal) ? 'Enabled' : 'Disabled'}</span>
+                                  </label>
+                                ) : isSecret ? (
+                                  <div className="flex items-center gap-1">
+                                    <Input
+                                      type={visible ? 'text' : 'password'}
+                                      placeholder={field.placeholder}
+                                      value={String(rawVal)}
+                                      onChange={(e) =>
+                                        updateProvider(selectedProvider.id, (prev) => ({
+                                          ...prev,
+                                          secrets: { ...prev.secrets, [field.key]: e.target.value }
+                                        }))
+                                      }
+                                    />
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="icon"
+                                      className="shrink-0"
+                                      onClick={() =>
+                                        setShowSecrets((prev) => ({
+                                          ...prev,
+                                          [`${selectedProvider.id}_${field.key}`]: !visible
+                                        }))
+                                      }
+                                      title="Toggle visibility"
+                                      aria-label="Toggle visibility"
+                                    >
+                                      {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <Input
+                                    type={field.type === 'number' ? 'number' : 'text'}
+                                    step="any"
+                                    placeholder={field.placeholder}
+                                    value={String(rawVal)}
+                                    onChange={(e) =>
+                                      updateProvider(selectedProvider.id, (prev) => ({
+                                        ...prev,
+                                        settings: {
+                                          ...prev.settings,
+                                          [field.key]:
+                                            field.type === 'number' ? Number(e.target.value) : e.target.value
+                                        }
+                                      }))
+                                    }
+                                  />
+                                )}
+                                {field.helpText && (
+                                  <span className="text-[10.5px] leading-tight text-muted-foreground">
+                                    {field.helpText}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          <div className="flex flex-col gap-1">
+                            <Label>Your Cost per Credit (USD)</Label>
+                            <Input
+                              type="number"
+                              step="0.0001"
+                              value={selectedProvider.costPerCreditUsd}
+                              onChange={(e) =>
+                                updateProvider(selectedProvider.id, (prev) => ({
+                                  ...prev,
+                                  costPerCreditUsd: Number(e.target.value)
+                                }))
+                              }
+                            />
+                            <span className="text-[10.5px] leading-tight text-muted-foreground">
+                              Used for pre-job cost estimates &amp; budget guardrails.
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[10.5px] text-muted-foreground">
+                            Browser mode: keys stay local to this browser and are stripped from project backups. Server
+                            mode encrypts keys on Postgres.
+                          </span>
+                          <Button variant="default" size="sm" onClick={() => handleTestConnection(selectedProvider)}>
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Validate &amp; Test Adapter
+                          </Button>
+                        </div>
+
+                        {testResults[selectedProvider.id] && (
+                          <div
+                            className={cn(
+                              'rounded-md border px-2.5 py-2 text-xs',
+                              testResults[selectedProvider.id].ok
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                                : 'border-red-500/40 bg-red-500/10 text-red-300'
+                            )}
+                          >
+                            {testResults[selectedProvider.id].message}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+
+                    {selectedAdapter.meta.priceTable.length > 0 && (
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>
+                            <span>Reference Price Table (Updated {selectedAdapter.meta.priceTableUpdatedAt})</span>
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <div className="overflow-x-auto rounded-md border border-border/70">
+                            <table className="w-full border-collapse text-[11px]">
+                              <thead>
+                                <tr className="border-b border-border/80 bg-muted/50 text-left text-muted-foreground">
+                                  <th className="px-2 py-1.5 font-medium">Operation</th>
+                                  <th className="px-2 py-1.5 font-medium">Credits</th>
+                                  <th className="px-2 py-1.5 font-medium">Est. USD</th>
+                                  <th className="px-2 py-1.5 font-medium">Notes</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-border/50">
+                                {selectedAdapter.meta.priceTable.map((row, idx) => (
+                                  <tr key={idx} className="hover:bg-accent/30">
+                                    <td className="px-2 py-1.5 font-medium text-foreground">{row.label}</td>
+                                    <td className="px-2 py-1.5 tabular-nums">
+                                      {row.credits} / {row.unit}
+                                    </td>
+                                    <td className="px-2 py-1.5 font-medium tabular-nums text-sky-300">
+                                      ${(row.credits * selectedProvider.costPerCreditUsd).toFixed(4)}
+                                    </td>
+                                    <td className="px-2 py-1.5 text-muted-foreground">{row.notes ?? '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </CardContent>
+                      </Card>
                     )}
                   </div>
+                )}
+              </div>
+            </TabsContent>
 
-                  {selectedAdapter.meta.priceTable.length > 0 && (
-                    <div className="ms-section">
-                      <div className="ms-section-title">
-                        <span>Reference Price Table (Updated {selectedAdapter.meta.priceTableUpdatedAt})</span>
+            <TabsContent value="add" className="mt-0 flex flex-col gap-2.5">
+              <Card>
+                <CardHeader>
+                  <CardTitle>1. Choose Built-in Adapter or Custom External Provider</CardTitle>
+                </CardHeader>
+                <CardContent className="gap-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {registry.listMeta().map((m) => (
+                      <Button
+                        key={m.adapterId}
+                        size="sm"
+                        variant={newAdapterId === m.adapterId ? 'active' : 'outline'}
+                        onClick={() => handleSelectBuiltInTemplate(m.adapterId)}
+                      >
+                        {m.name}
+                      </Button>
+                    ))}
+                  </div>
+
+                  {newAdapterId === 'custom_rest' && (
+                    <div className="flex flex-col gap-1.5 pt-1">
+                      <span className="text-[11px] text-muted-foreground">Quick-fill Custom Provider Presets:</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_CUSTOM_TEMPLATES.map((tpl) => (
+                          <Button
+                            key={tpl.label}
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => {
+                              setNewName(tpl.displayName);
+                              setNewBaseUrl(tpl.baseUrl);
+                              setNewSubmitPath(tpl.submitPath);
+                              setNewStatusPath(tpl.statusPath);
+                              setNewAuthHeader(tpl.authHeader);
+                              setNewAuthPrefix(tpl.authPrefix);
+                              setNewCaps(tpl.capabilities);
+                              setNewCostPerCredit(tpl.costPerCreditUsd);
+                            }}
+                          >
+                            {tpl.label}
+                          </Button>
+                        ))}
                       </div>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-                        <thead>
-                          <tr style={{ color: '#94a3b8', textAlign: 'left', borderBottom: '1px solid #22304f' }}>
-                            <th style={{ padding: '4px 6px' }}>Operation</th>
-                            <th style={{ padding: '4px 6px' }}>Credits</th>
-                            <th style={{ padding: '4px 6px' }}>Est. USD</th>
-                            <th style={{ padding: '4px 6px' }}>Notes</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {selectedAdapter.meta.priceTable.map((row, idx) => (
-                            <tr key={idx} style={{ borderBottom: '1px solid rgba(34,48,79,0.5)' }}>
-                              <td style={{ padding: '5px 6px', fontWeight: 500 }}>{row.label}</td>
-                              <td style={{ padding: '5px 6px' }}>
-                                {row.credits} / {row.unit}
-                              </td>
-                              <td style={{ padding: '5px 6px', color: '#7dd3fc' }}>
-                                ${(row.credits * selectedProvider.costPerCreditUsd).toFixed(4)}
-                              </td>
-                              <td style={{ padding: '5px 6px', color: '#94a3b8' }}>{row.notes ?? '—'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
                     </div>
                   )}
-                </div>
-              )}
-            </div>
-          )}
+                </CardContent>
+              </Card>
 
-          {section === 'add' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="ms-section">
-                <div className="ms-section-title">1. Choose Built-in Adapter or Custom External Provider</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {registry.listMeta().map((m) => (
-                    <button
-                      key={m.adapterId}
-                      className={`ms-btn ${newAdapterId === m.adapterId ? 'active' : ''}`}
-                      onClick={() => handleSelectBuiltInTemplate(m.adapterId)}
-                    >
-                      {m.name}
-                    </button>
-                  ))}
-                </div>
-
-                {newAdapterId === 'custom_rest' && (
-                  <div style={{ marginTop: 6 }}>
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>
-                      Quick-fill Custom Provider Presets:
+              <Card>
+                <CardHeader>
+                  <CardTitle>2. Connection &amp; Credentials</CardTitle>
+                </CardHeader>
+                <CardContent className="gap-2.5">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1">
+                      <Label>Provider Display Name *</Label>
+                      <Input value={newName} onChange={(e) => setNewName(e.target.value)} />
                     </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {QUICK_CUSTOM_TEMPLATES.map((tpl) => (
-                        <button
-                          key={tpl.label}
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => {
-                            setNewName(tpl.displayName);
-                            setNewBaseUrl(tpl.baseUrl);
-                            setNewSubmitPath(tpl.submitPath);
-                            setNewStatusPath(tpl.statusPath);
-                            setNewAuthHeader(tpl.authHeader);
-                            setNewAuthPrefix(tpl.authPrefix);
-                            setNewCaps(tpl.capabilities);
-                            setNewCostPerCredit(tpl.costPerCreditUsd);
-                          }}
-                        >
-                          {tpl.label}
-                        </button>
-                      ))}
+                    <div className="flex flex-col gap-1">
+                      <Label>Base URL *</Label>
+                      <Input value={newBaseUrl} onChange={(e) => setNewBaseUrl(e.target.value)} />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <Label>API Key / Secret</Label>
+                      <Input
+                        type="password"
+                        placeholder="Optional now — can be added later"
+                        value={newApiKey}
+                        onChange={(e) => setNewApiKey(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <Label>Cost per Credit (USD)</Label>
+                      <Input
+                        type="number"
+                        step="0.0001"
+                        value={newCostPerCredit}
+                        onChange={(e) => setNewCostPerCredit(Number(e.target.value))}
+                      />
                     </div>
                   </div>
-                )}
-              </div>
 
-              <div className="ms-section">
-                <div className="ms-section-title">2. Connection & Credentials</div>
-                <div className="ms-grid-2">
-                  <div className="ms-field">
-                    <label>Provider Display Name *</label>
-                    <input className="ms-input" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                  {newAdapterId === 'custom_rest' && (
+                    <>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1">
+                          <Label>Submit Endpoint Path</Label>
+                          <Input value={newSubmitPath} onChange={(e) => setNewSubmitPath(e.target.value)} />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label>Status Endpoint Path</Label>
+                          <Input value={newStatusPath} onChange={(e) => setNewStatusPath(e.target.value)} />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label>Auth Header</Label>
+                          <Input value={newAuthHeader} onChange={(e) => setNewAuthHeader(e.target.value)} />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label>Auth Value Prefix</Label>
+                          <Input value={newAuthPrefix} onChange={(e) => setNewAuthPrefix(e.target.value)} />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <Label>Supported Capabilities</Label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ALL_CAPABILITIES.map((cap) => {
+                            const has = newCaps.includes(cap);
+                            return (
+                              <Button
+                                key={cap}
+                                type="button"
+                                size="xs"
+                                variant={has ? 'active' : 'outline'}
+                                onClick={() =>
+                                  setNewCaps(has ? newCaps.filter((c) => c !== cap) : [...newCaps, cap])
+                                }
+                              >
+                                {cap}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <Button variant="outline" size="sm" onClick={() => setSection('providers')}>
+                      Cancel
+                    </Button>
+                    <Button variant="default" size="sm" onClick={handleAddProvider}>
+                      <Plus className="h-3.5 w-3.5" /> Save Provider Instance
+                    </Button>
                   </div>
-                  <div className="ms-field">
-                    <label>Base URL *</label>
-                    <input className="ms-input" value={newBaseUrl} onChange={(e) => setNewBaseUrl(e.target.value)} />
-                  </div>
-                  <div className="ms-field">
-                    <label>API Key / Secret</label>
-                    <input
-                      className="ms-input"
-                      type="password"
-                      placeholder="Optional now — can be added later"
-                      value={newApiKey}
-                      onChange={(e) => setNewApiKey(e.target.value)}
-                    />
-                  </div>
-                  <div className="ms-field">
-                    <label>Cost per Credit (USD)</label>
-                    <input
-                      className="ms-input"
-                      type="number"
-                      step="0.0001"
-                      value={newCostPerCredit}
-                      onChange={(e) => setNewCostPerCredit(Number(e.target.value))}
-                    />
-                  </div>
-                </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
 
-                {newAdapterId === 'custom_rest' && (
-                  <>
-                    <div className="ms-grid-2">
-                      <div className="ms-field">
-                        <label>Submit Endpoint Path</label>
-                        <input className="ms-input" value={newSubmitPath} onChange={(e) => setNewSubmitPath(e.target.value)} />
-                      </div>
-                      <div className="ms-field">
-                        <label>Status Endpoint Path</label>
-                        <input className="ms-input" value={newStatusPath} onChange={(e) => setNewStatusPath(e.target.value)} />
-                      </div>
-                      <div className="ms-field">
-                        <label>Auth Header</label>
-                        <input className="ms-input" value={newAuthHeader} onChange={(e) => setNewAuthHeader(e.target.value)} />
-                      </div>
-                      <div className="ms-field">
-                        <label>Auth Value Prefix</label>
-                        <input className="ms-input" value={newAuthPrefix} onChange={(e) => setNewAuthPrefix(e.target.value)} />
-                      </div>
-                    </div>
-
-                    <div className="ms-field">
-                      <label>Supported Capabilities</label>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {ALL_CAPABILITIES.map((cap) => {
-                          const has = newCaps.includes(cap);
-                          return (
-                            <button
-                              key={cap}
-                              type="button"
-                              className={`ms-btn ms-btn-sm ${has ? 'active' : ''}`}
-                              onClick={() =>
-                                setNewCaps(has ? newCaps.filter((c) => c !== cap) : [...newCaps, cap])
-                              }
-                            >
-                              {cap}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
-                  <button className="ms-btn" onClick={() => setSection('providers')}>
-                    Cancel
-                  </button>
-                  <button className="ms-btn primary" onClick={handleAddProvider}>
-                    <Plus size={14} /> Save Provider Instance
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {section === 'budgets' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="ms-section">
-                <div className="ms-section-title">
-                  <span>Spending Limits & Approval Safety</span>
-                  <button
-                    className={`ms-btn ms-btn-sm ${budgetPolicy.emergencyStopActive ? 'danger' : ''}`}
-                    onClick={() =>
-                      onChangeBudgetPolicy({
-                        ...budgetPolicy,
-                        emergencyStopActive: !budgetPolicy.emergencyStopActive
-                      })
-                    }
-                  >
-                    <ShieldAlert size={13} />
-                    {budgetPolicy.emergencyStopActive ? 'EMERGENCY STOP ACTIVE' : 'Emergency Stop All Paid Jobs'}
-                  </button>
-                </div>
-                <div className="ms-grid-3">
-                  <div className="ms-field">
-                    <label>Workspace Currency</label>
-                    <select
-                      className="ms-select"
-                      value={budgetPolicy.currency}
-                      onChange={(e) =>
+            <TabsContent value="budgets" className="mt-0 flex flex-col gap-2.5">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex-wrap gap-2">
+                    <span>Spending Limits &amp; Approval Safety</span>
+                    <Button
+                      size="xs"
+                      variant={budgetPolicy.emergencyStopActive ? 'destructive' : 'outline'}
+                      onClick={() =>
                         onChangeBudgetPolicy({
                           ...budgetPolicy,
-                          currency: e.target.value as 'USD' | 'EUR' | 'SEK'
+                          emergencyStopActive: !budgetPolicy.emergencyStopActive
                         })
                       }
                     >
-                      <option value="EUR">EUR (€)</option>
-                      <option value="USD">USD ($)</option>
-                      <option value="SEK">SEK (kr)</option>
-                    </select>
-                  </div>
-                  <div className="ms-field">
-                    <label>Max Per Job (USD)</label>
-                    <input
-                      className="ms-input"
-                      type="number"
-                      step="0.25"
-                      value={budgetPolicy.maxPerJobUsd}
-                      onChange={(e) =>
-                        onChangeBudgetPolicy({ ...budgetPolicy, maxPerJobUsd: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <div className="ms-field">
-                    <label>Daily / Monthly Limit (USD)</label>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <input
-                        className="ms-input"
-                        type="number"
-                        value={budgetPolicy.maxDailyUsd}
+                      <ShieldAlert className="h-3 w-3" />
+                      {budgetPolicy.emergencyStopActive ? 'EMERGENCY STOP ACTIVE' : 'Emergency Stop All Paid Jobs'}
+                    </Button>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="flex flex-col gap-1">
+                      <Label>Workspace Currency</Label>
+                      <NativeSelect
+                        value={budgetPolicy.currency}
                         onChange={(e) =>
-                          onChangeBudgetPolicy({ ...budgetPolicy, maxDailyUsd: Number(e.target.value) })
+                          onChangeBudgetPolicy({
+                            ...budgetPolicy,
+                            currency: e.target.value as 'USD' | 'EUR' | 'SEK'
+                          })
                         }
-                      />
-                      <input
-                        className="ms-input"
+                      >
+                        <option value="EUR">EUR (€)</option>
+                        <option value="USD">USD ($)</option>
+                        <option value="SEK">SEK (kr)</option>
+                      </NativeSelect>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <Label>Max Per Job (USD)</Label>
+                      <Input
                         type="number"
-                        value={budgetPolicy.maxMonthlyUsd}
+                        step="0.25"
+                        value={budgetPolicy.maxPerJobUsd}
                         onChange={(e) =>
-                          onChangeBudgetPolicy({ ...budgetPolicy, maxMonthlyUsd: Number(e.target.value) })
+                          onChangeBudgetPolicy({ ...budgetPolicy, maxPerJobUsd: Number(e.target.value) })
                         }
                       />
                     </div>
+                    <div className="flex flex-col gap-1">
+                      <Label>Daily / Monthly Limit (USD)</Label>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          type="number"
+                          value={budgetPolicy.maxDailyUsd}
+                          onChange={(e) =>
+                            onChangeBudgetPolicy({ ...budgetPolicy, maxDailyUsd: Number(e.target.value) })
+                          }
+                        />
+                        <Input
+                          type="number"
+                          value={budgetPolicy.maxMonthlyUsd}
+                          onChange={(e) =>
+                            onChangeBudgetPolicy({ ...budgetPolicy, maxMonthlyUsd: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                </CardContent>
+              </Card>
 
-              <div className="ms-section">
-                <div className="ms-section-title">
-                  <span>Side-by-Side Cost Comparison (Sample Price Table)</span>
-                  <select
-                    className="ms-select"
-                    style={{ width: 200 }}
-                    value={compareOp}
-                    onChange={(e) => setCompareOp(e.target.value as ProviderCapability)}
-                  >
-                    <option value="text_to_3d">Text to 3D Model</option>
-                    <option value="rig">Auto Rigging</option>
-                    <option value="text_to_speech">Text to Speech (EN/SV)</option>
-                    <option value="sound_effects">Game Sound Effects</option>
-                    <option value="concept_image">Concept Image / Turnaround</option>
-                  </select>
-                </div>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                  <thead>
-                    <tr style={{ color: '#94a3b8', textAlign: 'left', borderBottom: '1px solid #22304f' }}>
-                      <th style={{ padding: '6px' }}>Provider</th>
-                      <th style={{ padding: '6px' }}>Credits</th>
-                      <th style={{ padding: '6px' }}>Est. Cost ({budgetPolicy.currency})</th>
-                      <th style={{ padding: '6px' }}>Est. Time</th>
-                      <th style={{ padding: '6px' }}>Approval Gate</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {comparisons.map((c) => (
-                      <tr key={c.providerInstanceId} style={{ borderBottom: '1px solid rgba(34,48,79,0.5)' }}>
-                        <td style={{ padding: '7px 6px', fontWeight: 600 }}>{c.providerName}</td>
-                        <td style={{ padding: '7px 6px' }}>{c.credits}</td>
-                        <td style={{ padding: '7px 6px', color: c.estimatedUsd === 0 ? '#6ee7b7' : '#fcd34d' }}>
-                          {c.estimatedUsd === 0
-                            ? 'FREE (0.00)'
-                            : `${c.estimatedInCurrency.toFixed(3)} ${c.currency}`}
-                        </td>
-                        <td style={{ padding: '7px 6px' }}>~{c.estimatedSeconds}s</td>
-                        <td style={{ padding: '7px 6px' }}>
-                          <span className={`ms-badge ${c.requiresManualApproval ? 'amber' : 'green'}`}>
-                            {c.requiresManualApproval ? 'Manual Approval Required' : 'Auto (Free Local)'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex-wrap gap-2">
+                    <span>Side-by-Side Cost Comparison (Sample Price Table)</span>
+                    <NativeSelect
+                      className="h-6 w-48 px-2 py-0 text-[11px]"
+                      value={compareOp}
+                      onChange={(e) => setCompareOp(e.target.value as ProviderCapability)}
+                    >
+                      <option value="text_to_3d">Text to 3D Model</option>
+                      <option value="rig">Auto Rigging</option>
+                      <option value="text_to_speech">Text to Speech (EN/SV)</option>
+                      <option value="sound_effects">Game Sound Effects</option>
+                      <option value="concept_image">Concept Image / Turnaround</option>
+                    </NativeSelect>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto rounded-md border border-border/70">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-border/80 bg-muted/50 text-left text-[11px] text-muted-foreground">
+                          <th className="px-2.5 py-1.5 font-medium">Provider</th>
+                          <th className="px-2.5 py-1.5 font-medium">Credits</th>
+                          <th className="px-2.5 py-1.5 font-medium">Est. Cost ({budgetPolicy.currency})</th>
+                          <th className="px-2.5 py-1.5 font-medium">Est. Time</th>
+                          <th className="px-2.5 py-1.5 font-medium">Approval Gate</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/50">
+                        {comparisons.map((c) => (
+                          <tr key={c.providerInstanceId} className="hover:bg-accent/30">
+                            <td className="px-2.5 py-1.5 font-semibold text-foreground">{c.providerName}</td>
+                            <td className="px-2.5 py-1.5 tabular-nums">{c.credits}</td>
+                            <td
+                              className={cn(
+                                'px-2.5 py-1.5 font-medium tabular-nums',
+                                c.estimatedUsd === 0 ? 'text-emerald-400' : 'text-amber-300'
+                              )}
+                            >
+                              {c.estimatedUsd === 0
+                                ? 'FREE (0.00)'
+                                : `${c.estimatedInCurrency.toFixed(3)} ${c.currency}`}
+                            </td>
+                            <td className="px-2.5 py-1.5 tabular-nums text-muted-foreground">~{c.estimatedSeconds}s</td>
+                            <td className="px-2.5 py-1.5">
+                              <Badge variant={c.requiresManualApproval ? 'warning' : 'success'}>
+                                {c.requiresManualApproval ? 'Manual Approval Required' : 'Auto (Free Local)'}
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
 
-          {section === 'sdk' && (
-            <div className="ms-section">
-              <div className="ms-section-title">Extensible Provider Adapter Architecture (packages/providers)</div>
-              <p style={{ margin: 0, color: '#cbd5e1', lineHeight: 1.5 }}>
-                Every external generator implements the uniform <code>AssetProviderAdapter</code> contract and registers into{' '}
-                <code>ProviderRegistry</code>. Adding a new native provider requires zero UI changes—its configuration fields,
-                price table, capabilities, and budget guardrails appear automatically in this Settings menu.
-              </p>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: 12,
-                  borderRadius: 8,
-                  background: '#070a12',
-                  border: '1px solid #22304f',
-                  overflowX: 'auto',
-                  fontSize: 11.5,
-                  color: '#7dd3fc'
-                }}
-              >{`import { ProviderRegistry, type AssetProviderAdapter } from '@modelscaper/providers';
+            <TabsContent value="sdk" className="mt-0">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Extensible Provider Adapter Architecture (packages/providers)</CardTitle>
+                </CardHeader>
+                <CardContent className="gap-2.5">
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Every external generator implements the uniform{' '}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                      AssetProviderAdapter
+                    </code>{' '}
+                    contract and registers into{' '}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                      ProviderRegistry
+                    </code>
+                    . Adding a new native provider requires zero UI changes—its configuration fields, price table,
+                    capabilities, and budget guardrails appear automatically in this Settings menu.
+                  </p>
+                  <pre className="m-0 overflow-x-auto rounded-md border border-border/80 bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-sky-300">{`import { ProviderRegistry, type AssetProviderAdapter } from '@modelscaper/providers';
 
 export class MyNewProviderAdapter implements AssetProviderAdapter {
   readonly meta = {
@@ -888,10 +967,12 @@ export class MyNewProviderAdapter implements AssetProviderAdapter {
 
 // Register at startup:
 registry.register(new MyNewProviderAdapter());`}</pre>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </div>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
   );
 };

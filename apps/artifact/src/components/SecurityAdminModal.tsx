@@ -32,6 +32,29 @@ import {
   X
 } from 'lucide-react';
 import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/browser';
+import {
+  Badge,
+  type BadgeProps,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  NativeSelect,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 import type {
   AdminUsersListResponse,
   ApiTokenListResponse,
@@ -72,11 +95,11 @@ const ROLE_ORDER: Record<AuthRole, number> = {
   admin: 3
 };
 
-const ROLE_BADGE_CLASS: Record<AuthRole, string> = {
+const ROLE_BADGE_VARIANT: Record<AuthRole, BadgeProps['variant']> = {
   admin: 'purple',
-  creator: 'cyan',
-  reviewer: 'amber',
-  viewer: ''
+  creator: 'info',
+  reviewer: 'warning',
+  viewer: 'secondary'
 };
 
 const ROLE_DESCRIPTIONS: { role: AuthRole; label: string; summary: string }[] = [
@@ -185,18 +208,18 @@ function defaultScopesForRole(role: AuthRole): ApiTokenScope[] {
   return scopes;
 }
 
-function getAuditBadgeClass(action: string): string {
+function getAuditBadgeVariant(action: string): BadgeProps['variant'] {
   const lower = action.toLowerCase();
   if (lower.includes('fail') || lower.includes('delete') || lower.includes('revoke') || lower.includes('disable')) {
-    return 'amber';
+    return 'warning';
   }
   if (lower.includes('admin') || lower.includes('role') || lower.includes('settings')) {
     return 'purple';
   }
   if (lower.includes('login') || lower.includes('passkey') || lower.includes('totp') || lower.includes('setup')) {
-    return 'green';
+    return 'success';
   }
-  return 'cyan';
+  return 'info';
 }
 
 export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
@@ -334,16 +357,6 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
       setTokenScopes(defaultScopesForRole(user.role));
     }
   }, [user?.role]);
-
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
 
   const loadPasskeys = useCallback(async () => {
     if (!user) return;
@@ -488,8 +501,6 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
     if (!newlyCreatedToken) return '';
     return `curl -H "Authorization: Bearer ${newlyCreatedToken.rawToken}" "${origin}/api/auth/me"`;
   }, [newlyCreatedToken, origin]);
-
-  if (!open) return null;
 
   // --- Handlers: Tab 1 (Security) ---
   const handleSignOut = async () => {
@@ -876,345 +887,378 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
   };
 
   return (
-    <div
-      className="ms-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Security & Admin Management"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
       }}
     >
-      <div className="ms-modal ms-sec-modal">
+      <DialogContent
+        aria-label="Security & Admin Management"
+        className="max-w-4xl w-[min(920px,96vw)] max-h-[88dvh] gap-0 p-0 overflow-hidden"
+      >
         {/* Modal Header */}
-        <div className="ms-modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <ShieldCheck size={18} color="#38bdf8" style={{ flexShrink: 0 }} />
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 15 }}>Security &amp; Access Control</div>
-              <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
+        <DialogHeader>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-500/30 bg-sky-500/10 text-sky-400">
+              <ShieldCheck className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0">
+              <DialogTitle>Security &amp; Access Control</DialogTitle>
+              <DialogDescription className="truncate">
                 Passkeys, Authenticator 2FA, API / MCP Tokens{isAdmin ? ', Users & Audit Logs' : ''}
-              </div>
+              </DialogDescription>
             </div>
           </div>
-          <button type="button" className="ms-btn ms-btn-sm" onClick={onClose} aria-label="Close Security Modal">
-            <X size={15} /> Close
-          </button>
-        </div>
+        </DialogHeader>
 
         {/* Modal Tabs */}
-        <div className="ms-tabs" role="tablist" aria-label="Security sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'security'}
-            className={`ms-tab ${activeTab === 'security' ? 'active' : ''}`}
-            onClick={() => setActiveTab('security')}
-          >
-            <KeyRound size={13} /> Passkeys &amp; 2FA OTP
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'tokens'}
-            className={`ms-tab ${activeTab === 'tokens' ? 'active' : ''}`}
-            onClick={() => setActiveTab('tokens')}
-          >
-            <Key size={13} /> API &amp; MCP Tokens
-          </button>
-          {isAdmin && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'users'}
-              className={`ms-tab ${activeTab === 'users' ? 'active' : ''}`}
-              onClick={() => setActiveTab('users')}
-            >
-              <Users size={13} /> Users &amp; Roles
-            </button>
-          )}
-          {isAdmin && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'settings'}
-              className={`ms-tab ${activeTab === 'settings' ? 'active' : ''}`}
-              onClick={() => setActiveTab('settings')}
-            >
-              <Sliders size={13} /> Auth Settings &amp; Audit Log
-            </button>
-          )}
-        </div>
+        <Tabs
+          value={activeTab}
+          onValueChange={(val) => setActiveTab(val as ModalTab)}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <div className="shrink-0 overflow-x-auto border-b border-border/80 bg-muted/30 px-4 py-1.5">
+            <TabsList className="w-max min-w-full sm:w-auto sm:min-w-0" aria-label="Security sections">
+              <TabsTrigger value="security" className="flex-none px-2.5">
+                <KeyRound className="h-3 w-3" />
+                <span>Passkeys &amp; 2FA OTP</span>
+              </TabsTrigger>
+              <TabsTrigger value="tokens" className="flex-none px-2.5">
+                <Key className="h-3 w-3" />
+                <span>API &amp; MCP Tokens</span>
+              </TabsTrigger>
+              {isAdmin && (
+                <TabsTrigger value="users" className="flex-none px-2.5">
+                  <Users className="h-3 w-3" />
+                  <span>Users &amp; Roles</span>
+                </TabsTrigger>
+              )}
+              {isAdmin && (
+                <TabsTrigger value="settings" className="flex-none px-2.5">
+                  <Sliders className="h-3 w-3" />
+                  <span>Auth Settings &amp; Audit Log</span>
+                </TabsTrigger>
+              )}
+            </TabsList>
+          </div>
 
-        {/* Scrollable Modal Body */}
-        <div className="ms-modal-body ms-sec-body">
-          {bannerError && (
-            <div className="ms-sec-alert error" role="alert">
-              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span style={{ flex: 1 }}>{bannerError}</span>
-              <button
-                type="button"
-                className="ms-sec-dismiss"
-                onClick={() => setBannerError(null)}
-                aria-label="Dismiss error"
+          {/* Scrollable Modal Body */}
+          <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto p-3 sm:p-4">
+            {bannerError && (
+              <div
+                className="flex items-start gap-2 rounded-md border border-red-500/35 bg-red-500/10 px-2.5 py-2 text-xs text-red-300"
+                role="alert"
               >
-                <X size={13} />
-              </button>
-            </div>
-          )}
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1">{bannerError}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="iconXs"
+                  className="h-5 w-5 text-red-300 hover:bg-red-500/20 hover:text-red-200"
+                  onClick={() => setBannerError(null)}
+                  aria-label="Dismiss error"
+                >
+                  <X className="h-3 w-3" />
+                </Button>
+              </div>
+            )}
 
-          {bannerSuccess && (
-            <div className="ms-sec-alert success" role="status">
-              <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span style={{ flex: 1 }}>{bannerSuccess}</span>
-              <button
-                type="button"
-                className="ms-sec-dismiss"
-                onClick={() => setBannerSuccess(null)}
-                aria-label="Dismiss notification"
+            {bannerSuccess && (
+              <div
+                className="flex items-start gap-2 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-xs text-emerald-300"
+                role="status"
               >
-                <X size={13} />
-              </button>
-            </div>
-          )}
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1">{bannerSuccess}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="iconXs"
+                  className="h-5 w-5 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
+                  onClick={() => setBannerSuccess(null)}
+                  aria-label="Dismiss notification"
+                >
+                  <X className="h-3 w-3" />
+                </Button>
+              </div>
+            )}
 
-          {!user ? (
-            <div className="ms-section">
-              <div className="ms-section-title">Not Signed In</div>
-              <p style={{ margin: 0, color: '#94a3b8', fontSize: 12.5 }}>
-                You are currently accessing the studio without an authenticated user session. Sign in to manage
-                passkeys, 2FA, and API tokens.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* ==================== TAB 1: PASSKEYS & 2FA OTP ==================== */}
-              {activeTab === 'security' && (
-                <div className="ms-sec-stack">
+            {!user ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Not Signed In</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-xs text-muted-foreground">
+                    You are currently accessing the studio without an authenticated user session. Sign in to manage
+                    passkeys, 2FA, and API tokens.
+                  </p>
+                </CardContent>
+              </Card>
+            ) : (
+              <>
+                {/* ==================== TAB 1: PASSKEYS & 2FA OTP ==================== */}
+                <TabsContent value="security" className="mt-0 flex flex-col gap-2.5">
                   {/* User Profile Header */}
-                  <div className="ms-section ms-sec-profile">
-                    <div className="ms-sec-profile-left">
-                      <div className="ms-sec-avatar" aria-hidden="true">
-                        {getInitials(user.displayName, user.username)}
-                      </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div className="ms-sec-profile-name">
-                          <span>{user.displayName}</span>
-                          <span className={`ms-badge ${ROLE_BADGE_CLASS[user.role]}`}>
-                            {user.role.toUpperCase()}
-                          </span>
-                          <span className={`ms-badge ${user.totpEnabled ? 'green' : 'amber'}`}>
-                            {user.totpEnabled ? '2FA Active' : '2FA Off'}
-                          </span>
+                  <Card>
+                    <CardContent className="flex-row flex-wrap items-center justify-between gap-2.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-sky-500/35 bg-sky-500/12 text-xs font-semibold text-sky-300"
+                          aria-hidden="true"
+                        >
+                          {getInitials(user.displayName, user.username)}
                         </div>
-                        <div className="ms-sec-meta">
-                          @{user.username} &middot; {user.email} &middot; {user.passkeyCount}{' '}
-                          {user.passkeyCount === 1 ? 'passkey' : 'passkeys'}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <span>{user.displayName}</span>
+                            <Badge variant={ROLE_BADGE_VARIANT[user.role]}>{user.role.toUpperCase()}</Badge>
+                            <Badge variant={user.totpEnabled ? 'success' : 'warning'}>
+                              {user.totpEnabled ? '2FA Active' : '2FA Off'}
+                            </Badge>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                            @{user.username} &middot; {user.email} &middot; {user.passkeyCount}{' '}
+                            {user.passkeyCount === 1 ? 'passkey' : 'passkeys'}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="ms-btn danger"
-                      onClick={handleSignOut}
-                      disabled={logoutBusy}
-                    >
-                      {logoutBusy ? <Loader2 size={14} className="spin" /> : <LogOut size={14} />}
-                      Sign Out
-                    </button>
-                  </div>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        onClick={handleSignOut}
+                        disabled={logoutBusy}
+                      >
+                        {logoutBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <LogOut className="h-3.5 w-3.5" />
+                        )}
+                        Sign Out
+                      </Button>
+                    </CardContent>
+                  </Card>
 
                   {/* WebAuthn Passkeys */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Fingerprint size={14} color="#38bdf8" /> WebAuthn Passkeys
-                      </span>
-                      <span className="ms-badge cyan">{passkeys.length} registered</span>
-                    </div>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Fingerprint className="h-3.5 w-3.5 text-sky-400" /> WebAuthn Passkeys
+                        </span>
+                        <Badge variant="info">{passkeys.length} registered</Badge>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="gap-2">
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        Sign in passwordless with Touch ID, Face ID, Windows Hello, iCloud Keychain, or a hardware
+                        security key (YubiKey).
+                      </p>
 
-                    <p className="ms-sec-hint">
-                      Sign in passwordless with Touch ID, Face ID, Windows Hello, iCloud Keychain, or a hardware
-                      security key (YubiKey).
-                    </p>
-
-                    {!webAuthnSupported ? (
-                      <div className="ms-sec-alert warn">
-                        <AlertTriangle size={14} style={{ flexShrink: 0 }} />
-                        <span>This browser or context does not support WebAuthn Passkeys (HTTPS or localhost required).</span>
-                      </div>
-                    ) : (
-                      <form onSubmit={handleAddPasskey} className="ms-sec-inline-form">
-                        <input
-                          className="ms-input"
-                          type="text"
-                          placeholder="Device label (e.g. MacBook Touch ID, iPhone Passkey)"
-                          value={deviceName}
-                          onChange={(e) => setDeviceName(e.target.value)}
-                          disabled={passkeyEnrollBusy}
-                        />
-                        <button type="submit" className="ms-btn primary" disabled={passkeyEnrollBusy}>
-                          {passkeyEnrollBusy ? (
-                            <Loader2 size={14} className="spin" />
-                          ) : (
-                            <Plus size={14} />
-                          )}
-                          {passkeyEnrollBusy ? 'Waiting for Device…' : 'Add Passkey'}
-                        </button>
-                      </form>
-                    )}
-
-                    {passkeysLoading ? (
-                      <div className="ms-sec-empty">
-                        <Loader2 size={15} className="spin" /> Loading passkeys…
-                      </div>
-                    ) : passkeys.length === 0 ? (
-                      <div className="ms-sec-empty">
-                        No passkeys enrolled yet. Add one above for instant one-touch sign-in.
-                      </div>
-                    ) : (
-                      <div className="ms-sec-list">
-                        {passkeys.map((pk) => (
-                          <div key={pk.id} className="ms-sec-row-card">
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div className="ms-sec-row-title">
-                                <Fingerprint size={14} color="#38bdf8" />
-                                <span>{pk.deviceName || 'Unnamed Passkey'}</span>
-                                <span className="ms-badge">{pk.deviceType}</span>
-                                {pk.backedUp && <span className="ms-badge green">Synced</span>}
-                              </div>
-                              <div className="ms-sec-meta">
-                                Added {formatDateTime(pk.createdAt)} &middot; Last used{' '}
-                                {formatDateTime(pk.lastUsedAt)}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="ms-btn ms-btn-sm danger"
-                              onClick={() => handleRevokePasskey(pk.id, pk.deviceName || 'Passkey')}
-                              disabled={revokingPasskeyId === pk.id}
-                            >
-                              {revokingPasskeyId === pk.id ? (
-                                <Loader2 size={12} className="spin" />
-                              ) : (
-                                <Trash2 size={12} />
-                              )}
-                              Revoke
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Authenticator App (TOTP 2FA) */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <QrCode size={14} color="#38bdf8" /> Authenticator App (TOTP 2FA)
-                      </span>
-                      <span className={`ms-badge ${user.totpEnabled ? 'green' : 'amber'}`}>
-                        {user.totpEnabled ? 'Enabled' : 'Not Configured'}
-                      </span>
-                    </div>
-
-                    {/* Newly revealed 10 single-use recovery codes */}
-                    {revealedRecoveryCodes && (
-                      <div className="ms-sec-recovery-box">
-                        <div className="ms-sec-recovery-header">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, color: '#fcd34d' }}>
-                            <ShieldAlert size={16} />
-                            <span>Save Your 10 Single-Use Recovery Codes</span>
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="ms-btn ms-btn-sm"
-                              onClick={() =>
-                                copyToClipboard(revealedRecoveryCodes.join('\n'), 'recovery-codes')
-                              }
-                            >
-                              {copiedKey === 'recovery-codes' ? (
-                                <Check size={12} color="#6ee7b7" />
-                              ) : (
-                                <Copy size={12} />
-                              )}
-                              {copiedKey === 'recovery-codes' ? 'Copied!' : 'Copy All'}
-                            </button>
-                            <button
-                              type="button"
-                              className="ms-btn ms-btn-sm"
-                              onClick={handleDownloadRecoveryCodes}
-                            >
-                              <Download size={12} /> Download .txt
-                            </button>
-                          </div>
+                      {!webAuthnSupported ? (
+                        <div className="flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            This browser or context does not support WebAuthn Passkeys (HTTPS or localhost required).
+                          </span>
                         </div>
-                        <p className="ms-sec-hint" style={{ color: '#fde68a' }}>
-                          Store these codes safely now — they will not be shown again. If you lose access to your
-                          authenticator app, each code grants one-time sign-in access.
-                        </p>
-                        <div className="ms-sec-codes-grid">
-                          {revealedRecoveryCodes.map((code) => (
-                            <code key={code} className="ms-sec-code-pill">
-                              {code}
-                            </code>
+                      ) : (
+                        <form onSubmit={handleAddPasskey} className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                          <Input
+                            type="text"
+                            placeholder="Device label (e.g. MacBook Touch ID, iPhone Passkey)"
+                            value={deviceName}
+                            onChange={(e) => setDeviceName(e.target.value)}
+                            disabled={passkeyEnrollBusy}
+                          />
+                          <Button
+                            type="submit"
+                            variant="default"
+                            size="sm"
+                            className="shrink-0"
+                            disabled={passkeyEnrollBusy}
+                          >
+                            {passkeyEnrollBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Plus className="h-3.5 w-3.5" />
+                            )}
+                            {passkeyEnrollBusy ? 'Waiting for Device…' : 'Add Passkey'}
+                          </Button>
+                        </form>
+                      )}
+
+                      {passkeysLoading ? (
+                        <div className="flex items-center justify-center gap-2 rounded-md border border-dashed border-border/70 py-4 text-xs text-muted-foreground">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading passkeys…
+                        </div>
+                      ) : passkeys.length === 0 ? (
+                        <div className="rounded-md border border-dashed border-border/70 py-3.5 text-center text-[11.5px] text-muted-foreground">
+                          No passkeys enrolled yet. Add one above for instant one-touch sign-in.
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {passkeys.map((pk) => (
+                            <div
+                              key={pk.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground">
+                                  <Fingerprint className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                                  <span>{pk.deviceName || 'Unnamed Passkey'}</span>
+                                  <Badge variant="secondary">{pk.deviceType}</Badge>
+                                  {pk.backedUp && <Badge variant="success">Synced</Badge>}
+                                </div>
+                                <div className="mt-0.5 text-[10.5px] text-muted-foreground">
+                                  Added {formatDateTime(pk.createdAt)} &middot; Last used{' '}
+                                  {formatDateTime(pk.lastUsedAt)}
+                                </div>
+                              </div>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="xs"
+                                onClick={() => handleRevokePasskey(pk.id, pk.deviceName || 'Passkey')}
+                                disabled={revokingPasskeyId === pk.id}
+                              >
+                                {revokingPasskeyId === pk.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3 w-3" />
+                                )}
+                                Revoke
+                              </Button>
+                            </div>
                           ))}
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          <button
-                            type="button"
-                            className="ms-btn ms-btn-sm success"
-                            onClick={() => setRevealedRecoveryCodes(null)}
-                          >
-                            <CheckCircle2 size={13} /> I&apos;ve Saved My Codes
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                      )}
+                    </CardContent>
+                  </Card>
 
-                    {!user.totpEnabled ? (
-                      totpSetup ? (
-                        <div className="ms-sec-qr-wrap">
-                          <div className="ms-sec-qr-box">
-                            <img
-                              src={`data:image/svg+xml;utf8,${encodeURIComponent(totpSetup.qrSvg)}`}
-                              alt="TOTP QR Code"
-                              width={184}
-                              height={184}
-                            />
-                          </div>
-                          <div className="ms-sec-qr-steps">
-                            <div style={{ fontWeight: 600, fontSize: 13 }}>
-                              1. Scan QR code with your authenticator app
+                  {/* Authenticator App (TOTP 2FA) */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>
+                        <span className="inline-flex items-center gap-1.5">
+                          <QrCode className="h-3.5 w-3.5 text-sky-400" /> Authenticator App (TOTP 2FA)
+                        </span>
+                        <Badge variant={user.totpEnabled ? 'success' : 'warning'}>
+                          {user.totpEnabled ? 'Enabled' : 'Not Configured'}
+                        </Badge>
+                      </CardTitle>
+                    </CardHeader>
+
+                    <CardContent className="gap-2.5">
+                      {/* Newly revealed 10 single-use recovery codes */}
+                      {revealedRecoveryCodes && (
+                        <div className="flex flex-col gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                              <ShieldAlert className="h-4 w-4 shrink-0" />
+                              <span>Save Your 10 Single-Use Recovery Codes</span>
                             </div>
-                            <p className="ms-sec-hint">
-                              Use 1Password, Apple Passwords, Google Authenticator, or Authy. Can&apos;t scan? Enter
-                              the manual Base32 key below:
-                            </p>
-                            <div className="ms-sec-secret-row">
-                              <code className="ms-sec-mono">{totpSetup.secret}</code>
-                              <button
+                            <div className="flex flex-wrap gap-1.5">
+                              <Button
                                 type="button"
-                                className="ms-btn ms-btn-sm"
-                                onClick={() => copyToClipboard(totpSetup.secret, 'totp-secret')}
+                                variant="outline"
+                                size="xs"
+                                onClick={() =>
+                                  copyToClipboard(revealedRecoveryCodes.join('\n'), 'recovery-codes')
+                                }
                               >
-                                {copiedKey === 'totp-secret' ? (
-                                  <Check size={12} color="#6ee7b7" />
+                                {copiedKey === 'recovery-codes' ? (
+                                  <Check className="h-3 w-3 text-emerald-400" />
                                 ) : (
-                                  <Copy size={12} />
+                                  <Copy className="h-3 w-3" />
                                 )}
-                                {copiedKey === 'totp-secret' ? 'Copied' : 'Copy Key'}
-                              </button>
+                                {copiedKey === 'recovery-codes' ? 'Copied!' : 'Copy All'}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={handleDownloadRecoveryCodes}
+                              >
+                                <Download className="h-3 w-3" /> Download .txt
+                              </Button>
                             </div>
+                          </div>
+                          <p className="text-[11px] leading-snug text-amber-200/90">
+                            Store these codes safely now — they will not be shown again. If you lose access to your
+                            authenticator app, each code grants one-time sign-in access.
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                            {revealedRecoveryCodes.map((code) => (
+                              <code
+                                key={code}
+                                className="rounded border border-amber-500/30 bg-background/90 px-2 py-1 text-center font-mono text-[11px] font-semibold tracking-wider text-foreground"
+                              >
+                                {code}
+                              </code>
+                            ))}
+                          </div>
+                          <div className="flex justify-end">
+                            <Button
+                              type="button"
+                              variant="success"
+                              size="xs"
+                              onClick={() => setRevealedRecoveryCodes(null)}
+                            >
+                              <CheckCircle2 className="h-3 w-3" /> I&apos;ve Saved My Codes
+                            </Button>
+                          </div>
+                        </div>
+                      )}
 
-                            <form onSubmit={handleVerifyTotp} className="ms-sec-stack" style={{ marginTop: 4 }}>
-                              <div className="ms-field">
-                                <label htmlFor="ms-totp-verify">2. Enter 6-digit verification code</label>
-                                <div className="ms-sec-inline-form">
-                                  <input
+                      {!user.totpEnabled ? (
+                        totpSetup ? (
+                          <div className="flex flex-col gap-3 rounded-lg border border-border/80 bg-background/60 p-3 sm:flex-row sm:items-start">
+                            <div className="mx-auto shrink-0 rounded-lg border border-border bg-white p-2 sm:mx-0">
+                              <img
+                                src={`data:image/svg+xml;utf8,${encodeURIComponent(totpSetup.qrSvg)}`}
+                                alt="TOTP QR Code"
+                                width={184}
+                                height={184}
+                                className="block"
+                              />
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col gap-2">
+                              <div className="text-xs font-semibold text-foreground">
+                                1. Scan QR code with your authenticator app
+                              </div>
+                              <p className="text-[11px] leading-snug text-muted-foreground">
+                                Use 1Password, Apple Passwords, Google Authenticator, or Authy. Can&apos;t scan? Enter
+                                the manual Base32 key below:
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border/80 bg-muted/60 px-2 py-1.5">
+                                <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-sky-300">
+                                  {totpSetup.secret}
+                                </code>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  onClick={() => copyToClipboard(totpSetup.secret, 'totp-secret')}
+                                >
+                                  {copiedKey === 'totp-secret' ? (
+                                    <Check className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                  {copiedKey === 'totp-secret' ? 'Copied' : 'Copy Key'}
+                                </Button>
+                              </div>
+
+                              <form onSubmit={handleVerifyTotp} className="mt-0.5 flex flex-col gap-1.5">
+                                <Label htmlFor="ms-totp-verify">2. Enter 6-digit verification code</Label>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Input
                                     id="ms-totp-verify"
-                                    className="ms-input ms-sec-otp-input"
+                                    className="w-36 text-center font-mono tracking-[0.2em]"
                                     type="text"
                                     inputMode="numeric"
                                     autoComplete="one-time-code"
@@ -1224,17 +1268,18 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                                     onChange={(e) => setTotpVerifyCode(e.target.value)}
                                     disabled={totpVerifyBusy}
                                   />
-                                  <button type="submit" className="ms-btn primary" disabled={totpVerifyBusy}>
+                                  <Button type="submit" variant="default" size="sm" disabled={totpVerifyBusy}>
                                     {totpVerifyBusy ? (
-                                      <Loader2 size={14} className="spin" />
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                     ) : (
-                                      <ShieldCheck size={14} />
+                                      <ShieldCheck className="h-3.5 w-3.5" />
                                     )}
                                     Verify &amp; Enable 2FA
-                                  </button>
-                                  <button
+                                  </Button>
+                                  <Button
                                     type="button"
-                                    className="ms-btn"
+                                    variant="outline"
+                                    size="sm"
                                     onClick={() => {
                                       setTotpSetup(null);
                                       setTotpVerifyCode('');
@@ -1242,304 +1287,329 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                                     disabled={totpVerifyBusy}
                                   >
                                     Cancel
-                                  </button>
+                                  </Button>
                                 </div>
-                              </div>
-                            </form>
+                              </form>
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-border/70 bg-background/60 px-2.5 py-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-foreground">
+                                Protect password sign-in with 6-digit OTP codes
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-muted-foreground">
+                                Generates a QR code for any standard RFC 6238 authenticator app plus 10 single-use
+                                recovery codes.
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="default"
+                              size="sm"
+                              onClick={handleStartTotpSetup}
+                              disabled={totpSetupBusy}
+                            >
+                              {totpSetupBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <QrCode className="h-3.5 w-3.5" />
+                              )}
+                              Set Up Authenticator App
+                            </Button>
+                          </div>
+                        )
                       ) : (
-                        <div className="ms-sec-row-card">
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontWeight: 600 }}>Protect password sign-in with 6-digit OTP codes</div>
-                            <div className="ms-sec-meta">
-                              Generates a QR code for any standard RFC 6238 authenticator app plus 10 single-use
-                              recovery codes.
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="ms-btn primary"
-                            onClick={handleStartTotpSetup}
-                            disabled={totpSetupBusy}
-                          >
-                            {totpSetupBusy ? <Loader2 size={14} className="spin" /> : <QrCode size={14} />}
-                            Set Up Authenticator App
-                          </button>
-                        </div>
-                      )
-                    ) : (
-                      <div className="ms-sec-stack">
-                        <div className="ms-sec-row-card">
-                          <div style={{ flex: 1 }}>
-                            <div className="ms-sec-row-title">
-                              <ShieldCheck size={15} color="#10b981" />
-                              <span>Authenticator 2FA is active</span>
-                              <span
-                                className={`ms-badge ${user.recoveryCodesRemaining <= 3 ? 'amber' : 'green'}`}
-                              >
-                                {user.recoveryCodesRemaining} recovery{' '}
-                                {user.recoveryCodesRemaining === 1 ? 'code' : 'codes'} left
-                              </span>
-                            </div>
-                            <div className="ms-sec-meta">
-                              Password logins require a 6-digit code from your authenticator app or a single-use
-                              recovery code.
-                            </div>
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="ms-btn ms-btn-sm"
-                              onClick={() => {
-                                setShowRegenerateForm((v) => !v);
-                                setShowDisableForm(false);
-                              }}
-                            >
-                              <RefreshCw size={12} /> Regenerate Recovery Codes
-                            </button>
-                            <button
-                              type="button"
-                              className="ms-btn ms-btn-sm danger"
-                              onClick={() => {
-                                setShowDisableForm((v) => !v);
-                                setShowRegenerateForm(false);
-                              }}
-                            >
-                              <ShieldOff size={12} /> Disable 2FA
-                            </button>
-                          </div>
-                        </div>
-
-                        {showRegenerateForm && (
-                          <form onSubmit={handleRegenerateRecoveryCodes} className="ms-sec-subdrawer">
-                            <div style={{ fontWeight: 600, fontSize: 12 }}>
-                              Regenerate Recovery Codes (invalidates all previous unused codes)
-                            </div>
-                            <div className="ms-sec-inline-form">
-                              <input
-                                className="ms-input ms-sec-otp-input"
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete="one-time-code"
-                                placeholder="Current 6-digit OTP"
-                                maxLength={8}
-                                value={regenCode}
-                                onChange={(e) => setRegenCode(e.target.value)}
-                                disabled={regenBusy}
-                              />
-                              <button type="submit" className="ms-btn primary" disabled={regenBusy}>
-                                {regenBusy ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-                                Regenerate Codes
-                              </button>
-                              <button
-                                type="button"
-                                className="ms-btn"
-                                onClick={() => {
-                                  setShowRegenerateForm(false);
-                                  setRegenCode('');
-                                }}
-                                disabled={regenBusy}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </form>
-                        )}
-
-                        {showDisableForm && (
-                          <form onSubmit={handleDisableTotp} className="ms-sec-subdrawer danger">
-                            <div style={{ fontWeight: 600, fontSize: 12, color: '#fca5a5' }}>
-                              Confirm Disable Authenticator 2FA
-                            </div>
-                            <div className="ms-grid-2 ms-sec-grid-responsive">
-                              <div className="ms-field">
-                                <label htmlFor="ms-disable-totp-pw">Current Password *</label>
-                                <input
-                                  id="ms-disable-totp-pw"
-                                  className="ms-input"
-                                  type="password"
-                                  autoComplete="current-password"
-                                  placeholder="Enter your password"
-                                  value={disablePassword}
-                                  onChange={(e) => setDisablePassword(e.target.value)}
-                                  disabled={disableBusy}
-                                  required
-                                />
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-foreground">
+                                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                <span>Authenticator 2FA is active</span>
+                                <Badge variant={user.recoveryCodesRemaining <= 3 ? 'warning' : 'success'}>
+                                  {user.recoveryCodesRemaining} recovery{' '}
+                                  {user.recoveryCodesRemaining === 1 ? 'code' : 'codes'} left
+                                </Badge>
                               </div>
-                              <div className="ms-field">
-                                <label htmlFor="ms-disable-totp-code">6-Digit OTP (optional)</label>
-                                <input
-                                  id="ms-disable-totp-code"
-                                  className="ms-input"
+                              <div className="mt-0.5 text-[11px] text-muted-foreground">
+                                Password logins require a 6-digit code from your authenticator app or a single-use
+                                recovery code.
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={() => {
+                                  setShowRegenerateForm((v) => !v);
+                                  setShowDisableForm(false);
+                                }}
+                              >
+                                <RefreshCw className="h-3 w-3" /> Regenerate Recovery Codes
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="xs"
+                                onClick={() => {
+                                  setShowDisableForm((v) => !v);
+                                  setShowRegenerateForm(false);
+                                }}
+                              >
+                                <ShieldOff className="h-3 w-3" /> Disable 2FA
+                              </Button>
+                            </div>
+                          </div>
+
+                          {showRegenerateForm && (
+                            <form
+                              onSubmit={handleRegenerateRecoveryCodes}
+                              className="flex flex-col gap-2 rounded-md border border-border/80 bg-muted/40 p-2.5"
+                            >
+                              <div className="text-xs font-semibold text-foreground">
+                                Regenerate Recovery Codes (invalidates all previous unused codes)
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Input
+                                  className="w-44 text-center font-mono tracking-[0.15em]"
                                   type="text"
                                   inputMode="numeric"
                                   autoComplete="one-time-code"
-                                  placeholder="000000"
+                                  placeholder="Current 6-digit OTP"
                                   maxLength={8}
-                                  value={disableCode}
-                                  onChange={(e) => setDisableCode(e.target.value)}
-                                  disabled={disableBusy}
+                                  value={regenCode}
+                                  onChange={(e) => setRegenCode(e.target.value)}
+                                  disabled={regenBusy}
                                 />
+                                <Button type="submit" variant="default" size="sm" disabled={regenBusy}>
+                                  {regenBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <RefreshCw className="h-3.5 w-3.5" />
+                                  )}
+                                  Regenerate Codes
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => {
+                                    setShowRegenerateForm(false);
+                                    setRegenCode('');
+                                  }}
+                                  disabled={regenBusy}
+                                >
+                                  Cancel
+                                </Button>
                               </div>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                              <button
-                                type="button"
-                                className="ms-btn ms-btn-sm"
-                                onClick={() => {
-                                  setShowDisableForm(false);
-                                  setDisablePassword('');
-                                  setDisableCode('');
-                                }}
-                                disabled={disableBusy}
-                              >
-                                Cancel
-                              </button>
-                              <button type="submit" className="ms-btn ms-btn-sm danger" disabled={disableBusy}>
-                                {disableBusy ? <Loader2 size={13} className="spin" /> : <ShieldOff size={13} />}
-                                Disable 2FA
-                              </button>
-                            </div>
-                          </form>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                            </form>
+                          )}
+
+                          {showDisableForm && (
+                            <form
+                              onSubmit={handleDisableTotp}
+                              className="flex flex-col gap-2 rounded-md border border-red-500/35 bg-red-500/8 p-2.5"
+                            >
+                              <div className="text-xs font-semibold text-red-300">
+                                Confirm Disable Authenticator 2FA
+                              </div>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <div className="flex flex-col gap-1">
+                                  <Label htmlFor="ms-disable-totp-pw">Current Password *</Label>
+                                  <Input
+                                    id="ms-disable-totp-pw"
+                                    type="password"
+                                    autoComplete="current-password"
+                                    placeholder="Enter your password"
+                                    value={disablePassword}
+                                    onChange={(e) => setDisablePassword(e.target.value)}
+                                    disabled={disableBusy}
+                                    required
+                                  />
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                  <Label htmlFor="ms-disable-totp-code">6-Digit OTP (optional)</Label>
+                                  <Input
+                                    id="ms-disable-totp-code"
+                                    type="text"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
+                                    placeholder="000000"
+                                    maxLength={8}
+                                    value={disableCode}
+                                    onChange={(e) => setDisableCode(e.target.value)}
+                                    disabled={disableBusy}
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex justify-end gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  onClick={() => {
+                                    setShowDisableForm(false);
+                                    setDisablePassword('');
+                                    setDisableCode('');
+                                  }}
+                                  disabled={disableBusy}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button type="submit" variant="destructive" size="xs" disabled={disableBusy}>
+                                  {disableBusy ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <ShieldOff className="h-3 w-3" />
+                                  )}
+                                  Disable 2FA
+                                </Button>
+                              </div>
+                            </form>
+                          )}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
 
                   {/* Change Password */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Lock size={14} color="#38bdf8" /> Change Password
-                      </span>
-                      <button
-                        type="button"
-                        className="ms-btn ms-btn-sm"
-                        onClick={() => setShowChangePasswords((v) => !v)}
-                      >
-                        {showChangePasswords ? <EyeOff size={12} /> : <Eye size={12} />}
-                        {showChangePasswords ? 'Hide' : 'Show'}
-                      </button>
-                    </div>
-                    <form onSubmit={handleChangePassword} className="ms-sec-stack">
-                      <div className="ms-grid-3 ms-sec-grid-responsive">
-                        <div className="ms-field">
-                          <label htmlFor="ms-pw-current">Current Password</label>
-                          <input
-                            id="ms-pw-current"
-                            className="ms-input"
-                            type={showChangePasswords ? 'text' : 'password'}
-                            autoComplete="current-password"
-                            placeholder="Current password"
-                            value={currentPassword}
-                            onChange={(e) => setCurrentPassword(e.target.value)}
-                            disabled={passwordBusy}
-                            required
-                          />
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Lock className="h-3.5 w-3.5 text-sky-400" /> Change Password
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => setShowChangePasswords((v) => !v)}
+                        >
+                          {showChangePasswords ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                          {showChangePasswords ? 'Hide' : 'Show'}
+                        </Button>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <form onSubmit={handleChangePassword} className="flex flex-col gap-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <div className="flex flex-col gap-1">
+                            <Label htmlFor="ms-pw-current">Current Password</Label>
+                            <Input
+                              id="ms-pw-current"
+                              type={showChangePasswords ? 'text' : 'password'}
+                              autoComplete="current-password"
+                              placeholder="Current password"
+                              value={currentPassword}
+                              onChange={(e) => setCurrentPassword(e.target.value)}
+                              disabled={passwordBusy}
+                              required
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <Label htmlFor="ms-pw-new">New Password (min 8 chars)</Label>
+                            <Input
+                              id="ms-pw-new"
+                              type={showChangePasswords ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              placeholder="New password"
+                              minLength={8}
+                              value={newPassword}
+                              onChange={(e) => setNewPassword(e.target.value)}
+                              disabled={passwordBusy}
+                              required
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <Label htmlFor="ms-pw-confirm">Confirm New Password</Label>
+                            <Input
+                              id="ms-pw-confirm"
+                              type={showChangePasswords ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              placeholder="Confirm password"
+                              minLength={8}
+                              value={confirmNewPassword}
+                              onChange={(e) => setConfirmNewPassword(e.target.value)}
+                              disabled={passwordBusy}
+                              required
+                            />
+                          </div>
                         </div>
-                        <div className="ms-field">
-                          <label htmlFor="ms-pw-new">New Password (min 8 chars)</label>
-                          <input
-                            id="ms-pw-new"
-                            className="ms-input"
-                            type={showChangePasswords ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            placeholder="New password"
-                            minLength={8}
-                            value={newPassword}
-                            onChange={(e) => setNewPassword(e.target.value)}
-                            disabled={passwordBusy}
-                            required
-                          />
+                        <div className="flex justify-end">
+                          <Button type="submit" variant="default" size="sm" disabled={passwordBusy}>
+                            {passwordBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Save className="h-3.5 w-3.5" />
+                            )}
+                            Update Password
+                          </Button>
                         </div>
-                        <div className="ms-field">
-                          <label htmlFor="ms-pw-confirm">Confirm New Password</label>
-                          <input
-                            id="ms-pw-confirm"
-                            className="ms-input"
-                            type={showChangePasswords ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            placeholder="Confirm password"
-                            minLength={8}
-                            value={confirmNewPassword}
-                            onChange={(e) => setConfirmNewPassword(e.target.value)}
-                            disabled={passwordBusy}
-                            required
-                          />
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                        <button type="submit" className="ms-btn primary" disabled={passwordBusy}>
-                          {passwordBusy ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
-                          Update Password
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-              )}
+                      </form>
+                    </CardContent>
+                  </Card>
+                </TabsContent>
 
-              {/* ==================== TAB 2: API & MCP TOKENS ==================== */}
-              {activeTab === 'tokens' && (
-                <div className="ms-sec-stack">
+                {/* ==================== TAB 2: API & MCP TOKENS ==================== */}
+                <TabsContent value="tokens" className="mt-0 flex flex-col gap-2.5">
                   {/* One-time reveal banner */}
                   {newlyCreatedToken && (
-                    <div className="ms-sec-token-reveal">
-                      <div className="ms-sec-recovery-header">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, color: '#6ee7b7' }}>
-                          <CheckCircle2 size={16} />
+                    <div className="flex flex-col gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
                           <span>New Personal Access Token: {newlyCreatedToken.token.name}</span>
                         </div>
-                        <button
+                        <Button
                           type="button"
-                          className="ms-btn ms-btn-sm"
+                          variant="outline"
+                          size="xs"
                           onClick={() => setNewlyCreatedToken(null)}
                         >
                           Done, Hide Token
-                        </button>
+                        </Button>
                       </div>
 
-                      <p className="ms-sec-hint" style={{ color: '#a7f3d0' }}>
+                      <p className="text-[11px] leading-snug text-emerald-200/90">
                         Copy this token now — for security, ModelScaper only stores a cryptographic hash and cannot
                         display the raw secret again.
                       </p>
 
-                      <div className="ms-sec-secret-row">
-                        <code className="ms-sec-mono" style={{ color: '#e2e8f0' }}>
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-emerald-500/30 bg-background/85 px-2.5 py-1.5">
+                        <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground">
                           {newlyCreatedToken.rawToken}
                         </code>
-                        <button
+                        <Button
                           type="button"
-                          className="ms-btn ms-btn-sm primary"
+                          variant="default"
+                          size="xs"
                           onClick={() => copyToClipboard(newlyCreatedToken.rawToken, 'raw-token')}
                         >
-                          {copiedKey === 'raw-token' ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedKey === 'raw-token' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                           {copiedKey === 'raw-token' ? 'Copied!' : 'Copy Token'}
-                        </button>
+                        </Button>
                       </div>
 
                       {/* MCP / Claude Code & cURL snippet */}
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-                        <div className="ms-segmented" style={{ width: 'auto' }}>
-                          <button
-                            type="button"
-                            className={`ms-seg-btn ${snippetFormat === 'mcp' ? 'active' : ''}`}
-                            onClick={() => setSnippetFormat('mcp')}
-                          >
-                            MCP / Claude Code JSON
-                          </button>
-                          <button
-                            type="button"
-                            className={`ms-seg-btn ${snippetFormat === 'curl' ? 'active' : ''}`}
-                            onClick={() => setSnippetFormat('curl')}
-                          >
-                            cURL Header
-                          </button>
-                        </div>
-                        <button
+                      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2">
+                        <Tabs
+                          value={snippetFormat}
+                          onValueChange={(v) => setSnippetFormat(v as 'mcp' | 'curl')}
+                        >
+                          <TabsList>
+                            <TabsTrigger value="mcp" className="px-2.5">
+                              MCP / Claude Code JSON
+                            </TabsTrigger>
+                            <TabsTrigger value="curl" className="px-2.5">
+                              cURL Header
+                            </TabsTrigger>
+                          </TabsList>
+                        </Tabs>
+                        <Button
                           type="button"
-                          className="ms-btn ms-btn-sm"
+                          variant="outline"
+                          size="xs"
                           onClick={() =>
                             copyToClipboard(
                               snippetFormat === 'mcp' ? mcpSnippet : curlSnippet,
@@ -1548,664 +1618,742 @@ export const SecurityAdminModal: React.FC<SecurityAdminModalProps> = ({
                           }
                         >
                           {copiedKey === 'token-snippet' ? (
-                            <Check size={12} color="#6ee7b7" />
+                            <Check className="h-3 w-3 text-emerald-400" />
                           ) : (
-                            <Terminal size={12} />
+                            <Terminal className="h-3 w-3" />
                           )}
                           {copiedKey === 'token-snippet' ? 'Snippet Copied!' : 'Copy Snippet'}
-                        </button>
+                        </Button>
                       </div>
 
-                      <pre className="ms-sec-snippet">
+                      <pre className="m-0 overflow-x-auto rounded-md border border-border/80 bg-zinc-950 p-2.5 font-mono text-[11px] leading-relaxed text-sky-300">
                         <code>{snippetFormat === 'mcp' ? mcpSnippet : curlSnippet}</code>
                       </pre>
                     </div>
                   )}
 
                   {/* Create Token Form */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Plus size={14} color="#38bdf8" /> Create Personal Access Token
-                      </span>
-                      <span className={`ms-badge ${ROLE_BADGE_CLASS[user.role]}`}>
-                        Role: {user.role}
-                      </span>
-                    </div>
-
-                    <form onSubmit={handleCreateToken} className="ms-sec-stack">
-                      <div className="ms-grid-2 ms-sec-grid-responsive">
-                        <div className="ms-field">
-                          <label htmlFor="ms-tok-name">Token Name *</label>
-                          <input
-                            id="ms-tok-name"
-                            className="ms-input"
-                            type="text"
-                            placeholder="e.g. Claude Code MCP, CI Export Pipeline"
-                            value={tokenName}
-                            onChange={(e) => setTokenName(e.target.value)}
-                            disabled={tokenCreateBusy}
-                            required
-                          />
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Plus className="h-3.5 w-3.5 text-sky-400" /> Create Personal Access Token
+                        </span>
+                        <Badge variant={ROLE_BADGE_VARIANT[user.role]}>Role: {user.role}</Badge>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <form onSubmit={handleCreateToken} className="flex flex-col gap-2.5">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <Label htmlFor="ms-tok-name">Token Name *</Label>
+                            <Input
+                              id="ms-tok-name"
+                              type="text"
+                              placeholder="e.g. Claude Code MCP, CI Export Pipeline"
+                              value={tokenName}
+                              onChange={(e) => setTokenName(e.target.value)}
+                              disabled={tokenCreateBusy}
+                              required
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <Label htmlFor="ms-tok-expiry">Expiration</Label>
+                            <NativeSelect
+                              id="ms-tok-expiry"
+                              value={tokenExpiryDays}
+                              onChange={(e) =>
+                                setTokenExpiryDays(e.target.value as 'never' | '30' | '90' | '365')
+                              }
+                              disabled={tokenCreateBusy}
+                            >
+                              <option value="30">30 days</option>
+                              <option value="90">90 days</option>
+                              <option value="365">365 days</option>
+                              <option value="never">Never expires</option>
+                            </NativeSelect>
+                          </div>
                         </div>
-                        <div className="ms-field">
-                          <label htmlFor="ms-tok-expiry">Expiration</label>
-                          <select
-                            id="ms-tok-expiry"
-                            className="ms-select"
-                            value={tokenExpiryDays}
-                            onChange={(e) =>
-                              setTokenExpiryDays(e.target.value as 'never' | '30' | '90' | '365')
-                            }
-                            disabled={tokenCreateBusy}
-                          >
-                            <option value="30">30 days</option>
-                            <option value="90">90 days</option>
-                            <option value="365">365 days</option>
-                            <option value="never">Never expires</option>
-                          </select>
-                        </div>
-                      </div>
 
-                      <div className="ms-field">
-                        <label>Scopes</label>
-                        <div className="ms-grid-2 ms-sec-grid-responsive">
-                          {SCOPE_DEFS.filter((def) => !def.adminOnly || isAdmin).map((def) => {
-                            const allowed = ROLE_ORDER[user.role] >= ROLE_ORDER[def.minRole];
-                            const checked = allowed && tokenScopes.includes(def.scope);
-                            return (
-                              <label
-                                key={def.scope}
-                                className={`ms-sec-scope-card ${checked ? 'selected' : ''} ${!allowed ? 'disabled' : ''}`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={!allowed || tokenCreateBusy}
-                                  onChange={() => toggleScope(def.scope)}
-                                />
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                    <code style={{ fontWeight: 700, fontSize: 11.5 }}>{def.label}</code>
-                                    {!allowed && (
-                                      <span className="ms-badge amber">Requires {def.minRole}+</span>
-                                    )}
+                        <div className="flex flex-col gap-1.5">
+                          <Label>Scopes</Label>
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                            {SCOPE_DEFS.filter((def) => !def.adminOnly || isAdmin).map((def) => {
+                              const allowed = ROLE_ORDER[user.role] >= ROLE_ORDER[def.minRole];
+                              const checked = allowed && tokenScopes.includes(def.scope);
+                              return (
+                                <label
+                                  key={def.scope}
+                                  className={cn(
+                                    'flex items-start justify-between gap-2 rounded-md border px-2.5 py-2 transition-colors',
+                                    checked
+                                      ? 'border-sky-500/50 bg-sky-500/8'
+                                      : 'border-border/75 bg-background/60 hover:bg-accent/40',
+                                    !allowed ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
+                                  )}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <code className="font-mono text-[11px] font-semibold text-foreground">
+                                        {def.label}
+                                      </code>
+                                      {!allowed && <Badge variant="warning">Requires {def.minRole}+</Badge>}
+                                    </div>
+                                    <div className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">
+                                      {def.description}
+                                    </div>
                                   </div>
-                                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                                    {def.description}
+                                  <Switch
+                                    checked={checked}
+                                    disabled={!allowed || tokenCreateBusy}
+                                    onCheckedChange={() => toggleScope(def.scope)}
+                                    className="mt-0.5"
+                                  />
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <Button type="submit" variant="default" size="sm" disabled={tokenCreateBusy}>
+                            {tokenCreateBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Key className="h-3.5 w-3.5" />
+                            )}
+                            {tokenCreateBusy ? 'Generating…' : 'Generate Token'}
+                          </Button>
+                        </div>
+                      </form>
+                    </CardContent>
+                  </Card>
+
+                  {/* Existing Tokens List */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>
+                        <span>Existing Tokens ({tokens.length})</span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => void loadTokens()}
+                          disabled={tokensLoading}
+                        >
+                          <RefreshCw className={cn('h-3 w-3', tokensLoading && 'animate-spin')} /> Refresh
+                        </Button>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {tokensLoading ? (
+                        <div className="flex items-center justify-center gap-2 rounded-md border border-dashed border-border/70 py-4 text-xs text-muted-foreground">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading tokens…
+                        </div>
+                      ) : tokens.length === 0 ? (
+                        <div className="rounded-md border border-dashed border-border/70 py-3.5 text-center text-[11.5px] text-muted-foreground">
+                          No personal access tokens created yet. Generate one above to connect MCP or API clients.
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {tokens.map((tok) => {
+                            const isRevoked = Boolean(tok.revokedAt);
+                            return (
+                              <div
+                                key={tok.id}
+                                className={cn(
+                                  'flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-2',
+                                  isRevoked && 'opacity-60'
+                                )}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-foreground">
+                                    <span>{tok.name}</span>
+                                    <Badge variant="secondary" className="font-mono">
+                                      {tok.tokenPrefix}…
+                                    </Badge>
+                                    {isRevoked && <Badge variant="warning">Revoked</Badge>}
+                                  </div>
+                                  <div className="mt-1 flex flex-wrap gap-1">
+                                    {tok.scopes.map((s) => (
+                                      <Badge key={s} variant="info">
+                                        {s}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                  <div className="mt-1 text-[10.5px] text-muted-foreground">
+                                    Created {formatDateTime(tok.createdAt)} &middot; Last used{' '}
+                                    {formatDateTime(tok.lastUsedAt)} &middot; Expires{' '}
+                                    {tok.expiresAt ? formatDateTime(tok.expiresAt) : 'Never'}
                                   </div>
                                 </div>
-                              </label>
+                                {!isRevoked && (
+                                  <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="xs"
+                                    onClick={() => handleRevokeToken(tok.id, tok.name)}
+                                    disabled={revokingTokenId === tok.id}
+                                  >
+                                    {revokingTokenId === tok.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Trash2 className="h-3 w-3" />
+                                    )}
+                                    Revoke
+                                  </Button>
+                                )}
+                              </div>
                             );
                           })}
                         </div>
-                      </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                </TabsContent>
 
-                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                        <button type="submit" className="ms-btn primary" disabled={tokenCreateBusy}>
-                          {tokenCreateBusy ? <Loader2 size={14} className="spin" /> : <Key size={14} />}
-                          {tokenCreateBusy ? 'Generating…' : 'Generate Token'}
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-
-                  {/* Existing Tokens List */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span>Existing Tokens ({tokens.length})</span>
-                      <button
-                        type="button"
-                        className="ms-btn ms-btn-sm"
-                        onClick={() => void loadTokens()}
-                        disabled={tokensLoading}
-                      >
-                        <RefreshCw size={12} className={tokensLoading ? 'spin' : ''} /> Refresh
-                      </button>
-                    </div>
-
-                    {tokensLoading ? (
-                      <div className="ms-sec-empty">
-                        <Loader2 size={15} className="spin" /> Loading tokens…
-                      </div>
-                    ) : tokens.length === 0 ? (
-                      <div className="ms-sec-empty">
-                        No personal access tokens created yet. Generate one above to connect MCP or API clients.
-                      </div>
-                    ) : (
-                      <div className="ms-sec-list">
-                        {tokens.map((tok) => {
-                          const isRevoked = Boolean(tok.revokedAt);
-                          return (
-                            <div
-                              key={tok.id}
-                              className={`ms-sec-row-card ${isRevoked ? 'muted' : ''}`}
-                            >
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div className="ms-sec-row-title">
-                                  <span>{tok.name}</span>
-                                  <code className="ms-badge">{tok.tokenPrefix}…</code>
-                                  {isRevoked && <span className="ms-badge amber">Revoked</span>}
-                                </div>
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
-                                  {tok.scopes.map((s) => (
-                                    <span key={s} className="ms-badge cyan">
-                                      {s}
-                                    </span>
-                                  ))}
-                                </div>
-                                <div className="ms-sec-meta" style={{ marginTop: 5 }}>
-                                  Created {formatDateTime(tok.createdAt)} &middot; Last used{' '}
-                                  {formatDateTime(tok.lastUsedAt)} &middot; Expires{' '}
-                                  {tok.expiresAt ? formatDateTime(tok.expiresAt) : 'Never'}
-                                </div>
-                              </div>
-                              {!isRevoked && (
-                                <button
-                                  type="button"
-                                  className="ms-btn ms-btn-sm danger"
-                                  onClick={() => handleRevokeToken(tok.id, tok.name)}
-                                  disabled={revokingTokenId === tok.id}
-                                >
-                                  {revokingTokenId === tok.id ? (
-                                    <Loader2 size={12} className="spin" />
-                                  ) : (
-                                    <Trash2 size={12} />
-                                  )}
-                                  Revoke
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* ==================== TAB 3: USERS & ROLES (ADMIN) ==================== */}
-              {activeTab === 'users' && isAdmin && (
-                <div className="ms-sec-stack">
-                  {/* Role Legend Strip */}
-                  <div className="ms-sec-role-legend">
-                    {ROLE_DESCRIPTIONS.map((item) => (
-                      <div key={item.role} className="ms-sec-role-pill-card">
-                        <span className={`ms-badge ${ROLE_BADGE_CLASS[item.role]}`}>{item.label}</span>
-                        <span>{item.summary}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Create User Collapsible Section */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <UserPlus size={14} color="#38bdf8" /> Team Accounts
-                      </span>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          className={`ms-btn ms-btn-sm ${showCreateUser ? 'active' : 'primary'}`}
-                          onClick={() => setShowCreateUser((v) => !v)}
+                {/* ==================== TAB 3: USERS & ROLES (ADMIN) ==================== */}
+                {isAdmin && (
+                  <TabsContent value="users" className="mt-0 flex flex-col gap-2.5">
+                    {/* Role Legend Strip */}
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+                      {ROLE_DESCRIPTIONS.map((item) => (
+                        <div
+                          key={item.role}
+                          className="flex flex-col items-start gap-1 rounded-md border border-border/75 bg-card/75 px-2.5 py-2"
                         >
-                          {showCreateUser ? <X size={12} /> : <Plus size={12} />}
-                          {showCreateUser ? 'Close Form' : 'Create User'}
-                        </button>
-                        <button
-                          type="button"
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => void loadUsers()}
-                          disabled={usersLoading}
-                        >
-                          <RefreshCw size={12} className={usersLoading ? 'spin' : ''} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {showCreateUser && (
-                      <form onSubmit={handleCreateUser} className="ms-sec-subdrawer">
-                        <div className="ms-grid-2 ms-sec-grid-responsive">
-                          <div className="ms-field">
-                            <label htmlFor="ms-nu-display">Display Name *</label>
-                            <input
-                              id="ms-nu-display"
-                              className="ms-input"
-                              type="text"
-                              placeholder="Jordan Chen"
-                              value={newUserDisplayName}
-                              onChange={(e) => setNewUserDisplayName(e.target.value)}
-                              disabled={createUserBusy}
-                              required
-                            />
-                          </div>
-                          <div className="ms-field">
-                            <label htmlFor="ms-nu-username">Username *</label>
-                            <input
-                              id="ms-nu-username"
-                              className="ms-input"
-                              type="text"
-                              autoCapitalize="none"
-                              spellCheck={false}
-                              placeholder="jordan"
-                              value={newUserUsername}
-                              onChange={(e) => setNewUserUsername(e.target.value)}
-                              disabled={createUserBusy}
-                              required
-                            />
-                          </div>
-                          <div className="ms-field">
-                            <label htmlFor="ms-nu-email">Email *</label>
-                            <input
-                              id="ms-nu-email"
-                              className="ms-input"
-                              type="email"
-                              placeholder="jordan@studio.local"
-                              value={newUserEmail}
-                              onChange={(e) => setNewUserEmail(e.target.value)}
-                              disabled={createUserBusy}
-                              required
-                            />
-                          </div>
-                          <div className="ms-field">
-                            <label htmlFor="ms-nu-role">Role</label>
-                            <select
-                              id="ms-nu-role"
-                              className="ms-select"
-                              value={newUserRole}
-                              onChange={(e) => setNewUserRole(e.target.value as AuthRole)}
-                              disabled={createUserBusy}
-                            >
-                              <option value="admin">Admin</option>
-                              <option value="creator">Creator</option>
-                              <option value="reviewer">Reviewer</option>
-                              <option value="viewer">Viewer</option>
-                            </select>
-                          </div>
+                          <Badge variant={ROLE_BADGE_VARIANT[item.role]}>{item.label}</Badge>
+                          <span className="text-[10.5px] leading-snug text-muted-foreground">{item.summary}</span>
                         </div>
+                      ))}
+                    </div>
 
-                        <div className="ms-field">
-                          <label htmlFor="ms-nu-pw">Temporary Password (min 8 chars) *</label>
-                          <div className="ms-auth-password-wrap">
-                            <input
-                              id="ms-nu-pw"
-                              className="ms-input"
-                              type={showNewUserPassword ? 'text' : 'password'}
-                              autoComplete="new-password"
-                              placeholder="Initial password"
-                              minLength={8}
-                              value={newUserPassword}
-                              onChange={(e) => setNewUserPassword(e.target.value)}
-                              disabled={createUserBusy}
-                              required
-                            />
-                            <button
+                    {/* Team Accounts & Create User */}
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="flex-wrap gap-2">
+                          <span className="inline-flex items-center gap-1.5">
+                            <UserPlus className="h-3.5 w-3.5 text-sky-400" /> Team Accounts
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <Button
                               type="button"
-                              className="ms-btn ms-btn-sm"
-                              onClick={() => setShowNewUserPassword((v) => !v)}
-                              aria-label={showNewUserPassword ? 'Hide password' : 'Show password'}
+                              size="xs"
+                              variant={showCreateUser ? 'active' : 'default'}
+                              onClick={() => setShowCreateUser((v) => !v)}
                             >
-                              {showNewUserPassword ? <EyeOff size={13} /> : <Eye size={13} />}
-                            </button>
+                              {showCreateUser ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                              {showCreateUser ? 'Close Form' : 'Create User'}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="iconXs"
+                              onClick={() => void loadUsers()}
+                              disabled={usersLoading}
+                              aria-label="Refresh users"
+                            >
+                              <RefreshCw className={cn('h-3 w-3', usersLoading && 'animate-spin')} />
+                            </Button>
                           </div>
-                        </div>
+                        </CardTitle>
+                      </CardHeader>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                          <button
-                            type="button"
-                            className="ms-btn ms-btn-sm"
-                            onClick={() => setShowCreateUser(false)}
-                            disabled={createUserBusy}
+                      <CardContent className="gap-2.5">
+                        {showCreateUser && (
+                          <form
+                            onSubmit={handleCreateUser}
+                            className="flex flex-col gap-2 rounded-md border border-border/80 bg-muted/40 p-2.5"
                           >
-                            Cancel
-                          </button>
-                          <button type="submit" className="ms-btn ms-btn-sm primary" disabled={createUserBusy}>
-                            {createUserBusy ? <Loader2 size={13} className="spin" /> : <UserPlus size={13} />}
-                            Create User
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    {/* Search filter */}
-                    <div className="ms-sec-search-wrap">
-                      <Search size={14} color="#64748b" />
-                      <input
-                        className="ms-sec-search-input"
-                        type="search"
-                        placeholder="Filter users by name, username, email, or role…"
-                        value={userSearch}
-                        onChange={(e) => setUserSearch(e.target.value)}
-                      />
-                    </div>
-
-                    {usersLoading ? (
-                      <div className="ms-sec-empty">
-                        <Loader2 size={15} className="spin" /> Loading studio users…
-                      </div>
-                    ) : filteredUsers.length === 0 ? (
-                      <div className="ms-sec-empty">No matching users found.</div>
-                    ) : (
-                      <div className="ms-sec-list">
-                        {filteredUsers.map((u) => {
-                          const isSelf = u.id === user.id;
-                          const rowBusy = userActionId === u.id;
-                          const confirmingDelete = confirmDeleteUserId === u.id;
-                          return (
-                            <div
-                              key={u.id}
-                              className={`ms-sec-row-card ms-sec-user-card ${u.status === 'disabled' ? 'muted' : ''}`}
-                            >
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div className="ms-sec-row-title">
-                                  <span>{u.displayName}</span>
-                                  <span style={{ color: '#94a3b8', fontWeight: 500 }}>@{u.username}</span>
-                                  {isSelf && <span className="ms-badge cyan">You</span>}
-                                  <span className={`ms-badge ${u.status === 'active' ? 'green' : 'amber'}`}>
-                                    {u.status === 'active' ? 'Active' : 'Disabled'}
-                                  </span>
-                                  <span className={`ms-badge ${u.totpEnabled ? 'green' : ''}`}>
-                                    {u.totpEnabled ? '2FA On' : 'No 2FA'}
-                                  </span>
-                                  <span className="ms-badge">
-                                    {u.passkeyCount} {u.passkeyCount === 1 ? 'Passkey' : 'Passkeys'}
-                                  </span>
-                                </div>
-                                <div className="ms-sec-meta">
-                                  {u.email} &middot; Created {formatDateTime(u.createdAt)} &middot; Last login{' '}
-                                  {formatDateTime(u.lastLoginAt)}
-                                </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <div className="flex flex-col gap-1">
+                                <Label htmlFor="ms-nu-display">Display Name *</Label>
+                                <Input
+                                  id="ms-nu-display"
+                                  type="text"
+                                  placeholder="Jordan Chen"
+                                  value={newUserDisplayName}
+                                  onChange={(e) => setNewUserDisplayName(e.target.value)}
+                                  disabled={createUserBusy}
+                                  required
+                                />
                               </div>
-
-                              <div className="ms-sec-user-actions">
-                                <select
-                                  aria-label={`Role for ${u.username}`}
-                                  className="ms-select ms-sec-role-select"
-                                  value={u.role}
-                                  disabled={rowBusy || isSelf}
-                                  onChange={(e) => {
-                                    const nextRole = e.target.value as AuthRole;
-                                    void handlePatchUser(
-                                      u,
-                                      { role: nextRole },
-                                      `Updated @${u.username} role to ${nextRole}.`
-                                    );
-                                  }}
+                              <div className="flex flex-col gap-1">
+                                <Label htmlFor="ms-nu-username">Username *</Label>
+                                <Input
+                                  id="ms-nu-username"
+                                  type="text"
+                                  autoCapitalize="none"
+                                  spellCheck={false}
+                                  placeholder="jordan"
+                                  value={newUserUsername}
+                                  onChange={(e) => setNewUserUsername(e.target.value)}
+                                  disabled={createUserBusy}
+                                  required
+                                />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                <Label htmlFor="ms-nu-email">Email *</Label>
+                                <Input
+                                  id="ms-nu-email"
+                                  type="email"
+                                  placeholder="jordan@studio.local"
+                                  value={newUserEmail}
+                                  onChange={(e) => setNewUserEmail(e.target.value)}
+                                  disabled={createUserBusy}
+                                  required
+                                />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                <Label htmlFor="ms-nu-role">Role</Label>
+                                <NativeSelect
+                                  id="ms-nu-role"
+                                  value={newUserRole}
+                                  onChange={(e) => setNewUserRole(e.target.value as AuthRole)}
+                                  disabled={createUserBusy}
                                 >
                                   <option value="admin">Admin</option>
                                   <option value="creator">Creator</option>
                                   <option value="reviewer">Reviewer</option>
                                   <option value="viewer">Viewer</option>
-                                </select>
-
-                                <button
-                                  type="button"
-                                  className={`ms-btn ms-btn-sm ${u.status === 'active' ? '' : 'success'}`}
-                                  disabled={rowBusy || isSelf}
-                                  title={isSelf ? 'Cannot disable your own active account' : undefined}
-                                  onClick={() =>
-                                    void handlePatchUser(
-                                      u,
-                                      { status: u.status === 'active' ? 'disabled' : 'active' },
-                                      u.status === 'active'
-                                        ? `Disabled @${u.username}.`
-                                        : `Re-enabled @${u.username}.`
-                                    )
-                                  }
-                                >
-                                  {u.status === 'active' ? 'Disable' : 'Enable'}
-                                </button>
-
-                                {u.totpEnabled && (
-                                  <button
-                                    type="button"
-                                    className="ms-btn ms-btn-sm"
-                                    disabled={rowBusy}
-                                    title="Reset user's TOTP 2FA"
-                                    onClick={() =>
-                                      void handlePatchUser(
-                                        u,
-                                        { resetTotp: true },
-                                        `Reset TOTP 2FA for @${u.username}.`
-                                      )
-                                    }
-                                  >
-                                    <RotateCcw size={12} /> Reset 2FA
-                                  </button>
-                                )}
-
-                                {!isSelf &&
-                                  (confirmingDelete ? (
-                                    <div style={{ display: 'inline-flex', gap: 4 }}>
-                                      <button
-                                        type="button"
-                                        className="ms-btn ms-btn-sm danger"
-                                        disabled={rowBusy}
-                                        onClick={() => void handleDeleteUser(u)}
-                                      >
-                                        {rowBusy ? <Loader2 size={12} className="spin" /> : 'Confirm Delete'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="ms-btn ms-btn-sm"
-                                        disabled={rowBusy}
-                                        onClick={() => setConfirmDeleteUserId(null)}
-                                      >
-                                        Cancel
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="ms-btn ms-btn-sm danger"
-                                      disabled={rowBusy}
-                                      title={`Delete @${u.username}`}
-                                      aria-label={`Delete ${u.username}`}
-                                      onClick={() => setConfirmDeleteUserId(u.id)}
-                                    >
-                                      <Trash2 size={12} />
-                                    </button>
-                                  ))}
+                                </NativeSelect>
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
 
-              {/* ==================== TAB 4: AUTH SETTINGS & AUDIT LOG (ADMIN) ==================== */}
-              {activeTab === 'settings' && isAdmin && (
-                <div className="ms-sec-stack">
-                  {/* Studio Security Settings */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Shield size={14} color="#38bdf8" /> Studio Security Settings
-                      </span>
-                      {settingsLoading && <Loader2 size={13} className="spin" />}
-                    </div>
+                            <div className="flex flex-col gap-1">
+                              <Label htmlFor="ms-nu-pw">Temporary Password (min 8 chars) *</Label>
+                              <div className="flex items-center gap-1.5">
+                                <Input
+                                  id="ms-nu-pw"
+                                  type={showNewUserPassword ? 'text' : 'password'}
+                                  autoComplete="new-password"
+                                  placeholder="Initial password"
+                                  minLength={8}
+                                  value={newUserPassword}
+                                  onChange={(e) => setNewUserPassword(e.target.value)}
+                                  disabled={createUserBusy}
+                                  required
+                                />
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  className="shrink-0"
+                                  onClick={() => setShowNewUserPassword((v) => !v)}
+                                  aria-label={showNewUserPassword ? 'Hide password' : 'Show password'}
+                                >
+                                  {showNewUserPassword ? (
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  )}
+                                </Button>
+                              </div>
+                            </div>
 
-                    <form onSubmit={handleSaveSettings} className="ms-sec-stack">
-                      <label className="ms-sec-toggle-row">
-                        <div>
-                          <div style={{ fontWeight: 600 }}>Require Login to Access Studio &amp; API</div>
-                          <div className="ms-sec-meta">
-                            When enabled, all studio views, asset endpoints, and MCP routes require an authenticated
-                            session or bearer token.
-                          </div>
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={() => setShowCreateUser(false)}
+                                disabled={createUserBusy}
+                              >
+                                Cancel
+                              </Button>
+                              <Button type="submit" variant="default" size="xs" disabled={createUserBusy}>
+                                {createUserBusy ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <UserPlus className="h-3 w-3" />
+                                )}
+                                Create User
+                              </Button>
+                            </div>
+                          </form>
+                        )}
+
+                        {/* Search filter */}
+                        <div className="relative flex items-center">
+                          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                          <Input
+                            className="pl-8"
+                            type="search"
+                            placeholder="Filter users by name, username, email, or role…"
+                            value={userSearch}
+                            onChange={(e) => setUserSearch(e.target.value)}
+                          />
                         </div>
-                        <input
-                          type="checkbox"
-                          className="ms-sec-checkbox"
-                          checked={settings.requireLogin}
-                          onChange={(e) =>
-                            setSettings((prev) => ({ ...prev, requireLogin: e.target.checked }))
-                          }
-                          disabled={settingsSaving}
-                        />
-                      </label>
 
-                      <label className="ms-sec-toggle-row">
-                        <div>
-                          <div style={{ fontWeight: 600 }}>Allow Self-Registration</div>
-                          <div className="ms-sec-meta">
-                            Display a &ldquo;Create Account&rdquo; tab on the sign-in screen for new users.
+                        {usersLoading ? (
+                          <div className="flex items-center justify-center gap-2 rounded-md border border-dashed border-border/70 py-4 text-xs text-muted-foreground">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading studio users…
                           </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          className="ms-sec-checkbox"
-                          checked={settings.allowSelfRegistration}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              allowSelfRegistration: e.target.checked
-                            }))
-                          }
-                          disabled={settingsSaving}
-                        />
-                      </label>
+                        ) : filteredUsers.length === 0 ? (
+                          <div className="rounded-md border border-dashed border-border/70 py-3.5 text-center text-[11.5px] text-muted-foreground">
+                            No matching users found.
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {filteredUsers.map((u) => {
+                              const isSelf = u.id === user.id;
+                              const rowBusy = userActionId === u.id;
+                              const confirmingDelete = confirmDeleteUserId === u.id;
+                              return (
+                                <div
+                                  key={u.id}
+                                  className={cn(
+                                    'flex flex-col gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between',
+                                    u.status === 'disabled' && 'opacity-65'
+                                  )}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-foreground">
+                                      <span>{u.displayName}</span>
+                                      <span className="font-normal text-muted-foreground">@{u.username}</span>
+                                      {isSelf && <Badge variant="info">You</Badge>}
+                                      <Badge variant={u.status === 'active' ? 'success' : 'warning'}>
+                                        {u.status === 'active' ? 'Active' : 'Disabled'}
+                                      </Badge>
+                                      <Badge variant={u.totpEnabled ? 'success' : 'secondary'}>
+                                        {u.totpEnabled ? '2FA On' : 'No 2FA'}
+                                      </Badge>
+                                      <Badge variant="secondary">
+                                        {u.passkeyCount} {u.passkeyCount === 1 ? 'Passkey' : 'Passkeys'}
+                                      </Badge>
+                                    </div>
+                                    <div className="mt-0.5 text-[10.5px] text-muted-foreground">
+                                      {u.email} &middot; Created {formatDateTime(u.createdAt)} &middot; Last login{' '}
+                                      {formatDateTime(u.lastLoginAt)}
+                                    </div>
+                                  </div>
 
-                      <div className="ms-grid-3 ms-sec-grid-responsive">
-                        <div className="ms-field">
-                          <label htmlFor="ms-set-default-role">Default Registration Role</label>
-                          <select
-                            id="ms-set-default-role"
-                            className="ms-select"
-                            value={settings.defaultRole}
-                            onChange={(e) =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                defaultRole: e.target.value as AuthRole
-                              }))
-                            }
-                            disabled={settingsSaving}
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <NativeSelect
+                                      aria-label={`Role for ${u.username}`}
+                                      className="h-6 w-24 px-1.5 py-0 text-[11px]"
+                                      value={u.role}
+                                      disabled={rowBusy || isSelf}
+                                      onChange={(e) => {
+                                        const nextRole = e.target.value as AuthRole;
+                                        void handlePatchUser(
+                                          u,
+                                          { role: nextRole },
+                                          `Updated @${u.username} role to ${nextRole}.`
+                                        );
+                                      }}
+                                    >
+                                      <option value="admin">Admin</option>
+                                      <option value="creator">Creator</option>
+                                      <option value="reviewer">Reviewer</option>
+                                      <option value="viewer">Viewer</option>
+                                    </NativeSelect>
+
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant={u.status === 'active' ? 'outline' : 'success'}
+                                      disabled={rowBusy || isSelf}
+                                      title={isSelf ? 'Cannot disable your own active account' : undefined}
+                                      onClick={() =>
+                                        void handlePatchUser(
+                                          u,
+                                          { status: u.status === 'active' ? 'disabled' : 'active' },
+                                          u.status === 'active'
+                                            ? `Disabled @${u.username}.`
+                                            : `Re-enabled @${u.username}.`
+                                        )
+                                      }
+                                    >
+                                      {u.status === 'active' ? 'Disable' : 'Enable'}
+                                    </Button>
+
+                                    {u.totpEnabled && (
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="outline"
+                                        disabled={rowBusy}
+                                        title="Reset user's TOTP 2FA"
+                                        onClick={() =>
+                                          void handlePatchUser(
+                                            u,
+                                            { resetTotp: true },
+                                            `Reset TOTP 2FA for @${u.username}.`
+                                          )
+                                        }
+                                      >
+                                        <RotateCcw className="h-3 w-3" /> Reset 2FA
+                                      </Button>
+                                    )}
+
+                                    {!isSelf &&
+                                      (confirmingDelete ? (
+                                        <div className="inline-flex items-center gap-1">
+                                          <Button
+                                            type="button"
+                                            size="xs"
+                                            variant="destructive"
+                                            disabled={rowBusy}
+                                            onClick={() => void handleDeleteUser(u)}
+                                          >
+                                            {rowBusy ? (
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                            ) : (
+                                              'Confirm Delete'
+                                            )}
+                                          </Button>
+                                          <Button
+                                            type="button"
+                                            size="xs"
+                                            variant="outline"
+                                            disabled={rowBusy}
+                                            onClick={() => setConfirmDeleteUserId(null)}
+                                          >
+                                            Cancel
+                                          </Button>
+                                        </div>
+                                      ) : (
+                                        <Button
+                                          type="button"
+                                          size="iconXs"
+                                          variant="destructive"
+                                          disabled={rowBusy}
+                                          title={`Delete @${u.username}`}
+                                          aria-label={`Delete ${u.username}`}
+                                          onClick={() => setConfirmDeleteUserId(u.id)}
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </Button>
+                                      ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </TabsContent>
+                )}
+
+                {/* ==================== TAB 4: AUTH SETTINGS & AUDIT LOG (ADMIN) ==================== */}
+                {isAdmin && (
+                  <TabsContent value="settings" className="mt-0 flex flex-col gap-2.5">
+                    {/* Studio Security Settings */}
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>
+                          <span className="inline-flex items-center gap-1.5">
+                            <Shield className="h-3.5 w-3.5 text-sky-400" /> Studio Security Settings
+                          </span>
+                          {settingsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+                        </CardTitle>
+                      </CardHeader>
+
+                      <CardContent>
+                        <form onSubmit={handleSaveSettings} className="flex flex-col gap-2">
+                          <label
+                            htmlFor="ms-set-require-login"
+                            className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border/75 bg-background/60 px-2.5 py-2"
                           >
-                            <option value="viewer">Viewer (read-only)</option>
-                            <option value="reviewer">Reviewer</option>
-                            <option value="creator">Creator</option>
-                            <option value="admin">Admin</option>
-                          </select>
-                        </div>
-
-                        <div className="ms-field">
-                          <label htmlFor="ms-set-ttl">Session Lifetime (hours)</label>
-                          <input
-                            id="ms-set-ttl"
-                            className="ms-input"
-                            type="number"
-                            min={1}
-                            max={8760}
-                            value={settings.sessionTtlHours}
-                            onChange={(e) =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                sessionTtlHours: Number(e.target.value)
-                              }))
-                            }
-                            disabled={settingsSaving}
-                          />
-                        </div>
-
-                        <div className="ms-field">
-                          <label htmlFor="ms-set-title">Studio Title</label>
-                          <input
-                            id="ms-set-title"
-                            className="ms-input"
-                            type="text"
-                            placeholder="ModelScaper"
-                            value={settings.studioTitle}
-                            onChange={(e) =>
-                              setSettings((prev) => ({ ...prev, studioTitle: e.target.value }))
-                            }
-                            disabled={settingsSaving}
-                          />
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                        <button type="submit" className="ms-btn primary" disabled={settingsSaving}>
-                          {settingsSaving ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
-                          {settingsSaving ? 'Saving…' : 'Save Settings'}
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-
-                  {/* Security Audit Log */}
-                  <div className="ms-section">
-                    <div className="ms-section-title">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <ScrollText size={14} color="#38bdf8" /> Security Audit Log
-                      </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span className="ms-badge">{filteredAudit.length} events</span>
-                        <button
-                          type="button"
-                          className="ms-btn ms-btn-sm"
-                          onClick={() => void refreshAuditOnly()}
-                          disabled={auditLoading}
-                        >
-                          <RefreshCw size={12} className={auditLoading ? 'spin' : ''} /> Refresh
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="ms-sec-search-wrap">
-                      <Search size={14} color="#64748b" />
-                      <input
-                        className="ms-sec-search-input"
-                        type="search"
-                        placeholder="Search by actor, action, target, detail, IP, or timestamp…"
-                        value={auditSearch}
-                        onChange={(e) => setAuditSearch(e.target.value)}
-                      />
-                    </div>
-
-                    {auditLoading ? (
-                      <div className="ms-sec-empty">
-                        <Loader2 size={15} className="spin" /> Loading audit events…
-                      </div>
-                    ) : filteredAudit.length === 0 ? (
-                      <div className="ms-sec-empty">No audit events match your filter.</div>
-                    ) : (
-                      <div className="ms-sec-audit-list">
-                        {filteredAudit.map((entry) => (
-                          <div key={entry.id} className="ms-sec-audit-row">
-                            <div className="ms-sec-audit-main">
-                              <span className={`ms-badge ${getAuditBadgeClass(entry.action)}`}>
-                                {entry.action}
-                              </span>
-                              <span style={{ fontWeight: 600 }}>
-                                {entry.actorUsername ? `@${entry.actorUsername}` : 'system'}
-                              </span>
-                              {entry.target && (
-                                <span style={{ color: '#cbd5e1' }}>
-                                  &rarr; <code className="ms-sec-inline-code">{entry.target}</code>
-                                </span>
-                              )}
-                              {entry.detail && (
-                                <span style={{ color: '#94a3b8' }}>&middot; {entry.detail}</span>
-                              )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-foreground">
+                                Require Login to Access Studio &amp; API
+                              </div>
+                              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                                When enabled, all studio views, asset endpoints, and MCP routes require an authenticated
+                                session or bearer token.
+                              </div>
                             </div>
-                            <div className="ms-sec-audit-meta">
-                              {entry.ip && <code className="ms-sec-inline-code">{entry.ip}</code>}
-                              <span>{formatDateTime(entry.createdAt)}</span>
+                            <Switch
+                              id="ms-set-require-login"
+                              checked={settings.requireLogin}
+                              onCheckedChange={(checked) =>
+                                setSettings((prev) => ({ ...prev, requireLogin: checked }))
+                              }
+                              disabled={settingsSaving}
+                            />
+                          </label>
+
+                          <label
+                            htmlFor="ms-set-self-reg"
+                            className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border/75 bg-background/60 px-2.5 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-foreground">Allow Self-Registration</div>
+                              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                                Display a &ldquo;Create Account&rdquo; tab on the sign-in screen for new users.
+                              </div>
+                            </div>
+                            <Switch
+                              id="ms-set-self-reg"
+                              checked={settings.allowSelfRegistration}
+                              onCheckedChange={(checked) =>
+                                setSettings((prev) => ({
+                                  ...prev,
+                                  allowSelfRegistration: checked
+                                }))
+                              }
+                              disabled={settingsSaving}
+                            />
+                          </label>
+
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <div className="flex flex-col gap-1">
+                              <Label htmlFor="ms-set-default-role">Default Registration Role</Label>
+                              <NativeSelect
+                                id="ms-set-default-role"
+                                value={settings.defaultRole}
+                                onChange={(e) =>
+                                  setSettings((prev) => ({
+                                    ...prev,
+                                    defaultRole: e.target.value as AuthRole
+                                  }))
+                                }
+                                disabled={settingsSaving}
+                              >
+                                <option value="viewer">Viewer (read-only)</option>
+                                <option value="reviewer">Reviewer</option>
+                                <option value="creator">Creator</option>
+                                <option value="admin">Admin</option>
+                              </NativeSelect>
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <Label htmlFor="ms-set-ttl">Session Lifetime (hours)</Label>
+                              <Input
+                                id="ms-set-ttl"
+                                type="number"
+                                min={1}
+                                max={8760}
+                                value={settings.sessionTtlHours}
+                                onChange={(e) =>
+                                  setSettings((prev) => ({
+                                    ...prev,
+                                    sessionTtlHours: Number(e.target.value)
+                                  }))
+                                }
+                                disabled={settingsSaving}
+                              />
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <Label htmlFor="ms-set-title">Studio Title</Label>
+                              <Input
+                                id="ms-set-title"
+                                type="text"
+                                placeholder="ModelScaper"
+                                value={settings.studioTitle}
+                                onChange={(e) =>
+                                  setSettings((prev) => ({ ...prev, studioTitle: e.target.value }))
+                                }
+                                disabled={settingsSaving}
+                              />
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+
+                          <div className="flex justify-end pt-0.5">
+                            <Button type="submit" variant="default" size="sm" disabled={settingsSaving}>
+                              {settingsSaving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Save className="h-3.5 w-3.5" />
+                              )}
+                              {settingsSaving ? 'Saving…' : 'Save Settings'}
+                            </Button>
+                          </div>
+                        </form>
+                      </CardContent>
+                    </Card>
+
+                    {/* Security Audit Log */}
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="flex-wrap gap-2">
+                          <span className="inline-flex items-center gap-1.5">
+                            <ScrollText className="h-3.5 w-3.5 text-sky-400" /> Security Audit Log
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="secondary">{filteredAudit.length} events</Badge>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              onClick={() => void refreshAuditOnly()}
+                              disabled={auditLoading}
+                            >
+                              <RefreshCw className={cn('h-3 w-3', auditLoading && 'animate-spin')} /> Refresh
+                            </Button>
+                          </div>
+                        </CardTitle>
+                      </CardHeader>
+
+                      <CardContent className="gap-2">
+                        <div className="relative flex items-center">
+                          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                          <Input
+                            className="pl-8"
+                            type="search"
+                            placeholder="Search by actor, action, target, detail, IP, or timestamp…"
+                            value={auditSearch}
+                            onChange={(e) => setAuditSearch(e.target.value)}
+                          />
+                        </div>
+
+                        {auditLoading ? (
+                          <div className="flex items-center justify-center gap-2 rounded-md border border-dashed border-border/70 py-4 text-xs text-muted-foreground">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading audit events…
+                          </div>
+                        ) : filteredAudit.length === 0 ? (
+                          <div className="rounded-md border border-dashed border-border/70 py-3.5 text-center text-[11.5px] text-muted-foreground">
+                            No audit events match your filter.
+                          </div>
+                        ) : (
+                          <div className="max-h-[280px] divide-y divide-border/50 overflow-y-auto rounded-md border border-border/70 bg-background/60">
+                            {filteredAudit.map((entry) => (
+                              <div
+                                key={entry.id}
+                                className="flex flex-col gap-1 px-2.5 py-2 text-[11.5px] sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  <Badge variant={getAuditBadgeVariant(entry.action)}>{entry.action}</Badge>
+                                  <span className="font-semibold text-foreground">
+                                    {entry.actorUsername ? `@${entry.actorUsername}` : 'system'}
+                                  </span>
+                                  {entry.target && (
+                                    <span className="text-foreground/85">
+                                      &rarr;{' '}
+                                      <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px]">
+                                        {entry.target}
+                                      </code>
+                                    </span>
+                                  )}
+                                  {entry.detail && (
+                                    <span className="text-muted-foreground">&middot; {entry.detail}</span>
+                                  )}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                                  {entry.ip && (
+                                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
+                                      {entry.ip}
+                                    </code>
+                                  )}
+                                  <span className="whitespace-nowrap">{formatDateTime(entry.createdAt)}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </TabsContent>
+                )}
+              </>
+            )}
+          </div>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
   );
 };

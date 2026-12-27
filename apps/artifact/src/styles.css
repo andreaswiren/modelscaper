@@ -1,453 +1,404 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 6px);
+}
+
 :root {
-  color-scheme: dark;
-  --bg-canvas: #070a12;
-  --bg-rail: #090e1a;
-  --bg-panel: #0d1322;
-  --bg-card: #131c31;
-  --bg-card-hover: #1a2642;
-  --bg-input: #0a101f;
-  --border: #202d4a;
-  --border-strong: #334873;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --accent: #38bdf8;
-  --accent-strong: #0284c7;
-  --success: #10b981;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --purple: #a855f7;
-  --topbar-h: 46px;
-  --rail-w: 56px;
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #111114;
+  --card-foreground: #fafafa;
+  --popover: #111114;
+  --popover-foreground: #fafafa;
+  --primary: #38bdf8;
+  --primary-foreground: #09090b;
+  --secondary: #18181b;
+  --secondary-foreground: #e4e4e7;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
+  --destructive: #ef4444;
+  --destructive-foreground: #fafafa;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #38bdf8;
+  --radius: 0.4rem;
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+    border-color: var(--border);
+  }
 
-html,
-body,
-#root {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  font-size: 13px;
-  overflow: hidden;
-}
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 12px;
+    line-height: 1.35;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-}
-
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-@keyframes ms-spin {
-  to {
-    transform: rotate(360deg);
+  ::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #27272a;
+    border-radius: 99px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
   }
 }
 
-.spin {
-  animation: ms-spin 1s linear infinite;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: #273654;
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #3b5280;
-}
-
-/* ================= UNIFIED STUDIO SHELL ================= */
+/* ===== PRO STUDIO SHELL (COMPACT SHADCN ZINC LAYOUT) ===== */
 .ms-shell {
   display: flex;
   flex-direction: column;
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
-  background: var(--bg-canvas);
+  background: var(--background);
   overflow: hidden;
 }
 
+/* Compact 40px top header bar */
 .ms-topbar {
-  height: var(--topbar-h);
+  height: 40px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
-  background: linear-gradient(180deg, #10182b 0%, #0b101d 100%);
+  gap: 6px;
+  padding: 0 10px;
+  background: rgba(17, 17, 20, 0.96);
   border-bottom: 1px solid var(--border);
-  gap: 8px;
   z-index: 30;
 }
 
 .ms-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 700;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 13px;
   letter-spacing: -0.02em;
-  font-size: 14.5px;
   min-width: 0;
 }
 
 .ms-brand-badge {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   flex-shrink: 0;
-  border-radius: 7px;
-  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  background: linear-gradient(135deg, #38bdf8, #6366f1);
   display: grid;
   place-items: center;
-  box-shadow: 0 0 14px rgba(14, 165, 233, 0.35);
 }
 
 .ms-topbar-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
+/* Main Adaptive Workspace */
 .ms-workspace {
   flex: 1;
   min-height: 0;
   display: flex;
-  overflow: hidden;
   position: relative;
+  overflow: hidden;
 }
 
-/* 56px 6-Mode Vertical Activity Rail (Desktop) */
+/* Slim 46px Left Activity Rail */
 .ms-rail {
-  width: var(--rail-w);
+  width: 46px;
   flex-shrink: 0;
-  background: var(--bg-rail);
+  background: #0c0c0f;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 5px;
-  gap: 6px;
+  padding: 6px 3px;
+  gap: 3px;
   z-index: 20;
 }
 
 .ms-rail-btn {
-  width: 44px;
-  min-height: 44px;
-  border-radius: 9px;
+  width: 38px;
+  padding: 5px 2px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 2px;
-  padding: 4px 2px;
-  cursor: pointer;
-  font-size: 9.5px;
-  font-weight: 600;
-  transition: all 0.14s ease;
+  font-size: 9px;
+  font-weight: 500;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
 .ms-rail-btn:hover {
-  background: var(--bg-card);
-  color: var(--text-primary);
+  color: var(--foreground);
+  background: var(--secondary);
 }
 
 .ms-rail-btn.active {
-  background: rgba(56, 189, 248, 0.16);
-  border-color: rgba(56, 189, 248, 0.45);
-  color: #7dd3fc;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.32);
 }
 
-/* Collapsible Left Inspector */
+/* Compact 266px Left Inspector & 258px Right Dock */
 .ms-inspector {
-  width: 320px;
+  width: 266px;
   flex-shrink: 0;
+  background: #0d0d10;
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  background: var(--bg-panel);
-  border-right: 1px solid var(--border);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ms-right-dock {
+  width: 258px;
+  flex-shrink: 0;
+  background: #0d0d10;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
 
 .ms-inspector-header {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--border);
-  background: #0a0f1c;
-  font-weight: 700;
-  font-size: 12px;
-  letter-spacing: 0.02em;
-}
-
-/* Collapsible Right Utility Dock */
-.ms-right-dock {
-  width: 310px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted-foreground);
   flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-panel);
-  border-left: 1px solid var(--border);
-  min-height: 0;
-  overflow: hidden;
+  background: #111114;
 }
 
 .ms-panel-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  -webkit-overflow-scrolling: touch;
-}
-
-.ms-section {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 11px;
+  overflow-x: hidden;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  -webkit-overflow-scrolling: touch;
 }
 
-.ms-section-title {
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-/* Segmented Control (Local | AI, Dungeon | Speech | 2D, etc.) */
-.ms-segmented {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  background: #080d19;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 3px;
-  gap: 3px;
-}
-
-.ms-seg-btn {
-  border: none;
-  border-radius: 6px;
-  padding: 5px 8px;
-  font-size: 11.5px;
-  font-weight: 600;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.14s ease;
-}
-
-.ms-seg-btn.active {
-  background: rgba(56, 189, 248, 0.18);
-  color: #7dd3fc;
-}
-
-/* Interactive 2x5 Gear Paper-Doll Cards */
-.ms-slot-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: #0b1120;
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.14s ease;
-}
-
-.ms-slot-card:hover {
-  border-color: var(--border-strong);
-  background: #121c33;
-}
-
-.ms-slot-card.selected {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.13);
-}
-
-.ms-slot-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  font-weight: 700;
-}
-
-.ms-slot-val {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ms-slot-val.equipped {
-  color: #e2e8f0;
-}
-
-.ms-slot-picker {
-  background: #090f1d;
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 8px;
-  padding: 8px;
-}
-
-/* Center 3D Viewport + Zero-Overlap HUD */
+/* Center 3D Viewport Canvas */
 .ms-viewport-wrap {
   flex: 1;
-  position: relative;
   min-width: 0;
   min-height: 0;
-  background: radial-gradient(circle at 50% 35%, #162038 0%, #080c17 75%);
+  position: relative;
+  background: #09090b;
   overflow: hidden;
   touch-action: none;
 }
 
 .ms-hud-top {
   position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 58px;
+  top: 8px;
+  left: 8px;
+  right: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  pointer-events: none;
-  z-index: 12;
   gap: 6px;
+  pointer-events: none;
+  z-index: 10;
   flex-wrap: wrap;
+}
+
+.ms-hud-top.multiview {
+  right: calc(34% + 8px);
 }
 
 .ms-hud-group {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   pointer-events: auto;
   flex-wrap: wrap;
 }
 
+.ms-hud-bottom {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.ms-hud-bottom > * {
+  pointer-events: auto;
+}
+
 .ms-cam-strip {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  right: 8px;
+  top: 44px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  z-index: 15;
+  gap: 3px;
+  z-index: 12;
+  pointer-events: auto;
 }
 
 .ms-cam-btn {
-  width: 40px;
-  height: 36px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: rgba(13, 19, 34, 0.84);
+  width: 30px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid rgba(63, 63, 70, 0.8);
+  background: rgba(17, 17, 20, 0.86);
   backdrop-filter: blur(8px);
-  color: #e2e8f0;
-  font-size: 10.5px;
-  font-weight: 700;
+  color: #e4e4e7;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
   display: grid;
   place-items: center;
-  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .ms-cam-btn:hover {
-  border-color: var(--accent);
-  color: #7dd3fc;
+  border-color: #38bdf8;
+  background: rgba(39, 39, 42, 0.95);
 }
 
 .ms-mv-label {
   position: absolute;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(7, 10, 18, 0.78);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #7dd3fc;
-  font-size: 10px;
-  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(9, 9, 11, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-size: 9.5px;
+  font-weight: 600;
   letter-spacing: 0.06em;
   pointer-events: none;
-}
-
-.ms-hud-bottom {
-  position: absolute;
-  bottom: 10px;
-  left: 10px;
-  right: 10px;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  pointer-events: none;
-  z-index: 12;
-  gap: 8px;
+  z-index: 9;
 }
 
 .ms-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
+  gap: 4px;
+  padding: 3px 8px;
   border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  background: rgba(13, 19, 34, 0.86);
-  border: 1px solid var(--border-strong);
+  background: rgba(17, 17, 20, 0.86);
   backdrop-filter: blur(8px);
+  border: 1px solid rgba(63, 63, 70, 0.75);
+  font-size: 11px;
+  color: #e4e4e7;
 }
 
 .ms-pill.pass {
-  border-color: rgba(16, 185, 129, 0.5);
+  border-color: rgba(16, 185, 129, 0.45);
   color: #6ee7b7;
 }
 .ms-pill.warn {
-  border-color: rgba(245, 158, 11, 0.5);
+  border-color: rgba(245, 158, 11, 0.45);
   color: #fcd34d;
 }
 .ms-pill.fail {
-  border-color: rgba(239, 68, 68, 0.55);
+  border-color: rgba(239, 68, 68, 0.5);
   color: #fca5a5;
+}
+
+/* Compact 36px Timeline Footer */
+.ms-timeline {
+  flex-shrink: 0;
+  background: #111114;
+  border-top: 1px solid var(--border);
+  padding: 5px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* ===== COMPACT SHADCN-COMPATIBLE UTILITY CLASSES ===== */
+.ms-section {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ms-section-title {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted-foreground);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .ms-btn {
@@ -455,296 +406,330 @@ textarea:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 6px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--border-strong);
-  background: #17233c;
-  color: var(--text-primary);
-  font-size: 12px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  white-space: nowrap;
 }
 
-.ms-btn:hover {
-  background: #203152;
-  border-color: #48649c;
+.ms-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: #3f3f46;
 }
 
 .ms-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .ms-btn.primary {
-  background: linear-gradient(135deg, #0284c7, #2563eb);
+  background: #38bdf8;
   border-color: #38bdf8;
-  color: #ffffff;
+  color: #09090b;
   font-weight: 600;
 }
-
-.ms-btn.primary:hover {
-  filter: brightness(1.1);
+.ms-btn.primary:hover:not(:disabled) {
+  background: #7dd3fc;
+  border-color: #7dd3fc;
 }
 
 .ms-btn.active {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: #38bdf8;
-  color: #7dd3fc;
-}
-
-.ms-btn.danger {
-  background: rgba(239, 68, 68, 0.16);
-  border-color: rgba(239, 68, 68, 0.5);
-  color: #fca5a5;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
 }
 
 .ms-btn.success {
-  background: rgba(16, 185, 129, 0.18);
-  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
   color: #6ee7b7;
 }
 
+.ms-btn.danger {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
 .ms-btn-sm {
-  padding: 4px 7px;
+  height: 24px;
+  padding: 0 7px;
   font-size: 11px;
-  border-radius: 6px;
+  border-radius: 5px;
 }
 
 .ms-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
 }
 
 .ms-grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
+}
+
+.ms-segmented {
+  display: flex;
+  background: #18181b;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.ms-seg-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ms-seg-btn:hover {
+  color: var(--foreground);
+}
+
+.ms-seg-btn.active {
+  background: #09090b;
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .ms-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .ms-field label {
-  font-size: 11px;
-  color: var(--text-secondary);
+  font-size: 10.5px;
+  color: var(--muted-foreground);
   display: flex;
   justify-content: space-between;
+  align-items: center;
 }
 
 .ms-input,
 .ms-select,
 .ms-textarea {
   width: 100%;
-  background: var(--bg-input);
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
-  padding: 6px 8px;
-  font-size: 12px;
-  color: var(--text-primary);
-  outline: none;
+  background: #09090b;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--foreground);
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-family: inherit;
+  min-height: 27px;
 }
 
 .ms-input:focus,
 .ms-select:focus,
 .ms-textarea:focus {
-  border-color: var(--accent);
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
 }
 
 .ms-range {
   width: 100%;
   accent-color: #38bdf8;
-  cursor: pointer;
+  height: 16px;
 }
 
-/* Adaptive Bottom Timeline (0px hidden on static, slim 44px or expanded 106px) */
-.ms-timeline {
-  flex-shrink: 0;
-  background: #0a0f1c;
-  border-top: 1px solid var(--border);
-  padding: 7px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* Command Palette (Cmd+K) */
-.ms-cmd-modal {
-  width: min(560px, 94vw);
-  background: #0d1322;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
-  overflow: hidden;
-}
-
-.ms-cmd-search {
-  display: flex;
+.ms-badge {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border);
-  background: #10182b;
-}
-
-.ms-cmd-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  font-size: 13.5px;
-  color: var(--text-primary);
-}
-
-.ms-cmd-list {
-  max-height: 55vh;
-  overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
   gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  color: #d4d4d8;
+  white-space: nowrap;
 }
 
-.ms-cmd-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  cursor: pointer;
-  font-size: 12.5px;
-  text-align: left;
-}
-
-.ms-cmd-item.selected,
-.ms-cmd-item:hover {
-  background: rgba(56, 189, 248, 0.14);
+.ms-badge.cyan {
+  background: rgba(56, 189, 248, 0.12);
   border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
 }
-
-/* Modals (Responsive!) */
-.ms-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(3, 6, 14, 0.78);
-  backdrop-filter: blur(6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-  padding: 16px;
+.ms-badge.green {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
 }
-
-.ms-modal {
-  width: min(1040px, 96vw);
-  max-height: 90dvh;
-  background: #0d1322;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+.ms-badge.amber {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
 }
-
-.ms-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  background: #10182b;
-  gap: 8px;
+.ms-badge.red {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
 }
-
-.ms-modal-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 14px 16px;
-}
-
-.ms-provider-grid {
-  display: grid;
-  grid-template-columns: 270px 1fr;
-  gap: 16px;
+.ms-badge.purple {
+  background: rgba(139, 92, 246, 0.12);
+  border-color: rgba(139, 92, 246, 0.35);
+  color: #c4b5fd;
 }
 
 .ms-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 8px 14px;
+  gap: 3px;
+  padding: 6px 12px;
+  background: #111114;
   border-bottom: 1px solid var(--border);
-  background: #0a0f1c;
+  flex-wrap: wrap;
 }
 
 .ms-tab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 8px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
+  color: var(--muted-foreground);
   font-size: 11.5px;
   font-weight: 500;
+  cursor: pointer;
+}
+
+.ms-tab:hover {
+  color: var(--foreground);
+  background: var(--secondary);
 }
 
 .ms-tab.active {
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.42);
-  color: #7dd3fc;
+  background: var(--secondary);
+  border-color: #3f3f46;
+  color: var(--foreground);
 }
 
-.ms-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  border-radius: 5px;
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  background: rgba(148, 163, 184, 0.14);
-  color: #cbd5e1;
-}
-
-.ms-badge.cyan {
-  background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
-}
-.ms-badge.amber {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fcd34d;
-}
-.ms-badge.green {
-  background: rgba(16, 185, 129, 0.16);
-  color: #6ee7b7;
-}
-.ms-badge.purple {
-  background: rgba(168, 85, 247, 0.18);
-  color: #d8b4fe;
-}
-
-.ms-touch-dpad {
-  position: absolute;
-  bottom: 46px;
-  left: 12px;
-  display: grid;
-  grid-template-columns: repeat(3, 44px);
-  grid-template-rows: repeat(2, 44px);
+.ms-chat-log {
+  display: flex;
+  flex-direction: column;
   gap: 5px;
-  z-index: 16;
-  pointer-events: auto;
+  max-height: 200px;
+  overflow-y: auto;
 }
 
+.ms-chat-bubble {
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+}
+
+.ms-chat-bubble.user {
+  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(56, 189, 248, 0.3);
+}
+
+/* Modal & Command Palette Backdrops */
+.ms-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  z-index: 80;
+  padding: 12px;
+}
+
+.ms-modal {
+  width: min(940px, 96vw);
+  max-height: 90dvh;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.ms-modal-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #111114;
+}
+
+.ms-modal-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ms-provider-grid {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ms-cmd-modal {
+  width: min(520px, 94vw);
+  max-height: 70dvh;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+.ms-cmd-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+
+.ms-cmd-item:hover,
+.ms-cmd-item.selected {
+  background: var(--secondary);
+  border-color: var(--border);
+}
+
+/* Mobile Controls */
 .ms-mobile-nav {
   display: none;
 }
@@ -753,37 +738,126 @@ textarea:focus-visible {
   display: none;
 }
 
-.ms-desktop-only {
+.ms-touch-dpad {
+  position: absolute;
+  bottom: 42px;
+  left: 10px;
+  display: grid;
+  grid-template-columns: repeat(3, 34px);
+  grid-template-rows: repeat(2, 34px);
+  gap: 3px;
+  z-index: 16;
+}
+
+/* ===== AUTH GATE & SECURITY COMPACT ZINC STYLES ===== */
+.ms-auth-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.1), transparent 48%),
+    linear-gradient(rgba(39, 39, 42, 0.25) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgba(39, 39, 42, 0.25) 1px, transparent 1px) 0 0 / 28px 28px,
+    var(--background);
+}
+
+.ms-auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: rgba(17, 17, 20, 0.96);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.ms-sec-qr-box {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  width: 156px;
+  height: 156px;
+  flex-shrink: 0;
 }
 
-.ms-hud-top.multiview {
-  right: calc(34% + 10px);
+.ms-sec-qr-box img {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
-/* ================= UNIFIED RESPONSIVE MOBILE MODE (<= 860px) ================= */
+.ms-sec-code-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ms-sec-code-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: #09090b;
+  border: 1px solid var(--border);
+  color: #e4e4e7;
+  text-align: center;
+}
+
+.ms-sec-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  background: #09090b;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: #bae6fd;
+  word-break: break-all;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+/* ===== RESPONSIVE ADAPTATIONS ===== */
+@media (max-width: 1180px) {
+  .ms-right-dock {
+    display: none;
+  }
+  .ms-inspector {
+    width: 248px;
+  }
+}
+
 @media (max-width: 860px) {
+  .ms-topbar {
+    height: 44px;
+    padding: 0 8px;
+  }
   .ms-desktop-only {
     display: none !important;
   }
-
-  .ms-topbar {
-    padding: 0 8px;
-    padding-top: env(safe-area-inset-top, 0px);
-    height: calc(46px + env(safe-area-inset-top, 0px));
-    gap: 4px;
-  }
-
-  .ms-brand {
-    font-size: 13px;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .ms-topbar-actions {
-    gap: 4px;
-  }
-
   .ms-rail,
   .ms-right-dock,
   .ms-timeline {
@@ -795,34 +869,21 @@ textarea:focus-visible {
   }
 
   .ms-viewport-wrap {
-    flex: 1;
-    width: 100%;
-    min-height: 36dvh;
-  }
-
-  .ms-cam-btn {
-    width: 44px;
-    height: 40px;
-  }
-
-  .ms-hud-top {
-    right: 60px;
+    flex: 1 1 auto;
+    min-height: 44dvh;
   }
 
   .ms-hud-top.multiview {
-    right: calc(34% + 8px);
+    right: 8px;
   }
 
-  /* Same Inspector seamlessly becomes a 3-Detent Mobile Bottom Sheet! */
   .ms-inspector {
-    position: relative;
     width: 100%;
     border-right: none;
-    border-top: 1px solid var(--border-strong);
-    border-radius: 16px 16px 0 0;
-    background: rgba(13, 19, 34, 0.97);
+    border-top: 1px solid var(--border);
+    border-radius: 12px 12px 0 0;
+    transition: height 0.2s ease, max-height 0.2s ease;
     z-index: 25;
-    transition: height 0.2s ease;
   }
 
   .ms-inspector.sheet-collapsed {
@@ -830,11 +891,13 @@ textarea:focus-visible {
   }
 
   .ms-inspector.sheet-half {
-    height: 46dvh;
+    height: 44dvh;
+    max-height: 46dvh;
   }
 
   .ms-inspector.sheet-expanded {
-    height: 78dvh;
+    height: 74dvh;
+    max-height: 76dvh;
   }
 
   .ms-inspector-header {
@@ -845,754 +908,60 @@ textarea:focus-visible {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 12px;
+    padding: 6px 10px;
     border-bottom: 1px solid var(--border);
-    background: #10182b;
-    font-size: 11.5px;
-    font-weight: 700;
+    background: #111114;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted-foreground);
+    flex-shrink: 0;
   }
 
   .ms-mobile-nav {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
-    gap: 3px;
-    padding: 5px 6px calc(6px + env(safe-area-inset-bottom, 0px));
-    background: #090e1a;
+    height: calc(52px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: #111114;
     border-top: 1px solid var(--border);
     flex-shrink: 0;
-    z-index: 30;
+    z-index: 40;
   }
 
   .ms-mobile-nav-btn {
-    min-height: 44px;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 2px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-secondary);
     font-size: 9.5px;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
     padding: 4px 2px;
   }
 
   .ms-mobile-nav-btn.active {
-    background: rgba(56, 189, 248, 0.16);
-    border-color: rgba(56, 189, 248, 0.45);
-    color: #7dd3fc;
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.08);
   }
 
   .ms-provider-grid {
     grid-template-columns: 1fr;
   }
 
-  .ms-modal-backdrop {
-    padding: 0;
-  }
-
   .ms-modal {
     width: 100vw;
-    height: 100dvh;
-    max-height: 100dvh;
-    border-radius: 0;
-  }
-}
-
-/* ================= AUTHENTICATION GATE (.ms-auth-*) ================= */
-.ms-auth-screen {
-  position: relative;
-  width: 100vw;
-  min-height: 100dvh;
-  height: 100dvh;
-  overflow-y: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 16px;
-  background:
-    radial-gradient(circle at 50% 18%, rgba(14, 165, 233, 0.16) 0%, transparent 52%),
-    radial-gradient(circle at 80% 85%, rgba(99, 102, 241, 0.14) 0%, transparent 48%),
-    var(--bg-canvas);
-  -webkit-overflow-scrolling: touch;
-}
-
-.ms-auth-backdrop-grid {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgba(56, 189, 248, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
-  background-size: 36px 36px;
-  mask-image: radial-gradient(circle at 50% 40%, #000 18%, transparent 78%);
-}
-
-.ms-auth-card {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  max-width: 440px;
-  margin: auto;
-  background: rgba(13, 19, 34, 0.88);
-  backdrop-filter: blur(18px);
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  padding: 24px 22px 18px;
-  box-shadow:
-    0 28px 70px rgba(0, 0, 0, 0.72),
-    0 0 0 1px rgba(56, 189, 248, 0.08) inset;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.ms-auth-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 6px;
-}
-
-.ms-auth-title {
-  margin: 4px 0 0;
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
-}
-
-.ms-auth-subtitle {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.ms-auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.ms-auth-input {
-  padding: 9px 10px;
-  font-size: 13px;
-}
-
-.ms-auth-password-wrap {
-  display: flex;
-  gap: 6px;
-  align-items: stretch;
-}
-
-.ms-auth-password-wrap .ms-input {
-  flex: 1;
-  min-width: 0;
-}
-
-.ms-auth-submit {
-  width: 100%;
-  padding: 9px 14px;
-  font-size: 13px;
-  margin-top: 2px;
-}
-
-.ms-auth-passkey-btn {
-  width: 100%;
-  padding: 9px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  background: rgba(56, 189, 248, 0.1);
-  border-color: rgba(56, 189, 248, 0.42);
-  color: #e0f2fe;
-}
-
-.ms-auth-passkey-btn:hover {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: #38bdf8;
-}
-
-.ms-auth-back-btn {
-  width: 100%;
-  padding: 8px 12px;
-}
-
-.ms-auth-code-input {
-  padding: 11px 12px;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  text-align: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-.ms-auth-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.ms-auth-divider::before,
-.ms-auth-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-}
-
-.ms-auth-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.ms-auth-alert.error {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.48);
-  color: #fecaca;
-}
-
-.ms-auth-alert.info {
-  background: rgba(56, 189, 248, 0.1);
-  border: 1px solid rgba(56, 189, 248, 0.34);
-  color: #bae6fd;
-}
-
-.ms-auth-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--text-muted);
-  text-align: center;
-}
-
-/* ================= SECURITY & ADMIN MODAL (.ms-sec-*) ================= */
-.ms-sec-modal {
-  width: min(980px, 96vw);
-}
-
-.ms-sec-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  -webkit-overflow-scrolling: touch;
-}
-
-.ms-sec-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.ms-sec-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.ms-sec-alert.error {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.45);
-  color: #fecaca;
-}
-
-.ms-sec-alert.success {
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.45);
-  color: #a7f3d0;
-}
-
-.ms-sec-alert.warn {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  color: #fde68a;
-}
-
-.ms-sec-dismiss {
-  background: transparent;
-  border: none;
-  color: inherit;
-  cursor: pointer;
-  padding: 2px;
-  border-radius: 4px;
-  opacity: 0.8;
-}
-
-.ms-sec-dismiss:hover {
-  opacity: 1;
-}
-
-.ms-sec-profile {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.ms-sec-profile-left {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-  flex: 1;
-}
-
-.ms-sec-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  flex-shrink: 0;
-  background: linear-gradient(135deg, #0ea5e9, #6366f1);
-  color: #ffffff;
-  font-weight: 700;
-  font-size: 14px;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 0 16px rgba(14, 165, 233, 0.25);
-}
-
-.ms-sec-profile-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-weight: 700;
-  font-size: 14px;
-}
-
-.ms-sec-meta {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  line-height: 1.4;
-}
-
-.ms-sec-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
-
-.ms-sec-inline-form {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ms-sec-inline-form .ms-input {
-  flex: 1;
-  min-width: 180px;
-}
-
-.ms-sec-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 16px 12px;
-  border-radius: 8px;
-  border: 1px dashed var(--border-strong);
-  background: rgba(8, 13, 25, 0.55);
-  color: var(--text-secondary);
-  font-size: 12px;
-  text-align: center;
-}
-
-.ms-sec-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ms-sec-row-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: #0b1120;
-  border: 1px solid var(--border);
-}
-
-.ms-sec-row-card.muted {
-  opacity: 0.65;
-}
-
-.ms-sec-row-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-weight: 600;
-  font-size: 12.5px;
-}
-
-.ms-sec-qr-wrap {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  padding: 12px;
-  border-radius: 10px;
-  background: #090f1d;
-  border: 1px solid rgba(56, 189, 248, 0.3);
-}
-
-.ms-sec-qr-box {
-  background: #ffffff;
-  padding: 12px;
-  border-radius: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-}
-
-.ms-sec-qr-box img {
-  display: block;
-  width: 184px;
-  height: 184px;
-}
-
-.ms-sec-qr-steps {
-  flex: 1;
-  min-width: 240px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ms-sec-secret-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-strong);
-  flex-wrap: wrap;
-}
-
-.ms-sec-mono {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  color: #7dd3fc;
-  word-break: break-all;
-}
-
-.ms-sec-otp-input {
-  max-width: 190px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-align: center;
-}
-
-.ms-sec-recovery-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 10px;
-  background: rgba(245, 158, 11, 0.09);
-  border: 1px solid rgba(245, 158, 11, 0.42);
-}
-
-.ms-sec-recovery-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ms-sec-codes-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.ms-sec-code-pill {
-  padding: 7px 10px;
-  border-radius: 7px;
-  background: #090e1a;
-  border: 1px solid var(--border-strong);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-align: center;
-  color: #fef3c7;
-  user-select: all;
-}
-
-.ms-sec-subdrawer {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 11px 12px;
-  border-radius: 9px;
-  background: #090f1d;
-  border: 1px solid var(--border-strong);
-}
-
-.ms-sec-subdrawer.danger {
-  border-color: rgba(239, 68, 68, 0.45);
-  background: rgba(239, 68, 68, 0.07);
-}
-
-.ms-sec-token-reveal {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 13px;
-  border-radius: 10px;
-  background: rgba(16, 185, 129, 0.09);
-  border: 1px solid rgba(16, 185, 129, 0.45);
-}
-
-.ms-sec-snippet {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #070b15;
-  border: 1px solid var(--border-strong);
-  color: #cbd5e1;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.5;
-  overflow-x: auto;
-  white-space: pre;
-}
-
-.ms-sec-scope-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 10px;
-  border-radius: 8px;
-  background: #0b1120;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  transition: all 0.14s ease;
-}
-
-.ms-sec-scope-card:hover:not(.disabled) {
-  border-color: var(--border-strong);
-  background: #121c33;
-}
-
-.ms-sec-scope-card.selected {
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(56, 189, 248, 0.1);
-}
-
-.ms-sec-scope-card.disabled {
-  opacity: 0.52;
-  cursor: not-allowed;
-}
-
-.ms-sec-scope-card input[type='checkbox'] {
-  margin-top: 2px;
-  accent-color: #38bdf8;
-}
-
-.ms-sec-role-legend {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.ms-sec-role-pill-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  padding: 9px 10px;
-  border-radius: 9px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--text-secondary);
-  line-height: 1.35;
-}
-
-.ms-sec-search-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-strong);
-}
-
-.ms-sec-search-input {
-  flex: 1;
-  min-width: 0;
-  background: transparent;
-  border: none;
-  outline: none;
-  font-size: 12px;
-  color: var(--text-primary);
-}
-
-.ms-sec-user-card {
-  align-items: center;
-}
-
-.ms-sec-user-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.ms-sec-role-select {
-  width: auto;
-  min-width: 108px;
-  padding: 4px 7px;
-  font-size: 11.5px;
-}
-
-.ms-sec-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: #0b1120;
-  border: 1px solid var(--border);
-  cursor: pointer;
-}
-
-.ms-sec-checkbox {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  accent-color: #38bdf8;
-  cursor: pointer;
-}
-
-.ms-sec-audit-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 360px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.ms-sec-audit-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #0b1120;
-  border: 1px solid var(--border);
-  font-size: 12px;
-}
-
-.ms-sec-audit-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.ms-sec-audit-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.ms-sec-inline-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(148, 163, 184, 0.12);
-  color: #cbd5e1;
-}
-
-@media (max-width: 720px) {
-  .ms-auth-screen {
-    padding: 12px;
-    align-items: flex-start;
+    max-height: 94dvh;
+    border-radius: 12px 12px 0 0;
   }
 
-  .ms-auth-card {
-    padding: 20px 16px 16px;
-    border-radius: 14px;
-    margin: 12px auto;
-  }
-
-  .ms-auth-grid-responsive,
-  .ms-sec-grid-responsive {
-    grid-template-columns: 1fr;
-  }
-
-  .ms-sec-role-legend {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ms-sec-body {
-    padding: 12px 12px calc(24px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .ms-sec-qr-wrap {
-    justify-content: center;
-  }
-
-  .ms-sec-qr-steps {
-    min-width: 100%;
-  }
-
-  .ms-sec-otp-input {
-    max-width: 100%;
-  }
-
-  .ms-sec-user-actions {
-    width: 100%;
-    justify-content: flex-start;
+  .ms-modal-backdrop {
+    padding: 0;
+    align-items: end;
   }
 }
-

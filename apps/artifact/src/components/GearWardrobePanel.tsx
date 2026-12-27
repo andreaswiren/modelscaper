@@ -2,6 +2,17 @@ import React, { useState } from 'react';
 import { Backpack, Palette, Shield, Shirt, Swords } from 'lucide-react';
 import type { AssetSpec, GearSlots, HandPoseId } from '@modelscaper/schema';
 import { GEAR_LOADOUT_PRESETS } from '@modelscaper/core';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Label,
+  Separator
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 interface GearWardrobePanelProps {
   spec: AssetSpec;
@@ -166,130 +177,173 @@ export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({ spec, onCh
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="flex flex-col gap-2">
       {/* Standard Gear Kits */}
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>Standard Game Gear Kits</span>
-          <Shield size={13} color="#38bdf8" />
-        </div>
-        <div className="ms-grid-2">
-          {GEAR_LOADOUT_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              className="ms-btn ms-btn-sm"
-              title={preset.description}
-              onClick={() => onChangeGear(preset.gear, `Equip Kit: ${preset.name}`, getAutoHandPose(preset.gear.mainHand))}
-              style={{ justifyContent: 'flex-start' }}
-            >
-              {preset.name}
-            </button>
-          ))}
-        </div>
-      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>Standard Game Gear Kits</span>
+            <Shield className="h-3 w-3 shrink-0 text-sky-400" />
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 gap-1.5">
+            {GEAR_LOADOUT_PRESETS.map((preset) => (
+              <Button
+                key={preset.id}
+                variant="outline"
+                size="xs"
+                className="w-full min-w-0 justify-start"
+                title={preset.description}
+                onClick={() => onChangeGear(preset.gear, `Equip Kit: ${preset.name}`, getAutoHandPose(preset.gear.mainHand))}
+              >
+                <span className="truncate">{preset.name}</span>
+              </Button>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Interactive 2x5 Equipment Slot Paper-Doll Grid (Zero raw select clutter) */}
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>Equipment Paper-Doll (10 Slots)</span>
-          <span style={{ display: 'inline-flex', gap: 4 }}>
-            <Shirt size={12} />
-            <Backpack size={12} />
-            <Swords size={12} />
-          </span>
-        </div>
-
-        <div className="ms-grid-2">
-          {SLOT_DEFINITIONS.map((slot) => {
-            const isSelected = selectedSlot === slot.key;
-            const currentVal = String(g[slot.key]);
-            const equipped = currentVal !== 'none' && currentVal !== 'barefoot';
-            return (
-              <button
-                key={slot.key}
-                type="button"
-                onClick={() => setSelectedSlot(slot.key)}
-                className={`ms-slot-card ${isSelected ? 'selected' : ''}`}
-              >
-                <span className="ms-slot-label">{slot.label}</span>
-                <span className={`ms-slot-val ${equipped ? 'equipped' : ''}`}>{getCurrentLabel(slot.key)}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Inline Context-Sensitive Visual Option Picker for the Selected Slot */}
-        <div className="ms-slot-picker">
-          <div className="ms-section-title" style={{ marginBottom: 4 }}>
-            <span>Select {activeDef.label}</span>
-            <span className="ms-badge cyan">{activeDef.options.length} options</span>
-          </div>
-          <div className="ms-grid-2">
-            {activeDef.options.map((opt) => {
-              const active = String(g[activeDef.key]) === opt.value;
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>Equipment Paper-Doll (10 Slots)</span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+              <Shirt className="h-3 w-3" />
+              <Backpack className="h-3 w-3" />
+              <Swords className="h-3 w-3" />
+            </span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 gap-1.5">
+            {SLOT_DEFINITIONS.map((slot) => {
+              const isSelected = selectedSlot === slot.key;
+              const currentVal = String(g[slot.key]);
+              const equipped = currentVal !== 'none' && currentVal !== 'barefoot';
               return (
                 <button
-                  key={opt.value}
+                  key={slot.key}
                   type="button"
-                  className={`ms-btn ms-btn-sm ${active ? 'active' : ''}`}
-                  style={{ justifyContent: 'space-between' }}
-                  onClick={() => {
-                    const patch: Partial<GearSlots> = {
-                      [activeDef.key]: opt.value,
-                      ...(activeDef.key === 'back' ? { cape: opt.value === 'cape' } : {})
-                    };
-                    onChangeGear(
-                      patch,
-                      `${activeDef.label}: ${opt.label}`,
-                      activeDef.key === 'mainHand' ? getAutoHandPose(opt.value) : undefined
-                    );
-                  }}
+                  onClick={() => setSelectedSlot(slot.key)}
+                  className={cn(
+                    'flex min-w-0 flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                    isSelected
+                      ? 'border-sky-400/70 bg-sky-500/12 ring-1 ring-sky-400/30'
+                      : 'border-border/70 bg-background/50 hover:border-border hover:bg-accent/50'
+                  )}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{opt.label}</span>
-                  {opt.tag && <span className="ms-badge">{opt.tag}</span>}
+                  <span className="w-full truncate text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {slot.label}
+                  </span>
+                  <span
+                    className={cn(
+                      'w-full truncate text-[11px] font-medium',
+                      equipped ? 'text-sky-300' : 'text-muted-foreground/80'
+                    )}
+                  >
+                    {getCurrentLabel(slot.key)}
+                  </span>
                 </button>
               );
             })}
           </div>
-        </div>
-      </div>
+
+          <Separator />
+
+          {/* Inline Context-Sensitive Visual Option Picker for the Selected Slot */}
+          <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-background/45 p-2">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="truncate text-[10.5px] font-semibold uppercase tracking-wider text-foreground/90">
+                Select {activeDef.label}
+              </span>
+              <Badge variant="info">{activeDef.options.length} options</Badge>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {activeDef.options.map((opt) => {
+                const active = String(g[activeDef.key]) === opt.value;
+                return (
+                  <Button
+                    key={opt.value}
+                    variant={active ? 'active' : 'outline'}
+                    size="xs"
+                    className="w-full min-w-0 justify-between px-1.5"
+                    onClick={() => {
+                      const patch: Partial<GearSlots> = {
+                        [activeDef.key]: opt.value,
+                        ...(activeDef.key === 'back' ? { cape: opt.value === 'cape' } : {})
+                      };
+                      onChangeGear(
+                        patch,
+                        `${activeDef.label}: ${opt.label}`,
+                        activeDef.key === 'mainHand' ? getAutoHandPose(opt.value) : undefined
+                      );
+                    }}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {opt.tag && (
+                      <Badge variant={active ? 'info' : 'secondary'} className="shrink-0 px-1 py-0 text-[9px]">
+                        {opt.tag}
+                      </Badge>
+                    )}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Material & Trim Colors */}
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>Material &amp; Trim Palette</span>
-          <Palette size={13} />
-        </div>
-        <div className="ms-grid-3">
-          <div className="ms-field">
-            <label>Primary</label>
-            <input
-              type="color"
-              value={g.primaryColor}
-              onChange={(e) => onChangeGear({ primaryColor: e.target.value }, 'Primary color')}
-              style={{ width: '100%', height: 28, background: 'transparent', border: '1px solid #334873', borderRadius: 6, cursor: 'pointer' }}
-            />
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>Material &amp; Trim Palette</span>
+            <Palette className="h-3 w-3 shrink-0 text-muted-foreground" />
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-3 gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label htmlFor="gear-color-primary">Primary</Label>
+              <div className="flex items-center rounded-md border border-input bg-background/80 p-0.5">
+                <input
+                  id="gear-color-primary"
+                  type="color"
+                  value={g.primaryColor}
+                  onChange={(e) => onChangeGear({ primaryColor: e.target.value }, 'Primary color')}
+                  className="h-6 w-full cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label htmlFor="gear-color-accent">Trim</Label>
+              <div className="flex items-center rounded-md border border-input bg-background/80 p-0.5">
+                <input
+                  id="gear-color-accent"
+                  type="color"
+                  value={g.accentColor}
+                  onChange={(e) => onChangeGear({ accentColor: e.target.value }, 'Accent color')}
+                  className="h-6 w-full cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label htmlFor="gear-color-metal">Metal</Label>
+              <div className="flex items-center rounded-md border border-input bg-background/80 p-0.5">
+                <input
+                  id="gear-color-metal"
+                  type="color"
+                  value={g.metalColor}
+                  onChange={(e) => onChangeGear({ metalColor: e.target.value }, 'Metal color')}
+                  className="h-6 w-full cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+              </div>
+            </div>
           </div>
-          <div className="ms-field">
-            <label>Trim</label>
-            <input
-              type="color"
-              value={g.accentColor}
-              onChange={(e) => onChangeGear({ accentColor: e.target.value }, 'Accent color')}
-              style={{ width: '100%', height: 28, background: 'transparent', border: '1px solid #334873', borderRadius: 6, cursor: 'pointer' }}
-            />
-          </div>
-          <div className="ms-field">
-            <label>Metal</label>
-            <input
-              type="color"
-              value={g.metalColor}
-              onChange={(e) => onChangeGear({ metalColor: e.target.value }, 'Metal color')}
-              style={{ width: '100%', height: 28, background: 'transparent', border: '1px solid #334873', borderRadius: 6, cursor: 'pointer' }}
-            />
-          </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
     </div>
   );
 };

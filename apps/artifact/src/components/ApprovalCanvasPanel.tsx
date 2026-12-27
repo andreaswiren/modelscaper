@@ -1,6 +1,17 @@
 import React, { useState } from 'react';
 import { Camera, Check, Lock, MessageSquarePlus, ThumbsDown, ThumbsUp, Unlock } from 'lucide-react';
 import type { ApprovalCard, AssetSpec, ProjectDirection } from '@modelscaper/schema';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+  Separator
+} from '@/components/ui';
 
 interface ApprovalCanvasPanelProps {
   spec: AssetSpec;
@@ -38,167 +49,192 @@ export const ApprovalCanvasPanel: React.FC<ApprovalCanvasPanelProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>Project Direction (v{direction.version})</span>
-          <button
-            className="ms-btn ms-btn-sm"
-            onClick={() =>
-              onUpdateDirection({
-                ...direction,
-                version: direction.version + 1,
-                lockedLook: direction.lockedLook ? null : spec.style.look,
-                lockedProportions: direction.lockedProportions ? null : spec.style.proportions,
-                lockedTheme: direction.lockedTheme ? null : spec.dungeonTheme,
-                updatedAt: new Date().toISOString()
-              })
-            }
-          >
-            {direction.lockedLook ? <Unlock size={12} /> : <Lock size={12} />}
-            {direction.lockedLook ? 'Unlock' : 'Lock Current Style'}
-          </button>
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 11 }}>
-          <span className="ms-badge cyan">Look: {direction.lockedLook ?? 'Unlocked'}</span>
-          <span className="ms-badge purple">Proportions: {direction.lockedProportions ?? 'Unlocked'}</span>
-          <span className="ms-badge amber">Theme: {direction.lockedTheme ?? 'Unlocked'}</span>
-        </div>
-      </div>
+    <div className="flex flex-col gap-2">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span className="truncate">Project Direction (v{direction.version})</span>
+            <Button
+              variant={direction.lockedLook ? 'active' : 'outline'}
+              size="xs"
+              className="shrink-0"
+              onClick={() =>
+                onUpdateDirection({
+                  ...direction,
+                  version: direction.version + 1,
+                  lockedLook: direction.lockedLook ? null : spec.style.look,
+                  lockedProportions: direction.lockedProportions ? null : spec.style.proportions,
+                  lockedTheme: direction.lockedTheme ? null : spec.dungeonTheme,
+                  updatedAt: new Date().toISOString()
+                })
+              }
+            >
+              {direction.lockedLook ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+              {direction.lockedLook ? 'Unlock' : 'Lock Current Style'}
+            </Button>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap gap-1">
+            <Badge variant="info">Look: {direction.lockedLook ?? 'Unlocked'}</Badge>
+            <Badge variant="purple">Proportions: {direction.lockedProportions ?? 'Unlocked'}</Badge>
+            <Badge variant="warning">Theme: {direction.lockedTheme ?? 'Unlocked'}</Badge>
+          </div>
+        </CardContent>
+      </Card>
 
-      <div className="ms-section">
-        <div className="ms-section-title">
-          <span>Approval Board ({cards.length})</span>
-          <button className="ms-btn ms-btn-sm primary" onClick={onCaptureCard}>
-            <Camera size={12} /> Pin Snapshot
-          </button>
-        </div>
-        <div className="ms-field">
-          <label>Click any snapshot below to drop a pinned note:</label>
-          <input
-            className="ms-input"
-            placeholder="Note text before clicking image (e.g. Wider shoulders)"
-            value={noteInput}
-            onChange={(e) => setNoteInput(e.target.value)}
-          />
-        </div>
-      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span>Approval Board ({cards.length})</span>
+            <Button variant="default" size="xs" className="shrink-0" onClick={onCaptureCard}>
+              <Camera className="h-3 w-3" /> Pin Snapshot
+            </Button>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="approval-note-input">Click any snapshot below to drop a pinned note</Label>
+            <Input
+              id="approval-note-input"
+              placeholder="Note text before clicking (e.g. Wider shoulders)"
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+            />
+          </div>
+        </CardContent>
+      </Card>
 
       {cards.length === 0 ? (
-        <div className="ms-section" style={{ color: '#94a3b8', fontSize: 12 }}>
-          Click <b>Pin Snapshot</b> to add the current 3D view to your Approval Canvas. Approve or reject cards, add quick
-          reasons, and click directly on the preview to drop persistent spot notes.
-        </div>
+        <Card>
+          <CardContent className="pt-2.5">
+            <p className="text-[11.5px] leading-snug text-muted-foreground">
+              Click <strong className="font-semibold text-foreground">Pin Snapshot</strong> to add the current 3D view
+              to your Approval Canvas. Approve or reject cards, add quick reasons, and click directly on the preview to
+              drop persistent spot notes.
+            </p>
+          </CardContent>
+        </Card>
       ) : (
         cards.map((card) => (
-          <div key={card.id} className="ms-section">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontWeight: 600, fontSize: 12 }}>{card.title}</span>
-              <span
-                className={`ms-badge ${
-                  card.status === 'approved' ? 'green' : card.status === 'rejected' ? 'amber' : 'cyan'
-                }`}
-              >
-                {card.status}
-              </span>
-            </div>
+          <Card key={card.id}>
+            <CardHeader>
+              <CardTitle className="normal-case tracking-normal text-xs font-semibold text-foreground">
+                <span className="truncate">{card.title}</span>
+                <Badge
+                  variant={
+                    card.status === 'approved' ? 'success' : card.status === 'rejected' ? 'warning' : 'info'
+                  }
+                  className="shrink-0 capitalize"
+                >
+                  {card.status}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
 
-            {card.thumbnailDataUrl && (
-              <div
-                onClick={(e) => handleImageClick(card, e)}
-                style={{ position: 'relative', cursor: 'crosshair', borderRadius: 7, overflow: 'hidden', border: '1px solid #22304f' }}
-                title="Click anywhere on image to drop a marked annotation pin"
-              >
-                <img src={card.thumbnailDataUrl} alt={card.title} style={{ width: '100%', display: 'block' }} />
-                {card.annotations.map((ann, idx) => (
-                  <div
-                    key={ann.id}
-                    title={ann.note}
-                    style={{
-                      position: 'absolute',
-                      left: `${ann.x * 100}%`,
-                      top: `${ann.y * 100}%`,
-                      transform: 'translate(-50%, -50%)',
-                      width: 18,
-                      height: 18,
-                      borderRadius: '50%',
-                      background: '#f59e0b',
-                      color: '#09090b',
-                      fontWeight: 800,
-                      fontSize: 10,
-                      display: 'grid',
-                      placeItems: 'center',
-                      border: '2px solid #fff'
-                    }}
-                  >
-                    {idx + 1}
-                  </div>
-                ))}
+            <CardContent>
+              {card.thumbnailDataUrl && (
+                <div
+                  onClick={(e) => handleImageClick(card, e)}
+                  className="relative cursor-crosshair overflow-hidden rounded-md border border-border bg-zinc-950"
+                  title="Click anywhere on image to drop a marked annotation pin"
+                >
+                  <img src={card.thumbnailDataUrl} alt={card.title} className="block w-full" />
+                  {card.annotations.map((ann, idx) => (
+                    <div
+                      key={ann.id}
+                      title={ann.note}
+                      className="grid h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white bg-amber-500 text-[10px] font-extrabold text-zinc-950 shadow-xs"
+                      style={{
+                        position: 'absolute',
+                        left: `${ann.x * 100}%`,
+                        top: `${ann.y * 100}%`
+                      }}
+                    >
+                      {idx + 1}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <p className="text-[11px] leading-snug text-muted-foreground">{card.summary}</p>
+
+              {card.annotations.length > 0 && (
+                <div className="flex flex-col gap-1 rounded-md border border-amber-500/25 bg-amber-500/8 px-2 py-1.5">
+                  {card.annotations.map((ann, i) => (
+                    <div key={ann.id} className="flex items-start gap-1.5 text-[11px] leading-snug text-amber-300">
+                      <MessageSquarePlus className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span className="break-words">
+                        #{i + 1}: {ann.note}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-1">
+                <Button
+                  variant={card.status === 'approved' ? 'success' : 'outline'}
+                  size="xs"
+                  className="w-full min-w-0 px-1.5"
+                  onClick={() => onUpdateCard(card.id, { status: 'approved' })}
+                >
+                  <ThumbsUp className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Approve</span>
+                </Button>
+                <Button
+                  variant={card.status === 'rejected' ? 'destructive' : 'outline'}
+                  size="xs"
+                  className="w-full min-w-0 px-1.5"
+                  onClick={() => onUpdateCard(card.id, { status: 'rejected' })}
+                >
+                  <ThumbsDown className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Reject</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="w-full min-w-0 px-1.5"
+                  onClick={() => {
+                    onUpdateDirection({
+                      ...direction,
+                      version: direction.version + 1,
+                      lockedLook: card.style ?? direction.lockedLook,
+                      lockedTheme: card.theme ?? direction.lockedTheme,
+                      rules: [...direction.rules, `Follow approved card: ${card.title}`],
+                      updatedAt: new Date().toISOString()
+                    });
+                  }}
+                >
+                  <Check className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Make Rule</span>
+                </Button>
               </div>
-            )}
 
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>{card.summary}</div>
+              <Separator />
 
-            {card.annotations.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {card.annotations.map((ann, i) => (
-                  <div key={ann.id} style={{ fontSize: 11, color: '#fcd34d', display: 'flex', gap: 5 }}>
-                    <MessageSquarePlus size={12} /> #{i + 1}: {ann.note}
-                  </div>
-                ))}
+              <div className="flex flex-wrap gap-1">
+                {QUICK_REASONS.map((r) => {
+                  const active = card.reasons.includes(r);
+                  return (
+                    <Button
+                      key={r}
+                      variant={active ? 'active' : 'outline'}
+                      size="xs"
+                      className="h-5 px-1.5 text-[10px]"
+                      onClick={() =>
+                        onUpdateCard(card.id, {
+                          reasons: active ? card.reasons.filter((x) => x !== r) : [...card.reasons, r]
+                        })
+                      }
+                    >
+                      {r}
+                    </Button>
+                  );
+                })}
               </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 5 }}>
-              <button
-                className={`ms-btn ms-btn-sm ${card.status === 'approved' ? 'success' : ''}`}
-                onClick={() => onUpdateCard(card.id, { status: 'approved' })}
-              >
-                <ThumbsUp size={12} /> Approve
-              </button>
-              <button
-                className={`ms-btn ms-btn-sm ${card.status === 'rejected' ? 'danger' : ''}`}
-                onClick={() => onUpdateCard(card.id, { status: 'rejected' })}
-              >
-                <ThumbsDown size={12} /> Reject
-              </button>
-              <button
-                className="ms-btn ms-btn-sm"
-                onClick={() => {
-                  onUpdateDirection({
-                    ...direction,
-                    version: direction.version + 1,
-                    lockedLook: card.style ?? direction.lockedLook,
-                    lockedTheme: card.theme ?? direction.lockedTheme,
-                    rules: [...direction.rules, `Follow approved card: ${card.title}`],
-                    updatedAt: new Date().toISOString()
-                  });
-                }}
-              >
-                <Check size={12} /> Make Rule
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {QUICK_REASONS.map((r) => {
-                const active = card.reasons.includes(r);
-                return (
-                  <button
-                    key={r}
-                    className={`ms-btn ms-btn-sm ${active ? 'active' : ''}`}
-                    style={{ fontSize: 10, padding: '2px 6px' }}
-                    onClick={() =>
-                      onUpdateCard(card.id, {
-                        reasons: active ? card.reasons.filter((x) => x !== r) : [...card.reasons, r]
-                      })
-                    }
-                  >
-                    {r}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         ))
       )}
     </div>

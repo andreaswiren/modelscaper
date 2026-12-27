@@ -31,6 +31,23 @@ import {
   type ThresholdPolicy,
   type TokenUsageLedger
 } from '@modelscaper/assistant';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+  NativeSelect,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 export interface AiProvidersSettingsTabProps {
   providers: LlmProviderKeyConfig[];
@@ -76,7 +93,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
 
   // Threshold editors
   const [selectedCapKeyId, setSelectedCapKeyId] = useState<string>(providers[0]?.id ?? '');
-  const [selectedCapModelId, setSelectedCapModelId] = useState<string>(LLM_MODEL_CATALOG[0]?.id ?? 'claude-sonnet-4-20250514');
+  const [selectedCapModelId, setSelectedCapModelId] = useState<string>(
+    LLM_MODEL_CATALOG[0]?.id ?? 'claude-sonnet-4-20250514'
+  );
 
   // Usage log filters
   const [roleFilter, setRoleFilter] = useState<'' | LlmAgentRole>('');
@@ -187,38 +206,36 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   const currentModelCap = thresholdPolicy.perModelLimits[selectedCapModelId] ?? {};
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <Tabs
+      value={subTab}
+      onValueChange={(val) => setSubTab(val as 'keys' | 'thresholds' | 'usage')}
+      className="flex flex-col gap-2.5"
+    >
       {/* Sub-navigation bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <div className="ms-segmented" style={{ minWidth: 320, flex: '0 1 460px' }}>
-          <button
-            className={`ms-seg-btn ${subTab === 'keys' ? 'active' : ''}`}
-            onClick={() => setSubTab('keys')}
-          >
-            <KeyRound size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
-            LLM API Keys ({providers.filter((p) => isLlmProviderConfigured(p)).length}/{providers.length})
-          </button>
-          <button
-            className={`ms-seg-btn ${subTab === 'thresholds' ? 'active' : ''}`}
-            onClick={() => setSubTab('thresholds')}
-          >
-            <ShieldCheck size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
-            Thresholds & Caps
-          </button>
-          <button
-            className={`ms-seg-btn ${subTab === 'usage' ? 'active' : ''}`}
-            onClick={() => setSubTab('usage')}
-          >
-            <Activity size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
-            Token Log ({summary.totalCalls})
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <TabsList className="w-full sm:w-auto">
+          <TabsTrigger value="keys" className="px-2.5">
+            <KeyRound className="h-3 w-3" />
+            <span>
+              LLM API Keys ({providers.filter((p) => isLlmProviderConfigured(p)).length}/{providers.length})
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="thresholds" className="px-2.5">
+            <ShieldCheck className="h-3 w-3" />
+            <span>Thresholds &amp; Caps</span>
+          </TabsTrigger>
+          <TabsTrigger value="usage" className="px-2.5">
+            <Activity className="h-3 w-3" />
+            <span>Token Log ({summary.totalCalls})</span>
+          </TabsTrigger>
+        </TabsList>
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <span className="ms-badge cyan">Today: ${summary.dailyCostUsd.toFixed(4)}</span>
-          <span className="ms-badge purple">{summary.totalTokens.toLocaleString()} tok</span>
-          <button
-            className={`ms-btn ms-btn-sm ${thresholdPolicy.emergencyStop ? 'danger' : ''}`}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant="info">Today: ${summary.dailyCostUsd.toFixed(4)}</Badge>
+          <Badge variant="purple">{summary.totalTokens.toLocaleString()} tok</Badge>
+          <Button
+            size="xs"
+            variant={thresholdPolicy.emergencyStop ? 'destructive' : 'outline'}
             onClick={() =>
               onChangeThresholdPolicy({
                 ...thresholdPolicy,
@@ -226,16 +243,16 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
               })
             }
           >
-            <ShieldAlert size={12} />
+            <ShieldAlert className="h-3 w-3" />
             {thresholdPolicy.emergencyStop ? 'Emergency Stop: ON' : 'Emergency Stop'}
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* ================= SUB-TAB 1: LLM API KEYS ================= */}
-      {subTab === 'keys' && (
-        <div className="ms-provider-grid">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <TabsContent value="keys" className="mt-0">
+        <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-[230px_1fr]">
+          <div className="flex flex-col gap-1.5">
             {providers.map((p) => {
               const active = selectedProvider?.id === p.id;
               const ready = isLlmProviderConfigured(p);
@@ -243,37 +260,44 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
               return (
                 <div
                   key={p.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedKeyId(p.id)}
-                  style={{
-                    padding: '9px 10px',
-                    borderRadius: 9,
-                    border: `1px solid ${active ? '#38bdf8' : '#22304f'}`,
-                    background: active ? 'rgba(56,189,248,0.1)' : '#131c31',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedKeyId(p.id);
+                    }
                   }}
+                  className={cn(
+                    'flex cursor-pointer flex-col gap-1.5 rounded-lg border p-2 text-left transition-colors',
+                    active
+                      ? 'border-sky-500/60 bg-sky-500/10'
+                      : 'border-border/80 bg-background/60 hover:bg-accent/40'
+                  )}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontWeight: 600, fontSize: 12 }}>{p.label}</span>
-                    <span className={`ms-badge ${ready ? 'green' : 'amber'}`}>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="truncate text-xs font-semibold text-foreground">{p.label}</span>
+                    <Badge variant={ready ? 'success' : p.enabled ? 'warning' : 'secondary'}>
                       {ready ? 'Ready' : p.enabled ? 'Needs Key' : 'Off'}
-                    </span>
+                    </Badge>
                   </div>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                    <span className="ms-badge cyan">{meta.name}</span>
-                    <span className="ms-badge">{p.defaultModel}</span>
+                  <div className="flex flex-wrap gap-1">
+                    <Badge variant="info">{meta.name}</Badge>
+                    <Badge variant="secondary" className="max-w-full truncate font-mono text-[9.5px]">
+                      {p.defaultModel}
+                    </Badge>
                   </div>
                 </div>
               );
             })}
 
-            <div className="ms-section" style={{ gap: 6 }}>
-              <div className="ms-section-title">Add Another Key Profile</div>
-              <div style={{ display: 'flex', gap: 5 }}>
-                <select
-                  className="ms-select"
+            <Card className="mt-1">
+              <CardHeader className="pb-1">
+                <CardTitle>Add Another Key Profile</CardTitle>
+              </CardHeader>
+              <CardContent className="flex-row items-center gap-1.5">
+                <NativeSelect
                   value={addProviderType}
                   onChange={(e) => setAddProviderType(e.target.value as LlmProviderId)}
                 >
@@ -282,70 +306,74 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                       {LLM_PROVIDER_META[pid].name}
                     </option>
                   ))}
-                </select>
-                <button className="ms-btn primary ms-btn-sm" onClick={handleAddKeyProfile}>
-                  <Plus size={12} /> Add
-                </button>
-              </div>
-            </div>
+                </NativeSelect>
+                <Button variant="default" size="sm" className="shrink-0" onClick={handleAddKeyProfile}>
+                  <Plus className="h-3 w-3" /> Add
+                </Button>
+              </CardContent>
+            </Card>
           </div>
 
           {selectedProvider && selectedMeta && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="ms-section">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>{selectedProvider.label}</div>
-                    <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
-                      {selectedMeta.description}
-                    </div>
+            <Card>
+              <CardHeader className="pb-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-foreground">{selectedProvider.label}</div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{selectedMeta.description}</p>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      className={`ms-btn ms-btn-sm ${selectedProvider.enabled ? 'success' : ''}`}
-                      onClick={() =>
-                        updateProvider(selectedProvider.id, (prev) => ({ ...prev, enabled: !prev.enabled }))
-                      }
-                    >
-                      {selectedProvider.enabled ? 'Enabled' : 'Disabled'}
-                    </button>
+                  <div className="flex items-center gap-2">
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <Switch
+                        checked={selectedProvider.enabled}
+                        onCheckedChange={(checked) =>
+                          updateProvider(selectedProvider.id, (prev) => ({ ...prev, enabled: checked }))
+                        }
+                        aria-label={`Toggle ${selectedProvider.label}`}
+                      />
+                      <span className={selectedProvider.enabled ? 'text-emerald-400 font-medium' : ''}>
+                        {selectedProvider.enabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </label>
                     {providers.length > 1 && (
-                      <button
-                        className="ms-btn ms-btn-sm danger"
+                      <Button
+                        variant="destructive"
+                        size="iconXs"
                         onClick={() => handleDeleteProvider(selectedProvider.id)}
                         title="Remove LLM key profile"
+                        aria-label="Remove LLM key profile"
                       >
-                        <Trash2 size={12} />
-                      </button>
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
                     )}
                   </div>
                 </div>
+              </CardHeader>
 
-                <div className="ms-grid-2">
-                  <div className="ms-field">
-                    <label>Key Profile Label</label>
-                    <input
-                      className="ms-input"
+              <CardContent className="gap-2.5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <Label>Key Profile Label</Label>
+                    <Input
                       value={selectedProvider.label}
                       onChange={(e) =>
                         updateProvider(selectedProvider.id, (prev) => ({ ...prev, label: e.target.value }))
                       }
                     />
                   </div>
-                  <div className="ms-field">
-                    <label>
+                  <div className="flex flex-col gap-1">
+                    <Label className="flex items-center justify-between">
                       <span>Base URL</span>
                       <a
                         href={selectedMeta.docsUrl}
                         target="_blank"
                         rel="noreferrer"
-                        style={{ color: '#38bdf8', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                        className="inline-flex items-center gap-1 text-[10.5px] text-sky-400 hover:underline"
                       >
-                        Docs <ExternalLink size={10} />
+                        Docs <ExternalLink className="h-2.5 w-2.5" />
                       </a>
-                    </label>
-                    <input
-                      className="ms-input"
+                    </Label>
+                    <Input
                       value={selectedProvider.baseUrl}
                       onChange={(e) =>
                         updateProvider(selectedProvider.id, (prev) => ({ ...prev, baseUrl: e.target.value }))
@@ -354,14 +382,11 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   </div>
                 </div>
 
-                <div className="ms-grid-2">
-                  <div className="ms-field">
-                    <label>
-                      <span>API Key {selectedMeta.requiresApiKey ? '*' : '(Optional)'}</span>
-                    </label>
-                    <div style={{ display: 'flex', gap: 5 }}>
-                      <input
-                        className="ms-input"
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <Label>API Key {selectedMeta.requiresApiKey ? '*' : '(Optional)'}</Label>
+                    <div className="flex items-center gap-1">
+                      <Input
                         type={showKeySecret[selectedProvider.id] ? 'text' : 'password'}
                         placeholder={selectedMeta.apiKeyPlaceholder}
                         value={selectedProvider.apiKey}
@@ -374,9 +399,11 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                           }));
                         }}
                       />
-                      <button
+                      <Button
                         type="button"
-                        className="ms-btn ms-btn-sm"
+                        variant="outline"
+                        size="icon"
+                        className="shrink-0"
                         onClick={() =>
                           setShowKeySecret((prev) => ({
                             ...prev,
@@ -384,17 +411,21 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                           }))
                         }
                         title="Toggle visibility"
+                        aria-label="Toggle API key visibility"
                       >
-                        {showKeySecret[selectedProvider.id] ? <EyeOff size={12} /> : <Eye size={12} />}
-                      </button>
+                        {showKeySecret[selectedProvider.id] ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
                     </div>
                   </div>
 
-                  <div className="ms-field">
-                    <label>Default Model</label>
+                  <div className="flex flex-col gap-1">
+                    <Label>Default Model</Label>
                     {selectedModels.length > 0 ? (
-                      <select
-                        className="ms-select"
+                      <NativeSelect
                         value={selectedProvider.defaultModel}
                         onChange={(e) =>
                           updateProvider(selectedProvider.id, (prev) => ({
@@ -408,10 +439,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                             {m.displayName} (${m.pricing.inputPer1MUsd}/${m.pricing.outputPer1MUsd} per 1M)
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     ) : (
-                      <input
-                        className="ms-input"
+                      <Input
                         value={selectedProvider.defaultModel}
                         onChange={(e) =>
                           updateProvider(selectedProvider.id, (prev) => ({
@@ -425,10 +455,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 </div>
 
                 {selectedProvider.providerId === 'custom_openai' && (
-                  <div className="ms-field">
-                    <label>Custom Model ID Override (Ollama / vLLM / LiteLLM)</label>
-                    <input
-                      className="ms-input"
+                  <div className="flex flex-col gap-1">
+                    <Label>Custom Model ID Override (Ollama / vLLM / LiteLLM)</Label>
+                    <Input
                       value={selectedProvider.defaultModel}
                       placeholder="e.g. qwen2.5:14b or meta-llama/Llama-3.3-70B-Instruct"
                       onChange={(e) =>
@@ -443,26 +472,16 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
 
                 {/* Model Pricing & Capabilities Card */}
                 {activeModelSpec && (
-                  <div
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      background: '#0a101f',
-                      border: '1px solid #202d4a',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 5
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
-                      <span style={{ fontWeight: 600, fontSize: 11.5 }}>{activeModelSpec.displayName}</span>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <span className="ms-badge cyan">{(activeModelSpec.contextWindow / 1000).toFixed(0)}k ctx</span>
-                        {activeModelSpec.supportsTools && <span className="ms-badge green">Tools</span>}
-                        {activeModelSpec.supportsVision && <span className="ms-badge purple">Vision</span>}
+                  <div className="flex flex-col gap-1.5 rounded-md border border-border/80 bg-background/70 px-2.5 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[11.5px] font-semibold text-foreground">{activeModelSpec.displayName}</span>
+                      <div className="flex flex-wrap gap-1">
+                        <Badge variant="info">{(activeModelSpec.contextWindow / 1000).toFixed(0)}k ctx</Badge>
+                        {activeModelSpec.supportsTools && <Badge variant="success">Tools</Badge>}
+                        {activeModelSpec.supportsVision && <Badge variant="purple">Vision</Badge>}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: '#94a3b8' }}>
+                    <div className="flex flex-wrap gap-3 text-[10.5px] text-muted-foreground tabular-nums">
                       <span>In: ${activeModelSpec.pricing.inputPer1MUsd}/1M</span>
                       <span>Out: ${activeModelSpec.pricing.outputPer1MUsd}/1M</span>
                       <span>Cache Read: ${activeModelSpec.pricing.cacheReadPer1MUsd}/1M</span>
@@ -471,70 +490,70 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   </div>
                 )}
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    className="ms-btn primary ms-btn-sm"
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="default"
+                    size="xs"
                     disabled={testingId === selectedProvider.id}
                     onClick={() => void handleTestConnection(selectedProvider)}
                   >
                     {testingId === selectedProvider.id ? (
                       <>
-                        <Loader2 size={12} className="spin" /> Testing…
+                        <Loader2 className="h-3 w-3 animate-spin" /> Testing…
                       </>
                     ) : (
                       'Test Connection'
                     )}
-                  </button>
+                  </Button>
                   {testResults[selectedProvider.id] && (
-                    <span
-                      className={`ms-badge ${testResults[selectedProvider.id].ok ? 'green' : 'amber'}`}
-                      style={{ fontSize: 11 }}
+                    <Badge
+                      variant={testResults[selectedProvider.id].ok ? 'success' : 'warning'}
+                      className="max-w-full whitespace-normal py-0.5 text-[10.5px]"
                     >
                       {testResults[selectedProvider.id].ok ? (
-                        <CheckCircle2 size={11} style={{ marginRight: 4 }} />
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
                       ) : (
-                        <XCircle size={11} style={{ marginRight: 4 }} />
+                        <XCircle className="h-3 w-3 shrink-0" />
                       )}
-                      {testResults[selectedProvider.id].message}
-                    </span>
+                      <span>{testResults[selectedProvider.id].message}</span>
+                    </Badge>
                   )}
                 </div>
-              </div>
-            </div>
+              </CardContent>
+            </Card>
           )}
         </div>
-      )}
+      </TabsContent>
 
       {/* ================= SUB-TAB 2: THRESHOLDS & CAPS ================= */}
-      {subTab === 'thresholds' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* Global Caps */}
-          <div className="ms-section">
-            <div className="ms-section-title">
-              <span>Global Pre-Call Token & USD Thresholds</span>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', color: '#e2e8f0' }}>
-                <input
-                  type="checkbox"
+      <TabsContent value="thresholds" className="mt-0 flex flex-col gap-2.5">
+        {/* Global Caps */}
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <span>Global Pre-Call Token &amp; USD Thresholds</span>
+              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium normal-case tracking-normal text-foreground">
+                <Switch
                   checked={thresholdPolicy.enabled}
-                  onChange={(e) =>
-                    onChangeThresholdPolicy({ ...thresholdPolicy, enabled: e.target.checked })
+                  onCheckedChange={(checked) =>
+                    onChangeThresholdPolicy({ ...thresholdPolicy, enabled: checked })
                   }
                 />
                 <span>Enforce Before Every Call</span>
               </label>
-            </div>
-
-            <div className="ms-grid-2">
-              <div className="ms-field">
-                <label>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <Label className="flex items-center justify-between gap-2">
                   <span>Global Daily USD Cap</span>
-                  <span>
+                  <span className="text-[10.5px] tabular-nums text-muted-foreground">
                     ${summary.dailyCostUsd.toFixed(4)} / ${thresholdPolicy.globalDailyUsdCap.toFixed(2)} (
                     {formatPct(summary.dailyCostUsd, thresholdPolicy.globalDailyUsdCap)}%)
                   </span>
-                </label>
-                <input
-                  className="ms-input"
+                </Label>
+                <Input
                   type="number"
                   min={0}
                   step={0.5}
@@ -548,16 +567,15 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 />
               </div>
 
-              <div className="ms-field">
-                <label>
+              <div className="flex flex-col gap-1">
+                <Label className="flex items-center justify-between gap-2">
                   <span>Global Monthly USD Cap</span>
-                  <span>
+                  <span className="text-[10.5px] tabular-nums text-muted-foreground">
                     ${summary.monthlyCostUsd.toFixed(4)} / ${thresholdPolicy.globalMonthlyUsdCap.toFixed(2)} (
                     {formatPct(summary.monthlyCostUsd, thresholdPolicy.globalMonthlyUsdCap)}%)
                   </span>
-                </label>
-                <input
-                  className="ms-input"
+                </Label>
+                <Input
                   type="number"
                   min={0}
                   step={1}
@@ -571,15 +589,14 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 />
               </div>
 
-              <div className="ms-field">
-                <label>
+              <div className="flex flex-col gap-1">
+                <Label className="flex items-center justify-between gap-2">
                   <span>Global Daily Token Cap</span>
-                  <span>
+                  <span className="text-[10.5px] tabular-nums text-muted-foreground">
                     {summary.dailyTokens.toLocaleString()} / {thresholdPolicy.globalDailyTokenCap.toLocaleString()}
                   </span>
-                </label>
-                <input
-                  className="ms-input"
+                </Label>
+                <Input
                   type="number"
                   min={0}
                   step={50000}
@@ -593,15 +610,14 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 />
               </div>
 
-              <div className="ms-field">
-                <label>
+              <div className="flex flex-col gap-1">
+                <Label className="flex items-center justify-between gap-2">
                   <span>Global Monthly Token Cap</span>
-                  <span>
+                  <span className="text-[10.5px] tabular-nums text-muted-foreground">
                     {summary.monthlyTokens.toLocaleString()} / {thresholdPolicy.globalMonthlyTokenCap.toLocaleString()}
                   </span>
-                </label>
-                <input
-                  className="ms-input"
+                </Label>
+                <Input
                   type="number"
                   min={0}
                   step={250000}
@@ -615,35 +631,33 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 />
               </div>
             </div>
-          </div>
+          </CardContent>
+        </Card>
 
-          {/* Per-API-Key Thresholds */}
-          <div className="ms-section">
-            <div className="ms-section-title">
+        {/* Per-API-Key Thresholds */}
+        <Card>
+          <CardHeader>
+            <CardTitle>
               <span>Per-API-Key Threshold Caps</span>
-              <span className="ms-badge cyan">Optional overrides</span>
-            </div>
-
-            <div className="ms-field">
-              <label>Target API Key Profile</label>
-              <select
-                className="ms-select"
-                value={keyCapTarget}
-                onChange={(e) => setSelectedCapKeyId(e.target.value)}
-              >
+              <Badge variant="info">Optional overrides</Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="gap-2">
+            <div className="flex flex-col gap-1">
+              <Label>Target API Key Profile</Label>
+              <NativeSelect value={keyCapTarget} onChange={(e) => setSelectedCapKeyId(e.target.value)}>
                 {providers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label} ({LLM_PROVIDER_META[p.providerId].name})
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
 
-            <div className="ms-grid-2">
-              <div className="ms-field">
-                <label>Key Daily USD Cap (blank = inherit global)</label>
-                <input
-                  className="ms-input"
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <Label>Key Daily USD Cap (blank = inherit global)</Label>
+                <Input
                   type="number"
                   min={0}
                   step={0.25}
@@ -652,10 +666,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   onChange={(e) => updateKeyCap(keyCapTarget, { maxDailyUsd: parseOptionalCap(e.target.value) })}
                 />
               </div>
-              <div className="ms-field">
-                <label>Key Monthly USD Cap</label>
-                <input
-                  className="ms-input"
+              <div className="flex flex-col gap-1">
+                <Label>Key Monthly USD Cap</Label>
+                <Input
                   type="number"
                   min={0}
                   step={1}
@@ -664,10 +677,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   onChange={(e) => updateKeyCap(keyCapTarget, { maxMonthlyUsd: parseOptionalCap(e.target.value) })}
                 />
               </div>
-              <div className="ms-field">
-                <label>Key Daily Token Cap</label>
-                <input
-                  className="ms-input"
+              <div className="flex flex-col gap-1">
+                <Label>Key Daily Token Cap</Label>
+                <Input
                   type="number"
                   min={0}
                   step={25000}
@@ -676,10 +688,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   onChange={(e) => updateKeyCap(keyCapTarget, { maxDailyTokens: parseOptionalCap(e.target.value) })}
                 />
               </div>
-              <div className="ms-field">
-                <label>Key Monthly Token Cap</label>
-                <input
-                  className="ms-input"
+              <div className="flex flex-col gap-1">
+                <Label>Key Monthly Token Cap</Label>
+                <Input
                   type="number"
                   min={0}
                   step={100000}
@@ -689,19 +700,21 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 />
               </div>
             </div>
-          </div>
+          </CardContent>
+        </Card>
 
-          {/* Per-Model Thresholds */}
-          <div className="ms-section">
-            <div className="ms-section-title">
+        {/* Per-Model Thresholds */}
+        <Card>
+          <CardHeader>
+            <CardTitle>
               <span>Per-Model Threshold Caps</span>
-              <span className="ms-badge purple">Protect expensive models (e.g. Opus 4)</span>
-            </div>
-
-            <div className="ms-field">
-              <label>Target Model</label>
-              <select
-                className="ms-select"
+              <Badge variant="purple">Protect expensive models (e.g. Opus 4)</Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="gap-2">
+            <div className="flex flex-col gap-1">
+              <Label>Target Model</Label>
+              <NativeSelect
                 value={selectedCapModelId}
                 onChange={(e) => setSelectedCapModelId(e.target.value)}
               >
@@ -710,26 +723,26 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                     {m.displayName} ({m.id})
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
 
-            <div className="ms-grid-2">
-              <div className="ms-field">
-                <label>Model Daily USD Cap</label>
-                <input
-                  className="ms-input"
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <Label>Model Daily USD Cap</Label>
+                <Input
                   type="number"
                   min={0}
                   step={0.25}
                   placeholder="No per-model cap"
                   value={currentModelCap.maxDailyUsd ?? ''}
-                  onChange={(e) => updateModelCap(selectedCapModelId, { maxDailyUsd: parseOptionalCap(e.target.value) })}
+                  onChange={(e) =>
+                    updateModelCap(selectedCapModelId, { maxDailyUsd: parseOptionalCap(e.target.value) })
+                  }
                 />
               </div>
-              <div className="ms-field">
-                <label>Model Monthly USD Cap</label>
-                <input
-                  className="ms-input"
+              <div className="flex flex-col gap-1">
+                <Label>Model Monthly USD Cap</Label>
+                <Input
                   type="number"
                   min={0}
                   step={1}
@@ -740,10 +753,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   }
                 />
               </div>
-              <div className="ms-field">
-                <label>Model Daily Token Cap</label>
-                <input
-                  className="ms-input"
+              <div className="flex flex-col gap-1">
+                <Label>Model Daily Token Cap</Label>
+                <Input
                   type="number"
                   min={0}
                   step={25000}
@@ -754,10 +766,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   }
                 />
               </div>
-              <div className="ms-field">
-                <label>Model Monthly Token Cap</label>
-                <input
-                  className="ms-input"
+              <div className="flex flex-col gap-1">
+                <Label>Model Monthly Token Cap</Label>
+                <Input
                   type="number"
                   min={0}
                   step={100000}
@@ -769,90 +780,95 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 />
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </CardContent>
+        </Card>
+      </TabsContent>
 
       {/* ================= SUB-TAB 3: LIVE TOKEN USAGE LOG ================= */}
-      {subTab === 'usage' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {/* KPI Summary Grid */}
-          <div className="ms-grid-3">
-            <div className="ms-section" style={{ gap: 2 }}>
-              <span style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Total Calls</span>
-              <span style={{ fontSize: 16, fontWeight: 700 }}>{summary.totalCalls}</span>
-              <span style={{ fontSize: 10.5, color: '#94a3b8' }}>
-                {summary.blockedCalls} blocked · {summary.errorCalls} err
-              </span>
+      <TabsContent value="usage" className="mt-0 flex flex-col gap-2.5">
+        {/* KPI Summary Grid */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Card className="p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Total Calls</div>
+            <div className="mt-0.5 text-base font-bold tabular-nums text-foreground">{summary.totalCalls}</div>
+            <div className="text-[10.5px] text-muted-foreground">
+              {summary.blockedCalls} blocked &middot; {summary.errorCalls} err
             </div>
-            <div className="ms-section" style={{ gap: 2 }}>
-              <span style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Tokens (In / Out / Cache)</span>
-              <span style={{ fontSize: 16, fontWeight: 700 }}>{summary.totalTokens.toLocaleString()}</span>
-              <span style={{ fontSize: 10.5, color: '#94a3b8' }}>
-                {summary.tokensIn.toLocaleString()} in · {summary.tokensOut.toLocaleString()} out ·{' '}
-                {(summary.cacheReadTokens + summary.cacheWriteTokens).toLocaleString()} cache
-              </span>
-            </div>
-            <div className="ms-section" style={{ gap: 2 }}>
-              <span style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Estimated Spend</span>
-              <span style={{ fontSize: 16, fontWeight: 700, color: '#6ee7b7' }}>
-                <Coins size={13} style={{ verticalAlign: -2, marginRight: 4 }} />${summary.totalCostUsd.toFixed(5)}
-              </span>
-              <span style={{ fontSize: 10.5, color: '#94a3b8' }}>
-                Day: ${summary.dailyCostUsd.toFixed(4)} · Mo: ${summary.monthlyCostUsd.toFixed(4)}
-              </span>
-            </div>
-          </div>
+          </Card>
 
-          {/* Role Breakdown */}
-          <div className="ms-section">
-            <div className="ms-section-title">
-              <span>Breakdown by Agent Role</span>
-              <div style={{ display: 'flex', gap: 5 }}>
-                <button className="ms-btn ms-btn-sm" onClick={handleExportLogJson}>
-                  <Download size={11} /> Export JSON
-                </button>
-                <button className="ms-btn ms-btn-sm danger" onClick={() => ledger.clear()}>
-                  <Trash2 size={11} /> Clear
-                </button>
-              </div>
+          <Card className="p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Tokens (In / Out / Cache)
             </div>
-            <div className="ms-grid-3">
+            <div className="mt-0.5 text-base font-bold tabular-nums text-foreground">
+              {summary.totalTokens.toLocaleString()}
+            </div>
+            <div className="text-[10.5px] text-muted-foreground">
+              {summary.tokensIn.toLocaleString()} in &middot; {summary.tokensOut.toLocaleString()} out &middot;{' '}
+              {(summary.cacheReadTokens + summary.cacheWriteTokens).toLocaleString()} cache
+            </div>
+          </Card>
+
+          <Card className="p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Estimated Spend
+            </div>
+            <div className="mt-0.5 flex items-center gap-1 text-base font-bold tabular-nums text-emerald-400">
+              <Coins className="h-3.5 w-3.5 shrink-0" />
+              <span>${summary.totalCostUsd.toFixed(5)}</span>
+            </div>
+            <div className="text-[10.5px] text-muted-foreground tabular-nums">
+              Day: ${summary.dailyCostUsd.toFixed(4)} &middot; Mo: ${summary.monthlyCostUsd.toFixed(4)}
+            </div>
+          </Card>
+        </div>
+
+        {/* Role Breakdown */}
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <span>Breakdown by Agent Role</span>
+              <div className="flex items-center gap-1.5">
+                <Button size="xs" variant="outline" onClick={handleExportLogJson}>
+                  <Download className="h-3 w-3" /> Export JSON
+                </Button>
+                <Button size="xs" variant="destructive" onClick={() => ledger.clear()}>
+                  <Trash2 className="h-3 w-3" /> Clear
+                </Button>
+              </div>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(['generator', 'critic', 'assistant'] as LlmAgentRole[]).map((role) => {
                 const b = summary.byRole[role];
                 return (
                   <div
                     key={role}
-                    style={{
-                      padding: '7px 9px',
-                      borderRadius: 7,
-                      background: '#0a101f',
-                      border: '1px solid #202d4a'
-                    }}
+                    className="rounded-md border border-border/80 bg-background/70 px-2.5 py-2"
                   >
-                    <div style={{ fontWeight: 700, fontSize: 11, textTransform: 'uppercase', color: '#7dd3fc' }}>
-                      {role}
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-sky-400">{role}</div>
+                    <div className="mt-0.5 text-xs font-semibold tabular-nums text-foreground">
+                      {b.calls} calls &middot; ${b.estimatedCostUsd.toFixed(5)}
                     </div>
-                    <div style={{ fontSize: 12, fontWeight: 600, marginTop: 2 }}>
-                      {b.calls} calls · ${b.estimatedCostUsd.toFixed(5)}
-                    </div>
-                    <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                    <div className="text-[10.5px] tabular-nums text-muted-foreground">
                       {b.totalTokens.toLocaleString()} tok
                     </div>
                   </div>
                 );
               })}
             </div>
-          </div>
+          </CardContent>
+        </Card>
 
-          {/* Filterable Live Log Table */}
-          <div className="ms-section">
-            <div className="ms-section-title">
+        {/* Filterable Live Log Table */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex-wrap gap-2">
               <span>Live LLM Call Ledger</span>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <select
-                  className="ms-select"
-                  style={{ width: 'auto', padding: '3px 6px', fontSize: 11 }}
+              <div className="flex items-center gap-1.5">
+                <NativeSelect
+                  className="h-6 w-auto px-2 py-0 text-[11px]"
                   value={roleFilter}
                   onChange={(e) => setRoleFilter(e.target.value as '' | LlmAgentRole)}
                 >
@@ -860,10 +876,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   <option value="generator">Generator</option>
                   <option value="critic">Critic</option>
                   <option value="assistant">Assistant</option>
-                </select>
-                <select
-                  className="ms-select"
-                  style={{ width: 'auto', padding: '3px 6px', fontSize: 11 }}
+                </NativeSelect>
+                <NativeSelect
+                  className="h-6 w-auto px-2 py-0 text-[11px]"
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value as '' | LlmProviderId)}
                 >
@@ -873,61 +888,66 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                       {LLM_PROVIDER_META[pid].name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
-            </div>
-
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
             {records.length === 0 ? (
-              <div style={{ padding: '16px 8px', textAlign: 'center', color: '#64748b', fontSize: 12 }}>
+              <div className="py-5 text-center text-xs text-muted-foreground">
                 No live LLM calls logged yet. Offline deterministic critique rounds consume 0 tokens ($0.00).
               </div>
             ) : (
-              <div style={{ overflowX: 'auto', maxHeight: 280 }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
-                  <thead>
-                    <tr style={{ textAlign: 'left', color: '#94a3b8', borderBottom: '1px solid #202d4a' }}>
-                      <th style={{ padding: '5px 6px' }}>Time</th>
-                      <th style={{ padding: '5px 6px' }}>Role</th>
-                      <th style={{ padding: '5px 6px' }}>Provider / Key</th>
-                      <th style={{ padding: '5px 6px' }}>Model</th>
-                      <th style={{ padding: '5px 6px', textAlign: 'right' }}>In / Out</th>
-                      <th style={{ padding: '5px 6px', textAlign: 'right' }}>Cache R/W</th>
-                      <th style={{ padding: '5px 6px', textAlign: 'right' }}>Cost</th>
-                      <th style={{ padding: '5px 6px', textAlign: 'right' }}>Status</th>
+              <div className="max-h-[280px] overflow-auto rounded-md border border-border/70">
+                <table className="w-full border-collapse text-[11px]">
+                  <thead className="sticky top-0 bg-muted/90 backdrop-blur-xs">
+                    <tr className="border-b border-border/80 text-left text-[10.5px] text-muted-foreground">
+                      <th className="px-2 py-1.5 font-medium">Time</th>
+                      <th className="px-2 py-1.5 font-medium">Role</th>
+                      <th className="px-2 py-1.5 font-medium">Provider / Key</th>
+                      <th className="px-2 py-1.5 font-medium">Model</th>
+                      <th className="px-2 py-1.5 text-right font-medium">In / Out</th>
+                      <th className="px-2 py-1.5 text-right font-medium">Cache R/W</th>
+                      <th className="px-2 py-1.5 text-right font-medium">Cost</th>
+                      <th className="px-2 py-1.5 text-right font-medium">Status</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="divide-y divide-border/50">
                     {records.map((r) => (
-                      <tr key={r.id} style={{ borderBottom: '1px solid rgba(32,45,74,0.55)' }}>
-                        <td style={{ padding: '5px 6px', color: '#94a3b8', whiteSpace: 'nowrap' }}>
+                      <tr key={r.id} className="hover:bg-accent/30">
+                        <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[10.5px] text-muted-foreground">
                           {r.timestamp.slice(11, 19)}
                         </td>
-                        <td style={{ padding: '5px 6px' }}>
-                          <span className="ms-badge purple">{r.role}</span>
+                        <td className="px-2 py-1.5">
+                          <Badge variant="purple">{r.role}</Badge>
                         </td>
-                        <td style={{ padding: '5px 6px' }}>
-                          <div>{r.apiKeyLabel}</div>
-                          <div style={{ fontSize: 10, color: '#64748b' }}>{r.providerId}</div>
+                        <td className="px-2 py-1.5">
+                          <div className="font-medium text-foreground">{r.apiKeyLabel}</div>
+                          <div className="text-[10px] text-muted-foreground">{r.providerId}</div>
                         </td>
-                        <td style={{ padding: '5px 6px', fontFamily: 'monospace', fontSize: 10.5 }}>{r.model}</td>
-                        <td style={{ padding: '5px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                        <td className="px-2 py-1.5 font-mono text-[10.5px] text-foreground/90">{r.model}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">
                           {r.tokensIn.toLocaleString()} / {r.tokensOut.toLocaleString()}
                         </td>
-                        <td style={{ padding: '5px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#94a3b8' }}>
+                        <td className="px-2 py-1.5 text-right tabular-nums text-muted-foreground">
                           {r.cacheReadTokens.toLocaleString()} / {r.cacheWriteTokens.toLocaleString()}
                         </td>
-                        <td style={{ padding: '5px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#6ee7b7' }}>
+                        <td className="px-2 py-1.5 text-right font-medium tabular-nums text-emerald-400">
                           ${r.estimatedCostUsd.toFixed(5)}
                         </td>
-                        <td style={{ padding: '5px 6px', textAlign: 'right' }}>
-                          <span
-                            className={`ms-badge ${
-                              r.status === 'ok' ? 'green' : r.status === 'blocked_threshold' ? 'amber' : ''
-                            }`}
+                        <td className="px-2 py-1.5 text-right">
+                          <Badge
+                            variant={
+                              r.status === 'ok'
+                                ? 'success'
+                                : r.status === 'blocked_threshold'
+                                  ? 'warning'
+                                  : 'destructive'
+                            }
                             title={r.errorMessage}
                           >
                             {r.status === 'ok' ? `${r.latencyMs}ms` : r.status}
-                          </span>
+                          </Badge>
                         </td>
                       </tr>
                     ))}
@@ -935,9 +955,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                 </table>
               </div>
             )}
-          </div>
-        </div>
-      )}
-    </div>
+          </CardContent>
+        </Card>
+      </TabsContent>
+    </Tabs>
   );
 };

@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Command, Search, X } from 'lucide-react';
+import { Command, Search } from 'lucide-react';
+import {
+  Badge,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 export interface CommandItem {
   id: string;
@@ -24,7 +32,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, i
     if (open) {
       setQuery('');
       setSelectedIdx(0);
-      setTimeout(() => inputRef.current?.focus(), 20);
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+      return () => window.clearTimeout(timer);
     }
   }, [open]);
 
@@ -36,14 +45,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, i
       .slice(0, 20);
   }, [items, query]);
 
-  if (!open) return null;
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       onClose();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIdx((i) => Math.min(filtered.length - 1, i + 1));
+      setSelectedIdx((i) => Math.min(Math.max(0, filtered.length - 1), i + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setSelectedIdx((i) => Math.max(0, i - 1));
@@ -55,17 +62,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, i
   };
 
   return (
-    <div className="ms-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="Studio Command Palette">
-      <div
-        className="ms-cmd-modal"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <DialogContent
+        aria-label="Studio Command Palette"
         onKeyDown={handleKeyDown}
+        className="max-w-lg w-[min(512px,94vw)] gap-0 p-0 overflow-hidden bg-card border-border"
       >
-        <div className="ms-cmd-search">
-          <Search size={15} color="#38bdf8" />
+        <DialogTitle className="sr-only">Studio Command Palette</DialogTitle>
+        <DialogDescription className="sr-only">
+          Search and execute studio commands, assets, styles, clips, and providers.
+        </DialogDescription>
+
+        <div className="flex items-center gap-2 border-b border-border/80 px-3 py-2.5 pr-12">
+          <Search className="h-3.5 w-3.5 shrink-0 text-sky-400" />
           <input
             ref={inputRef}
-            className="ms-cmd-input"
+            type="text"
+            className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             placeholder="Jump to any asset, gear loadout, style, clip, Stride Course, Multi-View, or provider..."
             value={query}
             onChange={(e) => {
@@ -73,37 +91,57 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, i
               setSelectedIdx(0);
             }}
           />
-          <button className="ms-btn ms-btn-sm" onClick={onClose} aria-label="Close Command Palette">
-            <X size={13} />
-          </button>
         </div>
 
-        <div className="ms-cmd-list">
+        <div className="flex max-h-[340px] flex-col gap-0.5 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
-            <div style={{ padding: 16, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
+            <div className="py-6 text-center text-xs text-muted-foreground">
               No matching studio commands.
             </div>
           ) : (
-            filtered.map((item, idx) => (
-              <button
-                key={item.id}
-                className={`ms-cmd-item ${idx === selectedIdx ? 'selected' : ''}`}
-                onMouseEnter={() => setSelectedIdx(idx)}
-                onClick={() => {
-                  item.run();
-                  onClose();
-                }}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <Command size={12} color="#38bdf8" />
-                  <span>{item.label}</span>
-                </span>
-                <span className="ms-badge">{item.category}</span>
-              </button>
-            ))
+            filtered.map((item, idx) => {
+              const selected = idx === selectedIdx;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={cn(
+                    'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors',
+                    selected
+                      ? 'bg-accent text-accent-foreground'
+                      : 'text-foreground/90 hover:bg-accent/60'
+                  )}
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onClick={() => {
+                    item.run();
+                    onClose();
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Command
+                      className={cn(
+                        'h-3 w-3 shrink-0',
+                        selected ? 'text-sky-400' : 'text-muted-foreground'
+                      )}
+                    />
+                    <span className="truncate font-medium">{item.label}</span>
+                  </span>
+                  <Badge variant={selected ? 'info' : 'secondary'} className="shrink-0">
+                    {item.category}
+                  </Badge>
+                </button>
+              );
+            })
           )}
         </div>
-      </div>
-    </div>
+
+        <div className="flex items-center justify-between border-t border-border/70 bg-muted/40 px-3 py-1.5 text-[10px] text-muted-foreground">
+          <span>↑↓ navigate &middot; ↵ select &middot; esc close</span>
+          <span>
+            {filtered.length} {filtered.length === 1 ? 'command' : 'commands'}
+          </span>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 };
