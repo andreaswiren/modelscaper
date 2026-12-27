@@ -1,0 +1,56 @@
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: studio
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      PUBLIC_URL: ${PUBLIC_URL:-https://modelscaper.lab60.andreaswiren.se}
+      GENERATED_DIR: /data/generated
+      MCP_UPSTREAM_URL: http://mcp:3001
+      TRIPO3D_API_KEY: ${TRIPO3D_API_KEY:-}
+      TRIPO3D_BASE_URL: ${TRIPO3D_BASE_URL:-https://openapi.tripo3d.ai/v3}
+    volumes:
+      - modelscaper_generated:/data/generated
+    depends_on:
+      mcp:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: mcp
+    restart: unless-stopped
+    expose:
+      - "3001"
+    environment:
+      NODE_ENV: production
+      MCP_TRANSPORT: http
+      MCP_PORT: "3001"
+      PUBLIC_URL: ${PUBLIC_URL:-https://modelscaper.lab60.andreaswiren.se}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  modelscaper_generated:

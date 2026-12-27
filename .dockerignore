@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+.env.*
+.venv-gnm
+vendor
+node_modules
+**/node_modules
+**/dist
+apps/artifact/public/generated
+docs/screenshots
+*.log
+.DS_Store

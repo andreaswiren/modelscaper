@@ -42,13 +42,24 @@ Inspect any character simultaneously in an interactive **Orbit** viewport plus s
 
 ---
 
-## Quick Start
+## Live Deployment & Quick Start
 
-### Prerequisites
+- **Production URL**: https://modelscaper.lab60.andreaswiren.se
+- **Agent Guide (`llms.txt`)**: https://modelscaper.lab60.andreaswiren.se/llms.txt
+- **MCP HTTP Endpoint**: `https://modelscaper.lab60.andreaswiren.se/mcp` (`POST` JSON-RPC 2.0)
+
+### Run with Docker Compose (Production / Dokploy)
+```bash
+docker compose up -d --build
+```
+`docker-compose.yml` builds and runs two services:
+- **`studio`** (`:3000`): ModelScaper Studio static bundle + Tripo3D/GNM/AI proxy + `/llms.txt` + `/mcp` reverse proxy + persistent `modelscaper_generated` volume.
+- **`mcp`** (`:3001`): 33-tool MCP HTTP JSON-RPC 2.0 server (`POST /mcp`, `GET /tools`, `GET /health`, `GET /llms.txt`).
+
+### Local Development
 - **Node.js 22+** and **pnpm 10+** (`pnpm --version`)
 - Optional for local **Google GNM** mesh synthesis: Python 3.12 (`uv` or `venv`)
 
-### Install & Run Studio
 ```bash
 pnpm install
 pnpm --filter @modelscaper/artifact dev
