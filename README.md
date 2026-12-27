@@ -8,12 +8,17 @@
 
 ## Highlights & Visual Showcase
 
-### 1. Quad 4-View Inspection & 10-Slot Modular Gear Paper-Doll
+### 1. Tripo3D v3 Rigged Base Humans (Male & Female) + Quad 4-View
+Generate and auto-rig realistic anatomical **Male** (no hair, briefs) and **Female** (no hair, sports bra & briefs) 66-bone Mixamo base humans via Tripo3D v3 (`27k` tris, `1` draw call, `~1 MB` GPU memory) with automatic `+Z` forward alignment, adaptive bind-pose arm relaxation, and live synchronized **Orbit + Front + Side + Back** inspection — ready to equip armor, clothes, backpacks, and weapons.
+
+![Tripo3D Female Base Human (66-Bone Mixamo Rig) in Quad 4-View](docs/screenshots/tripo-base-human-4view.png)
+
+### 2. Quad 4-View Inspection & 10-Slot Modular Gear Paper-Doll
 Inspect any character simultaneously in an interactive **Orbit** viewport plus synchronized **Front**, **Side**, and **Back** views, and equip 10 modular gear slots (**Headgear, Shoulders, Torso/Armor, Backpack, Gloves, Belt, Legs/Pants, Shoes/Boots, Main Weapon, Off-Hand**) across 8 standard game kits — works identically on both local procedural rigs and external AI-generated Mixamo/GNM GLBs.
 
 ![Quad 4-View Multi-Viewport & 10-Slot Equipment Paper-Doll](docs/screenshots/studio-quad-gear.png)
 
-### 2. QuickPlay 2.5D Side-Scroller (Mario Jump Physics), 3D→2D Pixel Converter & AI Critique Harness
+### 3. QuickPlay 2.5D Side-Scroller (Mario Jump Physics), 3D→2D Pixel Converter & AI Critique Harness
 - **QuickPlay 2.5D Side-Scroller Platformer & Side-Shooter (`2D Run`)**: Playtest any rigged character from the side with **coyote time (120 ms)**, **jump input buffering (150 ms)**, **smooth asymmetric gravity with apex hang-time**, **65 ms distributed variable-height jump cut**, **crouch backflip**, **sprint long-jump**, **mid-air ground-pound stomp**, **ceiling corner-correction**, warp-pipe sliding, moving Wonder platforms, bouncy spring pads, 19 coins, and energy-bolt shooting (`F`).
 - **3D → 2D Pixel Art Sprite Converter**: Convert any 3D model + animation into transparent retro pixel-art sprite sheets for **Platformer / Side-Scrollers** (Right & Left + Idle/Run/Jump/Attack rows), **Top-Down RPGs (Zelda / Final Fantasy 4-Dir)**, and **Isometric 8-Dir ARPGs** (`16–128px`, 6 palettes, 2×2 Bayer dither, crisp 1px dark outline, live animated preview, PNG Sheet + Godot/Unity/Phaser/RPG Maker Atlas JSON).
 - **AI Assistant Harness & Multi-Agent Critique Loops**: Run 1–4 rounds of **Generate → Critique → Refine** using independently routed Critique Agents (`Topology & QA`, `Art Direction`, `Game Rigging`) across **Anthropic, OpenAI, GitHub Copilot, OpenRouter**, or local OpenAI-compatible models — with a zero-key deterministic offline QA fallback.

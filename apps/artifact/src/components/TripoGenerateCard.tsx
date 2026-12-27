@@ -2,7 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CloudLightning, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 
 interface TripoGenerateCardProps {
-  onModelReady: (payload: { glbUrl: string; taskId: string; prompt: string; creditsConsumed?: number; rigged: boolean }) => void;
+  onModelReady: (payload: {
+    glbUrl: string;
+    taskId: string;
+    prompt: string;
+    creditsConsumed?: number;
+    rigged: boolean;
+    label?: string;
+    clearGear?: boolean;
+  }) => void;
   onStatusMessage: (msg: string) => void;
   onOpenSettings: () => void;
 }
@@ -14,6 +22,8 @@ interface ServerTripoStatus {
 }
 
 interface CachedTripoMeta {
+  id?: string;
+  label?: string;
   genTaskId: string;
   rigTaskId?: string | null;
   prompt: string;
@@ -23,6 +33,11 @@ interface CachedTripoMeta {
   creditsConsumedRig?: number | null;
 }
 
+interface CachedBaseHumansMeta {
+  male?: CachedTripoMeta | null;
+  female?: CachedTripoMeta | null;
+}
+
 export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
   onModelReady,
   onStatusMessage,
@@ -30,6 +45,7 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
 }) => {
   const [serverStatus, setServerStatus] = useState<ServerTripoStatus | null>(null);
   const [cachedHuman, setCachedHuman] = useState<CachedTripoMeta | null>(null);
+  const [cachedBases, setCachedBases] = useState<CachedBaseHumansMeta | null>(null);
   const [prompt, setPrompt] = useState(
     'Realistic athletic human explorer standing in neutral A-pose facing forward, wearing simple base tunic and pants so armor and gear can be equipped, game-ready PBR textures, clean topology'
   );
@@ -48,6 +64,15 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
       }
     } catch {
       setServerStatus({ configured: false, baseUrl: 'https://openapi.tripo3d.ai/v3', balance: null });
+    }
+    try {
+      const bRes = await fetch('/local-assets/tripo-base-humans-meta.json');
+      if (bRes.ok) {
+        const bMeta = (await bRes.json()) as CachedBaseHumansMeta;
+        setCachedBases(bMeta);
+      }
+    } catch {
+      // no cached base humans yet
     }
     try {
       const mRes = await fetch('/local-assets/tripo-human-meta.json');
@@ -201,9 +226,58 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
         )}
       </div>
 
+      {(cachedBases?.male || cachedBases?.female) && (
+        <div className="ms-grid-2">
+          {cachedBases.male && (
+            <button
+              className="ms-btn success ms-btn-sm"
+              onClick={() => {
+                const m = cachedBases.male!;
+                const url = m.riggedGlbUrl || m.meshGlbUrl || '';
+                if (!url) return;
+                onModelReady({
+                  glbUrl: url,
+                  taskId: m.rigTaskId || m.genTaskId,
+                  prompt: m.prompt,
+                  creditsConsumed: (m.creditsConsumedGen ?? 0) + (m.creditsConsumedRig ?? 0),
+                  rigged: Boolean(m.riggedGlbUrl),
+                  label: 'Tripo3D Male Base',
+                  clearGear: true
+                });
+              }}
+              title="Bald Male Base Human in Briefs (Mixamo Rigged GLB, ready for gear)"
+            >
+              <CheckCircle2 size={12} /> Male Base (Briefs)
+            </button>
+          )}
+          {cachedBases.female && (
+            <button
+              className="ms-btn success ms-btn-sm"
+              onClick={() => {
+                const f = cachedBases.female!;
+                const url = f.riggedGlbUrl || f.meshGlbUrl || '';
+                if (!url) return;
+                onModelReady({
+                  glbUrl: url,
+                  taskId: f.rigTaskId || f.genTaskId,
+                  prompt: f.prompt,
+                  creditsConsumed: (f.creditsConsumedGen ?? 0) + (f.creditsConsumedRig ?? 0),
+                  rigged: Boolean(f.riggedGlbUrl),
+                  label: 'Tripo3D Female Base',
+                  clearGear: true
+                });
+              }}
+              title="Bald Female Base Human in Bra & Briefs (Mixamo Rigged GLB, ready for gear)"
+            >
+              <CheckCircle2 size={12} /> Female Base (Bra)
+            </button>
+          )}
+        </div>
+      )}
+
       {cachedHuman && (
         <button
-          className="ms-btn success ms-btn-sm"
+          className="ms-btn ms-btn-sm"
           onClick={() => {
             const url = cachedHuman.riggedGlbUrl || cachedHuman.meshGlbUrl || '';
             if (!url) return;
@@ -212,11 +286,12 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
               taskId: cachedHuman.rigTaskId || cachedHuman.genTaskId,
               prompt: cachedHuman.prompt,
               creditsConsumed: (cachedHuman.creditsConsumedGen ?? 0) + (cachedHuman.creditsConsumedRig ?? 0),
-              rigged: Boolean(cachedHuman.riggedGlbUrl)
+              rigged: Boolean(cachedHuman.riggedGlbUrl),
+              label: 'Tripo3D Adventurer'
             });
           }}
         >
-          <CheckCircle2 size={13} /> Load Saved Tripo3D Human ({cachedHuman.riggedGlbUrl ? 'Rigged GLB' : 'PBR GLB'})
+          <CheckCircle2 size={13} /> Load Saved Explorer ({cachedHuman.riggedGlbUrl ? 'Rigged GLB' : 'PBR GLB'})
         </button>
       )}
 

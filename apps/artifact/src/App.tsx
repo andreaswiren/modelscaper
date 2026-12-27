@@ -1406,21 +1406,24 @@ export const App: React.FC = () => {
                         onStatusMessage={setStatusBanner}
                       />
                       <TripoGenerateCard
-                        onModelReady={({ glbUrl, taskId, prompt, creditsConsumed, rigged }) => {
+                        onModelReady={({ glbUrl, taskId, prompt, creditsConsumed, rigged, label, clearGear }) => {
+                          const unarmored = GEAR_LOADOUT_PRESETS.find((p) => p.id === 'unarmored');
+                          const displayLabel = label ?? (rigged ? 'Tripo3D Rigged Human' : 'Tripo3D Human');
                           commitSpecChange(
                             {
-                              name: rigged ? 'Tripo3D Rigged Human' : 'Tripo3D Human',
+                              name: displayLabel,
                               category: 'character_humanoid',
                               engine: 'provider',
                               providerId: 'tripo3d',
                               externalGlbUrl: glbUrl,
                               externalTaskId: taskId,
-                              externalPrompt: prompt
+                              externalPrompt: prompt,
+                              ...(clearGear && unarmored ? { gear: { ...spec.gear, ...unarmored.gear } } : {})
                             },
-                            `Loaded Tripo3D Human (${creditsConsumed ?? '?'} cr)`
+                            `Loaded ${displayLabel} (${creditsConsumed ?? '?'} cr)`
                           );
                           setStatusBanner(
-                            `Loaded Tripo3D human (${rigged ? '66-bone Mixamo biped' : 'PBR mesh'}) — equip gear or run Stride Obstacle Course!`
+                            `Loaded ${displayLabel} (${rigged ? 'Mixamo biped rig' : 'PBR mesh'}) — equip gear or test in Stride / 2D Run!`
                           );
                         }}
                         onStatusMessage={setStatusBanner}

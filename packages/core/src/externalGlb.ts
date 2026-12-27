@@ -42,6 +42,8 @@ const glbBufferCache = new Map<string, ArrayBuffer>();
 
 const _parentQuat = new THREE.Quaternion();
 const _invParentQuat = new THREE.Quaternion();
+const _rootQuat = new THREE.Quaternion();
+const _worldAxis = new THREE.Vector3();
 const _worldDelta = new THREE.Quaternion();
 const _localDelta = new THREE.Quaternion();
 const _axisX = new THREE.Vector3(1, 0, 0);
@@ -49,13 +51,21 @@ const _axisY = new THREE.Vector3(0, 1, 0);
 const _axisZ = new THREE.Vector3(0, 0, 1);
 
 /**
- * Rotates a bone around a world-space axis (independent of Mixamo/Unity/UE local bind rolls!)
+ * Rotates a bone around a character-root-space axis (independent of Mixamo/Unity/UE local bind rolls
+ * AND invariant to character yaw in Play Mode / 2D Side-Scroller!).
  */
-function rotateBoneWorldAxis(bone: THREE.Object3D, worldAxis: THREE.Vector3, radians: number): void {
+function rotateBoneCharAxis(
+  bone: THREE.Object3D,
+  rootObj: THREE.Object3D,
+  charAxis: THREE.Vector3,
+  radians: number
+): void {
   if (!bone.parent || Math.abs(radians) < 1e-5) return;
+  rootObj.getWorldQuaternion(_rootQuat);
+  _worldAxis.copy(charAxis).applyQuaternion(_rootQuat).normalize();
   bone.parent.getWorldQuaternion(_parentQuat);
   _invParentQuat.copy(_parentQuat).invert();
-  _worldDelta.setFromAxisAngle(worldAxis, radians);
+  _worldDelta.setFromAxisAngle(_worldAxis, radians);
   // localQuat' = inv(P) * worldDelta * P * localQuat
   _localDelta.copy(_invParentQuat).multiply(_worldDelta).multiply(_parentQuat);
   bone.quaternion.premultiply(_localDelta);
@@ -63,8 +73,8 @@ function rotateBoneWorldAxis(bone: THREE.Object3D, worldAxis: THREE.Vector3, rad
 
 /**
  * Loads a Tripo3D or user-imported GLB model, normalizes it to Y-up / +Z forward / metre scale,
- * discovers Mixamo/Tripo/Unity/UE skeleton bones, relaxes T-pose using world-space quaternion deltas,
- * and syncs clean 1.0-metre-space gear sockets to each bone's world position on every frame.
+ * discovers Mixamo/Tripo/Unity/UE skeleton bones, auto-aligns facing to +Z forward, relaxes T/A-pose
+ * using character-space quaternion deltas, and syncs clean 1.0-metre-space gear sockets on every frame.
  */
 export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promise<ExternalGlbCharacterHandle> {
   let arrayBuffer = glbBufferCache.get(url);
@@ -93,6 +103,10 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const modelRoot = gltf.scene;
   const morphMeshes: THREE.Mesh[] = [];
   const morphNameSet = new Set<string>();
+  const bones: Record<string, THREE.Object3D> = {};
+  const restQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+  const foundBones: THREE.Object3D[] = [];
+
   modelRoot.traverse((node) => {
     if (node instanceof THREE.Mesh) {
       node.castShadow = true;
@@ -104,33 +118,6 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         }
       }
     }
-  });
-
-  // Normalize bounding box to target height (metres), grounded at Y=0, centered on X/Z
-  modelRoot.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(modelRoot);
-  const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
-  box.getSize(size);
-  box.getCenter(center);
-
-  const isHeadOnly = /gnm[-_]head/i.test(url) || (size.y > 0.05 && size.y < 0.6 && morphMeshes.length > 0);
-  const targetH = isHeadOnly ? 0.64 : (spec.measurements.heightM || 1.75);
-  const scaleFactor = size.y > 0.001 ? targetH / size.y : 1.0;
-  modelRoot.scale.multiplyScalar(scaleFactor);
-  if (isHeadOnly) {
-    // Frame GNM Head cleanly at eye level (~1.05m) on a subtle studio plinth
-    modelRoot.position.set(-center.x * scaleFactor, 0.72 - box.min.y * scaleFactor, -center.z * scaleFactor);
-  } else {
-    modelRoot.position.set(-center.x * scaleFactor, -box.min.y * scaleFactor, -center.z * scaleFactor);
-  }
-  root.add(modelRoot);
-  root.updateMatrixWorld(true);
-
-  const bones: Record<string, THREE.Object3D> = {};
-  const restQuats = new Map<THREE.Object3D, THREE.Quaternion>();
-  const foundBones: THREE.Object3D[] = [];
-  modelRoot.traverse((node) => {
     if (node instanceof THREE.Bone || /mixamorig|bone|spine|head|hand|foot|arm|leg/i.test(node.name)) {
       bones[node.name] = node;
       restQuats.set(node, node.quaternion.clone());
@@ -154,6 +141,65 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     legR: findBone(/mixamorig:?rightleg$/i)
   };
 
+  // Auto-align character forward axis to +Z (LeftArm at +X, RightArm at -X)
+  modelRoot.updateMatrixWorld(true);
+  if (mBones.armL && mBones.armR) {
+    const pL = new THREE.Vector3();
+    const pR = new THREE.Vector3();
+    mBones.armL.getWorldPosition(pL);
+    mBones.armR.getWorldPosition(pR);
+    const shoulderVec = pL.sub(pR);
+    shoulderVec.y = 0;
+    if (shoulderVec.lengthSq() > 1e-5) {
+      const rawYaw = Math.atan2(shoulderVec.z, shoulderVec.x);
+      const snapped = Math.round(rawYaw / (Math.PI / 2)) * (Math.PI / 2);
+      const yawFix = Math.abs(rawYaw - snapped) < 0.45 ? snapped : rawYaw;
+      if (Math.abs(yawFix) > 0.01) {
+        modelRoot.rotation.y += yawFix;
+      }
+    }
+  }
+
+  // Normalize bounding box to target height (metres), grounded at Y=0, centered on X/Z
+  modelRoot.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(modelRoot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const isHeadOnly = /gnm[-_]head/i.test(url) || (size.y > 0.05 && size.y < 0.6 && morphMeshes.length > 0);
+  const targetH = isHeadOnly ? 0.64 : (spec.measurements.heightM || 1.75);
+  const scaleFactor = size.y > 0.001 ? targetH / size.y : 1.0;
+  modelRoot.scale.multiplyScalar(scaleFactor);
+  if (isHeadOnly) {
+    // Frame GNM Head cleanly at eye level (~1.05m)
+    modelRoot.position.set(-center.x * scaleFactor, 0.72 - box.min.y * scaleFactor, -center.z * scaleFactor);
+  } else {
+    modelRoot.position.set(-center.x * scaleFactor, -box.min.y * scaleFactor, -center.z * scaleFactor);
+  }
+  root.add(modelRoot);
+  root.updateMatrixWorld(true);
+
+  // Measure each GLB's actual bind-pose arm angle from straight down (-Y) so T-pose & A-pose
+  // models both relax smoothly to a natural ~16 deg resting angle without ever clipping into hips!
+  const measureArmDropDelta = (arm?: THREE.Object3D, foreArm?: THREE.Object3D, fallback = 0.72): number => {
+    if (!arm || !foreArm) return fallback;
+    const pArm = new THREE.Vector3();
+    const pFore = new THREE.Vector3();
+    arm.getWorldPosition(pArm);
+    foreArm.getWorldPosition(pFore);
+    const dir = pFore.sub(pArm);
+    if (dir.lengthSq() < 1e-6) return fallback;
+    dir.normalize();
+    const down = new THREE.Vector3(0, -1, 0);
+    const angleFromDown = Math.acos(THREE.MathUtils.clamp(dir.dot(down), -1, 1));
+    const targetRestAngle = 0.28; // ~16 degrees from vertical
+    return Math.max(0, Math.min(1.25, angleFromDown - targetRestAngle));
+  };
+  const restArmDropL = measureArmDropDelta(mBones.armL, mBones.foreArmL, 0.75);
+  const restArmDropR = measureArmDropDelta(mBones.armR, mBones.foreArmR, 0.75);
+
   const applyProceduralMixamoPose = (clipId: string, timeSec: number) => {
     if (!mBones.armL && !mBones.armR) return;
     // Restore exact bind quaternions first
@@ -164,58 +210,58 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
     root.updateMatrixWorld(true);
 
-    const breath = Math.sin(timeSec * 2.2) * 0.03;
+    const breath = Math.sin(timeSec * 2.2) * 0.022;
 
-    // World-space arm lowering: Left arm (+X) rotates -Z down, Right arm (-X) rotates +Z down!
+    // Character-space arm lowering: Left arm (+X) rotates -Z down, Right arm (-X) rotates +Z down!
     if (mBones.armL) {
-      rotateBoneWorldAxis(mBones.armL, _axisZ, -(1.08 + breath));
-      rotateBoneWorldAxis(mBones.armL, _axisX, 0.08);
+      rotateBoneCharAxis(mBones.armL, root, _axisZ, -(restArmDropL + breath));
+      rotateBoneCharAxis(mBones.armL, root, _axisX, 0.06);
     }
     if (mBones.armR) {
-      rotateBoneWorldAxis(mBones.armR, _axisZ, 1.08 + breath);
-      rotateBoneWorldAxis(mBones.armR, _axisX, 0.08);
+      rotateBoneCharAxis(mBones.armR, root, _axisZ, restArmDropR + breath);
+      rotateBoneCharAxis(mBones.armR, root, _axisX, 0.06);
     }
     root.updateMatrixWorld(true);
-    if (mBones.foreArmL) rotateBoneWorldAxis(mBones.foreArmL, _axisX, -0.22);
-    if (mBones.foreArmR) rotateBoneWorldAxis(mBones.foreArmR, _axisX, -0.28);
-    if (mBones.head) rotateBoneWorldAxis(mBones.head, _axisY, Math.sin(timeSec * 0.9) * 0.1);
+    if (mBones.foreArmL) rotateBoneCharAxis(mBones.foreArmL, root, _axisX, -0.14);
+    if (mBones.foreArmR) rotateBoneCharAxis(mBones.foreArmR, root, _axisX, -0.16);
+    if (mBones.head) rotateBoneCharAxis(mBones.head, root, _axisY, Math.sin(timeSec * 0.9) * 0.09);
 
     if (clipId === 'walk' || clipId === 'jog' || clipId === 'run' || clipId === 'sprint') {
       const freq = clipId === 'sprint' ? 10.5 : clipId === 'run' ? 8.2 : 5.4;
       const amp = clipId === 'sprint' ? 0.68 : clipId === 'run' ? 0.52 : 0.34;
       const s = Math.sin(timeSec * freq);
       const c = Math.cos(timeSec * freq);
-      if (mBones.spine) rotateBoneWorldAxis(mBones.spine, _axisX, clipId === 'sprint' ? 0.25 : 0.12);
-      if (mBones.upLegL) rotateBoneWorldAxis(mBones.upLegL, _axisX, -s * amp);
-      if (mBones.upLegR) rotateBoneWorldAxis(mBones.upLegR, _axisX, s * amp);
+      if (mBones.spine) rotateBoneCharAxis(mBones.spine, root, _axisX, clipId === 'sprint' ? 0.25 : 0.12);
+      if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -s * amp);
+      if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, s * amp);
       root.updateMatrixWorld(true);
-      if (mBones.legL) rotateBoneWorldAxis(mBones.legL, _axisX, Math.max(0.05, c) * amp * 1.15);
-      if (mBones.legR) rotateBoneWorldAxis(mBones.legR, _axisX, Math.max(0.05, -c) * amp * 1.15);
-      if (mBones.armL) rotateBoneWorldAxis(mBones.armL, _axisX, s * amp * 0.9);
-      if (mBones.armR) rotateBoneWorldAxis(mBones.armR, _axisX, -s * amp * 0.9);
+      if (mBones.legL) rotateBoneCharAxis(mBones.legL, root, _axisX, Math.max(0.05, c) * amp * 1.15);
+      if (mBones.legR) rotateBoneCharAxis(mBones.legR, root, _axisX, Math.max(0.05, -c) * amp * 1.15);
+      if (mBones.armL) rotateBoneCharAxis(mBones.armL, root, _axisX, s * amp * 0.9);
+      if (mBones.armR) rotateBoneCharAxis(mBones.armR, root, _axisX, -s * amp * 0.9);
     } else if (clipId === 'slide') {
-      if (mBones.hips) rotateBoneWorldAxis(mBones.hips, _axisX, -0.62);
-      if (mBones.upLegL) rotateBoneWorldAxis(mBones.upLegL, _axisX, -0.5);
-      if (mBones.upLegR) rotateBoneWorldAxis(mBones.upLegR, _axisX, -0.95);
+      if (mBones.hips) rotateBoneCharAxis(mBones.hips, root, _axisX, -0.62);
+      if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -0.5);
+      if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, -0.95);
       root.updateMatrixWorld(true);
-      if (mBones.legR) rotateBoneWorldAxis(mBones.legR, _axisX, 1.4);
+      if (mBones.legR) rotateBoneCharAxis(mBones.legR, root, _axisX, 1.4);
     } else if (clipId === 'jump_running' || clipId === 'jump_standing' || clipId === 'long_fall') {
-      if (mBones.upLegL) rotateBoneWorldAxis(mBones.upLegL, _axisX, -0.65);
-      if (mBones.upLegR) rotateBoneWorldAxis(mBones.upLegR, _axisX, -0.3);
+      if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -0.65);
+      if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, -0.3);
       root.updateMatrixWorld(true);
-      if (mBones.legL) rotateBoneWorldAxis(mBones.legL, _axisX, 1.15);
-      if (mBones.legR) rotateBoneWorldAxis(mBones.legR, _axisX, 0.85);
-      if (mBones.armL) rotateBoneWorldAxis(mBones.armL, _axisZ, 0.65);
-      if (mBones.armR) rotateBoneWorldAxis(mBones.armR, _axisZ, -0.65);
+      if (mBones.legL) rotateBoneCharAxis(mBones.legL, root, _axisX, 1.15);
+      if (mBones.legR) rotateBoneCharAxis(mBones.legR, root, _axisX, 0.85);
+      if (mBones.armL) rotateBoneCharAxis(mBones.armL, root, _axisZ, 0.65);
+      if (mBones.armR) rotateBoneCharAxis(mBones.armR, root, _axisZ, -0.65);
     } else if (clipId.includes('sword') || clipId.includes('two_hand')) {
       const sw = Math.sin(timeSec * 5.2);
       if (mBones.armR) {
-        rotateBoneWorldAxis(mBones.armR, _axisX, -1.1 - sw * 0.7);
-        rotateBoneWorldAxis(mBones.armR, _axisY, sw * 0.55);
+        rotateBoneCharAxis(mBones.armR, root, _axisX, -1.1 - sw * 0.7);
+        rotateBoneCharAxis(mBones.armR, root, _axisY, sw * 0.55);
       }
-      if (mBones.spine2) rotateBoneWorldAxis(mBones.spine2, _axisY, -sw * 0.35);
+      if (mBones.spine2) rotateBoneCharAxis(mBones.spine2, root, _axisY, -sw * 0.35);
     } else if (clipId === 'roll') {
-      if (mBones.hips) rotateBoneWorldAxis(mBones.hips, _axisX, (timeSec * 5) % (Math.PI * 2));
+      if (mBones.hips) rotateBoneCharAxis(mBones.hips, root, _axisX, (timeSec * 5) % (Math.PI * 2));
     }
     root.updateMatrixWorld(true);
   };
