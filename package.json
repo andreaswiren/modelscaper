@@ -10,5 +10,8 @@
     "test": "pnpm -r test",
     "verify:upstreams": "node scripts/verify-upstreams.mjs"
   },
-  "packageManager": "pnpm@12.21.0"
+  "engines": {
+    "node": ">=26.15.1"
+  },
+  "packageManager": "pnpm@12.31.0"
 }

@@ -57,7 +57,7 @@ docker compose up -d --build
 - **`mcp`** (`:3001`): 33-tool MCP HTTP JSON-RPC 2.0 server (`POST /mcp`, `GET /tools`, `GET /health`, `GET /llms.txt`).
 
 ### Local Development
-- **Node.js 22+** and **pnpm 10+** (`pnpm --version`)
+- **Node.js 26.15.1 LTS** (`.nvmrc` pinned) and **pnpm 12.31+** (`pnpm --version`)
 - Optional for local **Google GNM** mesh synthesis: Python 3.12 (`uv` or `venv`)
 
 ```bash

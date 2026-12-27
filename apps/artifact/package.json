@@ -16,17 +16,17 @@
     "@modelscaper/motion": "workspace:*",
     "@modelscaper/providers": "workspace:*",
     "@modelscaper/schema": "workspace:*",
-    "lucide-react": "^0.475.0",
+    "lucide-react": "^1.96.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "three": "^0.175.0"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
-    "@types/three": "^0.175.0",
-    "@vitejs/plugin-react": "^4.3.4",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.4.0",
     "typescript": "^5.8.2",
-    "vite": "^6.2.0"
+    "vite": "^8.4.6"
   }
 }

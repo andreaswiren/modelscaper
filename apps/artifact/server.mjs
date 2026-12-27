@@ -38,10 +38,21 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2'
 };
 
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB cap prevents oversized payload memory exhaustion
+
 function readBodyBuffer(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > MAX_BODY_BYTES) {
+        req.destroy();
+        reject(new Error('Request body exceeds 2 MB limit'));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
@@ -117,6 +128,7 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, {
       ok: true,
       service: 'modelscaper-studio',
+      nodeVersion: process.version,
       publicUrl: PUBLIC_URL,
       tripoConfigured: Boolean(process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY),
       gnmAvailable: fs.existsSync(GNM_PYTHON) && fs.existsSync(GNM_SCRIPT)
@@ -380,6 +392,10 @@ async function handleRequest(req, res) {
 }
 
 const server = http.createServer((req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
   void handleRequest(req, res).catch((err) => {
     console.error('[modelscaper-studio] Unhandled error:', err);
     if (!res.headersSent) {
@@ -389,5 +405,13 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[modelscaper-studio] listening on http://${HOST}:${PORT} (public: ${PUBLIC_URL})`);
+  console.log(`[modelscaper-studio] listening on http://${HOST}:${PORT} (node ${process.version}, public: ${PUBLIC_URL})`);
 });
+
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    console.log(`[modelscaper-studio] received ${signal}, closing gracefully...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  });
+}

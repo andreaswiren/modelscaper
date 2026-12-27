@@ -58,8 +58,8 @@ function serveGeneratedFile(
 }
 
 function modelscaperServerPlugin(): Plugin {
-  const repoRoot = path.resolve(__dirname, '../..');
-  const generatedDir = path.resolve(__dirname, 'public/generated');
+  const repoRoot = path.resolve(import.meta.dirname, '../..');
+  const generatedDir = path.resolve(import.meta.dirname, 'public/generated');
   const gnmPython = path.join(repoRoot, '.venv-gnm/bin/python');
   const gnmScript = path.join(repoRoot, 'workers/gnm/gnm_service.py');
 
