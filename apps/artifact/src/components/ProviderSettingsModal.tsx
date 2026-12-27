@@ -280,7 +280,8 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                 {providers.map((p) => {
                   const ad = registry.get(p.adapterId);
                   const active = selectedProvider?.id === p.id;
-                  const hasKey = p.adapterId === 'local_procedural' || Object.values(p.secrets).some((v) => v.trim().length > 0);
+                  const isNoAuth = ad?.meta.authType === 'none' || p.adapterId === 'local_procedural' || p.adapterId === 'google_gnm';
+                  const hasKey = isNoAuth || Object.values(p.secrets).some((v) => v.trim().length > 0);
                   return (
                     <div
                       key={p.id}
@@ -303,7 +304,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                         <span className="ms-badge cyan">{ad?.meta.category.replace('_', ' ') ?? 'custom'}</span>
                         <span className={`ms-badge ${hasKey ? 'green' : 'amber'}`}>
-                          {p.adapterId === 'local_procedural' ? 'Free Local' : hasKey ? 'Key Set' : 'No Key Yet'}
+                          {isNoAuth ? 'Built-in Local (No API)' : hasKey ? 'Key Set' : 'No Key Yet'}
                         </span>
                       </div>
                     </div>
@@ -333,7 +334,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                         >
                           {selectedProvider.enabled ? 'Enabled' : 'Disabled'}
                         </button>
-                        {selectedProvider.adapterId !== 'local_procedural' && (
+                        {selectedProvider.adapterId !== 'local_procedural' && selectedProvider.adapterId !== 'google_gnm' && (
                           <button
                             className="ms-btn ms-btn-sm danger"
                             onClick={() => handleDeleteProvider(selectedProvider.id)}

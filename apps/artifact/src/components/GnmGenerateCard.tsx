@@ -68,7 +68,8 @@ export const GnmGenerateCard: React.FC<GnmGenerateCardProps> = ({ onModelReady, 
       });
       const json = (await res.json()) as {
         glbUrl?: string;
-        vertices?: number;
+        vertexCount?: number;
+        triangleCount?: number;
         triangles?: number;
         elapsedMs?: number;
         error?: string;
@@ -76,6 +77,7 @@ export const GnmGenerateCard: React.FC<GnmGenerateCardProps> = ({ onModelReady, 
       if (!res.ok || !json.glbUrl) {
         throw new Error(json.error || `GNM generate failed (HTTP ${res.status})`);
       }
+      const triCount = json.triangleCount ?? json.triangles;
       onModelReady({
         glbUrl: json.glbUrl,
         variant,
@@ -84,7 +86,7 @@ export const GnmGenerateCard: React.FC<GnmGenerateCardProps> = ({ onModelReady, 
         label: `Google GNM ${variant === 'body' ? 'Body' : 'Head'} #${seed}`
       });
       onStatusMessage(
-        `Generated Google GNM ${variant.toUpperCase()} V4 (seed #${seed}, ${json.triangles?.toLocaleString() ?? '?'} tris in ${json.elapsedMs ?? '?'}ms) with 6 live facial morphs!`
+        `Generated Google GNM ${variant.toUpperCase()} V4 (seed #${seed}, ${triCount?.toLocaleString() ?? '?'} tris in ${json.elapsedMs ?? '?'}ms) with 6 live facial morphs!`
       );
     } catch (err) {
       const msg = (err as Error).message;
@@ -99,7 +101,7 @@ export const GnmGenerateCard: React.FC<GnmGenerateCardProps> = ({ onModelReady, 
     <div className="ms-section" style={{ borderColor: 'rgba(16,185,129,0.45)' }}>
       <div className="ms-section-title">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <Sparkles size={13} color="#10b981" /> Google GNM (Body &amp; Face)
+          <Sparkles size={13} color="#10b981" /> Google GNM (Built-in Body &amp; Face)
         </span>
         <button className="ms-btn ms-btn-sm" onClick={() => void checkStatus()} title="Refresh GNM status">
           <RefreshCw size={11} />
@@ -108,9 +110,9 @@ export const GnmGenerateCard: React.FC<GnmGenerateCardProps> = ({ onModelReady, 
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
         <span className={`ms-badge ${status?.available ? 'green' : 'amber'}`}>
-          {status?.available ? 'GNM V4 Ready (Local CPU)' : 'GNM Local Worker'}
+          {status?.available ? 'Built-in Engine Ready (No API Key)' : 'Checking Built-in GNM...'}
         </span>
-        <span className="ms-badge cyan">Apache 2.0 · Free · 6 Face Morphs</span>
+        <span className="ms-badge cyan">Apache 2.0 · Local CPU · 6 Morphs</span>
       </div>
 
       <div className="ms-grid-2">

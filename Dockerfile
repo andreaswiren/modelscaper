@@ -25,26 +25,68 @@ COPY apps ./apps
 
 RUN pnpm --filter @modelscaper/artifact build
 
-# Target 1: Hardened ModelScaper Studio Web App + API/MCP Gateway (Node.js 26.15.1 LTS, non-root)
+# Minimal runtime server deps for Studio auth (WebAuthn Passkeys + TOTP QR; SQLite & scrypt/AES/TOTP are native Node 26 built-ins)
+FROM node:26.15.1-trixie-slim AS studio-server-deps
+WORKDIR /deps
+RUN printf '{"name":"modelscaper-studio-runtime","private":true,"type":"module","dependencies":{"@simplewebauthn/server":"14.2.1","qrcode":"1.5.4"}}\n' > package.json \
+  && npm install --omit=dev --no-audit --no-fund
+
+# Built-in Google GNM V4 (Apache 2.0) CPU NumPy runtime + pre-warmed checkpoints & default Body/Head V4 GLBs (zero external API keys required)
+FROM node:26.15.1-trixie-slim AS gnm-builder
+ENV GNM_CACHE_DIR=/opt/gnm/cache
+WORKDIR /opt/gnm
+RUN apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
+  && apt-get install -y --no-install-recommends python3 python3-venv python3-pip git ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && git clone --depth 1 https://github.com/google/GNM.git /opt/gnm/repo \
+  && rm -rf /opt/gnm/repo/.git \
+  && python3 -m venv /opt/gnm/.venv \
+  && /opt/gnm/.venv/bin/pip install --no-cache-dir --upgrade pip setuptools wheel \
+  && /opt/gnm/.venv/bin/pip install --no-cache-dir \
+     numpy scipy absl-py "etils[epath,enp]" immutabledict jaxtyping typing_extensions importlib_resources trimesh pygltflib einops \
+  && /opt/gnm/.venv/bin/pip install --no-cache-dir --no-deps /opt/gnm/repo \
+  && mkdir -p /opt/gnm/cache /opt/gnm/builtin-generated
+
+COPY workers/gnm/gnm_service.py /opt/gnm/gnm_service.py
+RUN /opt/gnm/.venv/bin/python /opt/gnm/gnm_service.py --variant all --out-dir /opt/gnm/builtin-generated
+
+# Target 1: Hardened ModelScaper Studio Web App + Built-in Google GNM V4 + Auth DB + API/MCP Gateway (Node.js 26.15.1 LTS, non-root)
 FROM node:26.15.1-trixie-slim AS studio
 WORKDIR /app
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
+    AUTH_DB_PATH=/data/modelscaper.db \
     GENERATED_DIR=/data/generated \
+    BUILTIN_GENERATED_DIR=/app/builtin-generated \
+    GNM_PYTHON=/opt/gnm/.venv/bin/python \
+    GNM_SCRIPT=/app/workers/gnm/gnm_service.py \
+    GNM_CACHE_DIR=/opt/gnm/cache \
     PUBLIC_URL=https://modelscaper.lab60.andreaswiren.se \
     MCP_UPSTREAM_URL=http://mcp:3001
 
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
-  && mkdir -p /data/generated \
-  && chown -R node:node /app /data/generated
+RUN apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
+  && apt-get install -y --no-install-recommends python3 ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && mkdir -p /data/generated /app/builtin-generated /app/workers/gnm /opt/gnm \
+  && chown -R node:node /app /data /opt/gnm
 
+COPY --chown=node:node --from=gnm-builder /opt/gnm/.venv /opt/gnm/.venv
+COPY --chown=node:node --from=gnm-builder /opt/gnm/cache /opt/gnm/cache
+COPY --chown=node:node --from=gnm-builder /opt/gnm/builtin-generated ./builtin-generated
+COPY --chown=node:node workers/gnm/gnm_service.py ./workers/gnm/gnm_service.py
+RUN /opt/gnm/.venv/bin/python -c "import numpy, scipy, pygltflib, trimesh, gnm.shape.gnm_numpy; print('GNM V4 built-in runtime OK')"
+
+COPY --chown=node:node --from=studio-server-deps /deps/node_modules ./apps/artifact/node_modules
 COPY --chown=node:node --from=builder /app/apps/artifact/dist ./apps/artifact/dist
 COPY --chown=node:node --from=builder /app/apps/artifact/server.mjs ./apps/artifact/server.mjs
+COPY --chown=node:node --from=builder /app/apps/artifact/auth ./apps/artifact/auth
 
 USER node
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "apps/artifact/server.mjs"]
 

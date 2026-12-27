@@ -13,3 +13,4 @@ vendor
 coverage
 .DS_Store
 apps/artifact/public/generated/
+.data/

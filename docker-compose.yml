@@ -12,11 +12,22 @@ services:
       HOST: 0.0.0.0
       PORT: "3000"
       PUBLIC_URL: ${PUBLIC_URL:-https://modelscaper.lab60.andreaswiren.se}
+      AUTH_DB_PATH: /data/modelscaper.db
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      REQUIRE_LOGIN: ${REQUIRE_LOGIN:-true}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       GENERATED_DIR: /data/generated
+      BUILTIN_GENERATED_DIR: /app/builtin-generated
+      GNM_PYTHON: /opt/gnm/.venv/bin/python
+      GNM_SCRIPT: /app/workers/gnm/gnm_service.py
+      GNM_CACHE_DIR: /opt/gnm/cache
       MCP_UPSTREAM_URL: http://mcp:3001
       TRIPO3D_API_KEY: ${TRIPO3D_API_KEY:-}
       TRIPO3D_BASE_URL: ${TRIPO3D_BASE_URL:-https://openapi.tripo3d.ai/v3}
     volumes:
+      - modelscaper_data:/data
       - modelscaper_generated:/data/generated
     depends_on:
       mcp:
@@ -26,7 +37,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 15s
 
   mcp:
     build:
@@ -53,4 +64,5 @@ services:
       start_period: 10s
 
 volumes:
+  modelscaper_data:
   modelscaper_generated:

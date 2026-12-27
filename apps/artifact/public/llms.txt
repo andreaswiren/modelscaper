@@ -38,16 +38,33 @@
 }
 ```
 
-### HTTP JSON-RPC Mode
+### HTTP JSON-RPC Mode (Auth Protected)
 
-Start with `pnpm --filter @modelscaper/mcp start:http` (default port `8787`):
+When Studio login protection is enabled, mint a Personal Access Token (`ms_pat_...`) inside **Account & Security → API & MCP Tokens** (with `mcp:call` / `studio:write` scopes) and send it as an HTTP Bearer header:
+
+```bash
+curl -sS -X POST http://localhost:8787/mcp \
+  -H "Authorization: Bearer ms_pat_YOUR_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+Start locally with `pnpm --filter @modelscaper/mcp start:http` (default port `8787`):
 - `POST /mcp` — JSON-RPC 2.0 MCP endpoint (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `ping`)
 - `GET /health` — Server status, active asset summary, and token spend summary
 - `GET /tools` — Machine-readable list of all registered MCP tools and JSON schemas
 - `GET /llms.txt` — Returns this agent orientation document
 
-## REST API (Studio Dev Server Proxy)
+## REST API (Studio Server)
 
+All `/api/providers/*`, `/api/ai/*`, `/local-assets/*`, and `/mcp` routes accept either a Studio session cookie (`ms_session`) or `Authorization: Bearer ms_pat_...`.
+
+### Built-In Google GNM V4 (Local CPU, Apache 2.0, No External API Key)
+- `GET /api/providers/gnm/status` — Check built-in GNM V4 engine status and cached Body/Head V4 GLBs
+- `POST /api/providers/gnm/generate` — Synthesize parametric GNM V4 Body or Head GLB with 6 glTF facial morphs (`{ "variant": "body"|"head", "seed": 42, "heightScale": 1.0, "expression": "neutral"|"happy"|"sad"|"angry"|"surprised"|"jawOpen"|"blink" }`)
+- `GET /local-assets/gnm-body-v4.glb` / `GET /local-assets/gnm-head-v4.glb` — Pre-warmed GNM V4 GLBs
+
+### Tripo3D v3 Proxy
 Mounted under `http://localhost:5173/api/providers/tripo3d`:
 
 - `GET /api/providers/tripo3d/status` — Check server-side `TRIPO3D_API_KEY` status and credit balance

@@ -14,6 +14,7 @@ import {
   Footprints,
   Gamepad2,
   History,
+  KeyRound,
   Layers,
   Mic,
   PanelLeftClose,
@@ -33,11 +34,13 @@ import {
   Swords,
   Terminal,
   Upload,
+  UserCheck,
   Zap,
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
 import {
+  BUNDLED_BASE_HUMANS,
   createDefaultAssetSpec,
   ENGINE_PROFILES,
   type ApprovalCard,
@@ -109,6 +112,9 @@ import { GearWardrobePanel } from './components/GearWardrobePanel';
 import { TripoGenerateCard } from './components/TripoGenerateCard';
 import { GnmGenerateCard } from './components/GnmGenerateCard';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
+import { AuthGate } from './components/AuthGate';
+import { SecurityAdminModal } from './components/SecurityAdminModal';
+import type { AuthMeResponse } from './types/auth';
 import {
   buildProjectBackup,
   loadAllVersionSnapshots,
@@ -195,10 +201,55 @@ export const App: React.FC = () => {
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<'providers' | 'ai_llms' | 'add' | 'budgets' | 'sdk'>('providers');
+  const [authState, setAuthState] = useState<AuthMeResponse | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [statusBanner, setStatusBanner] = useState<string>('ModelScaper Studio ready · ⌘K to search anything.');
   const [courseZone, setCourseZone] = useState<string>('');
   const [platformerHud, setPlatformerHud] = useState<PlatformerHudState | null>(null);
+
+  const refreshAuth = async () => {
+    try {
+      const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      if (res.ok) {
+        setAuthState((await res.json()) as AuthMeResponse);
+      } else {
+        setAuthState({
+          authenticated: false,
+          setupRequired: false,
+          requireLogin: false,
+          allowSelfRegistration: false,
+          studioTitle: 'ModelScaper',
+          user: null
+        });
+      }
+    } catch {
+      setAuthState({
+        authenticated: false,
+        setupRequired: false,
+        requireLogin: false,
+        allowSelfRegistration: false,
+        studioTitle: 'ModelScaper',
+        user: null
+      });
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshAuth();
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } finally {
+      setSecurityOpen(false);
+      await refreshAuth();
+    }
+  };
 
   // External providers, AI LLM providers, & budgets persisted in IndexedDB
   const [providers, setProviders] = useState<ProviderInstanceConfig[]>(() => createInitialProviderConfigs(registry));
@@ -626,6 +677,51 @@ export const App: React.FC = () => {
         run: () => setSettingsOpen(true)
       },
       {
+        id: 'cmd-security',
+        label: 'Open Account, Passkeys, 2FA OTP, API/MCP Tokens & Users Admin',
+        category: 'Security',
+        keywords: 'login auth passkey totp otp qr recovery codes token pat roles users admin audit',
+        run: () => setSecurityOpen(true)
+      },
+      {
+        id: 'cmd-male-base',
+        label: 'Load Bundled Tripo3D Male Base Human (66-Bone Mixamo Rig)',
+        category: 'Create',
+        keywords: 'human male base tripo rigged briefs',
+        run: () =>
+          commitSpecChange(
+            {
+              category: 'character_humanoid',
+              name: BUNDLED_BASE_HUMANS.male.label,
+              engine: 'provider',
+              providerId: 'tripo3d',
+              externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
+              externalTaskId: 'bundled-tripo-male-base',
+              externalPrompt: BUNDLED_BASE_HUMANS.male.prompt
+            },
+            'Load Bundled Male Base Human'
+          )
+      },
+      {
+        id: 'cmd-female-base',
+        label: 'Load Bundled Tripo3D Female Base Human (66-Bone Mixamo Rig)',
+        category: 'Create',
+        keywords: 'human female base tripo rigged bra briefs',
+        run: () =>
+          commitSpecChange(
+            {
+              category: 'character_humanoid',
+              name: BUNDLED_BASE_HUMANS.female.label,
+              engine: 'provider',
+              providerId: 'tripo3d',
+              externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
+              externalTaskId: 'bundled-tripo-female-base',
+              externalPrompt: BUNDLED_BASE_HUMANS.female.prompt
+            },
+            'Load Bundled Female Base Human'
+          )
+      },
+      {
         id: 'cmd-export-glb',
         label: 'Export Current Model as GLB',
         category: 'Export',
@@ -1028,6 +1124,21 @@ export const App: React.FC = () => {
 
   const activeModeLabel = MODE_META.find((m) => m.id === activeMode)?.label ?? 'Studio';
 
+  if (authLoading) {
+    return (
+      <div
+        className="ms-shell"
+        style={{ alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 13 }}
+      >
+        Loading ModelScaper Studio...
+      </div>
+    );
+  }
+
+  if (authState && (authState.setupRequired || (authState.requireLogin && !authState.authenticated))) {
+    return <AuthGate authState={authState} onAuthenticated={refreshAuth} />;
+  }
+
   return (
     <div className="ms-shell">
       {/* CLEAN 46PX TOP BAR (UNIFIED DESKTOP + MOBILE) */}
@@ -1036,7 +1147,7 @@ export const App: React.FC = () => {
           <div className="ms-brand-badge">
             <Box size={14} color="#fff" />
           </div>
-          <span>ModelScaper</span>
+          <span>{authState?.studioTitle || 'ModelScaper'}</span>
           <span className="ms-badge cyan ms-desktop-only">v0.1</span>
           <span
             className="ms-desktop-only"
@@ -1070,7 +1181,7 @@ export const App: React.FC = () => {
           <button
             className={`ms-btn ms-btn-sm ms-desktop-only ${overlays.platformerMode !== 'off' ? 'success' : ''}`}
             onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
-            title="QuickPlay 2.5D Side-Scroller Platformer & Side-Shooter (Super Mario Wonder Style)"
+            title="QuickPlay 2.5D Side-Scroller Platformer & Side-Shooter (Super Dario Style)"
           >
             <Gamepad2 size={13} /> 2D Run
           </button>
@@ -1114,6 +1225,23 @@ export const App: React.FC = () => {
             <span className="ms-badge cyan">{providers.length}</span>
             {enabledExternalCount > 0 && <span className="ms-badge green ms-desktop-only">{enabledExternalCount}</span>}
           </button>
+
+          {authState && (
+            <button
+              className="ms-btn ms-btn-sm"
+              onClick={() => setSecurityOpen(true)}
+              style={{ borderColor: 'rgba(16,185,129,0.55)', background: 'rgba(16,185,129,0.12)', color: '#d1fae5' }}
+              title="Account, Passkeys, 2FA OTP, API/MCP Tokens, Roles & Audit Log"
+            >
+              {authState.user ? <UserCheck size={13} /> : <KeyRound size={13} />}
+              <span className="ms-desktop-only">{authState.user ? authState.user.username : 'Security'}</span>
+              {authState.user && (
+                <span className="ms-badge green ms-desktop-only" style={{ textTransform: 'uppercase' }}>
+                  {authState.user.role}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             className="ms-btn ms-btn-sm ms-desktop-only"
@@ -1435,7 +1563,7 @@ export const App: React.FC = () => {
                   {createSubTab === 'local' && (
                     <div className="ms-section">
                       <div className="ms-section-title">
-                        <span>Procedural Assets &amp; Generators</span>
+                        <span>Bundled Humanoid Rigs &amp; Generators</span>
                         <button
                           className="ms-btn ms-btn-sm"
                           onClick={() => commitSpecChange({ seed: Math.floor(Math.random() * 9999) }, 'Randomize Seed')}
@@ -1443,25 +1571,46 @@ export const App: React.FC = () => {
                           Seed #{spec.seed}
                         </button>
                       </div>
-                      {spec.externalGlbUrl && (
+                      <div className="ms-grid-2">
                         <button
-                          className="ms-btn ms-btn-sm active"
+                          className={`ms-btn ms-btn-sm ${spec.externalGlbUrl === BUNDLED_BASE_HUMANS.male.glbUrl ? 'success' : ''}`}
                           onClick={() =>
                             commitSpecChange(
                               {
-                                externalGlbUrl: null,
-                                externalTaskId: null,
-                                engine: 'local_procedural',
-                                providerId: null,
-                                name: 'Hero Ranger'
+                                category: 'character_humanoid',
+                                name: BUNDLED_BASE_HUMANS.male.label,
+                                engine: 'provider',
+                                providerId: 'tripo3d',
+                                externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
+                                externalTaskId: 'bundled-tripo-male-base',
+                                externalPrompt: BUNDLED_BASE_HUMANS.male.prompt
                               },
-                              'Return to Local Procedural Humanoid'
+                              'Switch to Bundled Male Base Human'
                             )
                           }
                         >
-                          Switch Back to Local Procedural Rig
+                          Male Base (Rigged)
                         </button>
-                      )}
+                        <button
+                          className={`ms-btn ms-btn-sm ${spec.externalGlbUrl === BUNDLED_BASE_HUMANS.female.glbUrl ? 'success' : ''}`}
+                          onClick={() =>
+                            commitSpecChange(
+                              {
+                                category: 'character_humanoid',
+                                name: BUNDLED_BASE_HUMANS.female.label,
+                                engine: 'provider',
+                                providerId: 'tripo3d',
+                                externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
+                                externalTaskId: 'bundled-tripo-female-base',
+                                externalPrompt: BUNDLED_BASE_HUMANS.female.prompt
+                              },
+                              'Switch to Bundled Female Base Human'
+                            )
+                          }
+                        >
+                          Female Base (Rigged)
+                        </button>
+                      </div>
                       {(['Characters', 'Creatures & Robots', 'Nature & Cosmic', 'Architecture & Props'] as const).map((groupName) => (
                         <div key={groupName} style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
                           <div style={{ fontSize: 10.5, fontWeight: 700, color: '#7dd3fc', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
@@ -1477,7 +1626,7 @@ export const App: React.FC = () => {
                                   commitSpecChange(
                                     {
                                       category: cat.id,
-                                      name: cat.label,
+                                      name: cat.id === 'character_humanoid' ? 'Low-Poly Procedural Rig' : cat.label,
                                       activeClipId: defaultClip,
                                       externalGlbUrl: null,
                                       externalTaskId: null,
@@ -1489,7 +1638,7 @@ export const App: React.FC = () => {
                                 }}
                                 style={{ justifyContent: 'flex-start' }}
                               >
-                                {cat.label}
+                                {cat.id === 'character_humanoid' ? 'Low-Poly Rig' : cat.label}
                               </button>
                             ))}
                           </div>
@@ -2431,6 +2580,17 @@ export const App: React.FC = () => {
         }}
         tokenLedger={globalTokenLedger}
       />
+
+      {/* ACCOUNT, PASSKEYS, 2FA OTP, API/MCP TOKENS, USERS & ROLES MODAL */}
+      {authState && (
+        <SecurityAdminModal
+          open={securityOpen}
+          onClose={() => setSecurityOpen(false)}
+          authState={authState}
+          onAuthRefresh={refreshAuth}
+          onLogout={handleLogout}
+        />
+      )}
     </div>
   );
 };

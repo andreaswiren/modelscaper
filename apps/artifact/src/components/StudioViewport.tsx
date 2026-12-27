@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { AssetSpec, ClipVariant, PerformanceMetrics } from '@modelscaper/schema';
 import {
   buildFiveRoomDungeon,
@@ -460,34 +461,45 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     controls.target.set(0, 0.95, 0);
     controlsRef.current = controls;
 
-    // Studio 3-point lighting
-    const hemi = new THREE.HemisphereLight('#e2e8f0', '#1e293b', 0.85);
+    // Studio PBR environment reflections (makes metals, stone, armor, & conduits gleam cleanly)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
+    scene.environment = envTex;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    // Studio 3-point lighting with crisp 2048px soft shadows and zero shadow acne
+    const hemi = new THREE.HemisphereLight('#e8f1ff', '#1e293b', 0.95);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.0);
-    keyLight.position.set(4.5, 7.5, 5.2);
+    const keyLight = new THREE.DirectionalLight('#fff5e6', 2.2);
+    keyLight.position.set(5.5, 9.5, 6.2);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.035;
     keyLight.shadow.camera.near = 0.5;
-    keyLight.shadow.camera.far = 35;
-    keyLight.shadow.camera.left = -10;
-    keyLight.shadow.camera.right = 10;
-    keyLight.shadow.camera.top = 10;
-    keyLight.shadow.camera.bottom = -10;
+    keyLight.shadow.camera.far = 48;
+    keyLight.shadow.camera.left = -16;
+    keyLight.shadow.camera.right = 16;
+    keyLight.shadow.camera.top = 16;
+    keyLight.shadow.camera.bottom = -16;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.9);
-    rimLight.position.set(-4.5, 3.8, -5.0);
+    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.85);
+    rimLight.position.set(-5.0, 4.2, -5.5);
     scene.add(rimLight);
 
-    // Ground grid & subtle studio stage disk
+    // Ground grid & subtle studio stage disk (offset slightly below Y=0 so grounded meshes never z-fight)
     const grid = new THREE.GridHelper(24, 24, '#334155', '#1e293b');
-    grid.position.y = 0.002;
+    grid.position.y = -0.004;
     scene.add(grid);
 
-    const stageMat = new THREE.MeshStandardMaterial({ color: '#11192e', roughness: 0.9, metalness: 0.08 });
-    const stage = new THREE.Mesh(new THREE.CircleGeometry(14, 48), stageMat);
+    const stageMat = new THREE.MeshStandardMaterial({ color: '#11192e', roughness: 0.88, metalness: 0.12 });
+    const stage = new THREE.Mesh(new THREE.CircleGeometry(14, 64), stageMat);
     stage.rotation.x = -Math.PI / 2;
+    stage.position.y = -0.008;
     stage.receiveShadow = true;
     scene.add(stage);
     studioStageRefs.current = [grid, stage];
@@ -947,6 +959,26 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       scene.add(builtCourse.group);
     }
 
+    // Mount/unmount 5-Room Dungeon World independently so it works with bundled Tripo3D GLBs too!
+    if (dungeonRef.current) {
+      scene.remove(dungeonRef.current.group);
+      dungeonRef.current = null;
+    }
+
+    const showDungeon =
+      overlays.obstacleCourseMode === 'off' &&
+      overlays.platformerMode === 'off' &&
+      (spec.category === 'dungeon' || overlays.playMode || overlays.showDungeonAroundChar);
+
+    if (showDungeon) {
+      const themeSpec = PHASE1_THEMES[spec.dungeonTheme] ?? PHASE1_THEMES.true_to_life;
+      scene.background = new THREE.Color(themeSpec.fogHex);
+      scene.fog = new THREE.FogExp2(themeSpec.fogHex, themeSpec.fogDensity);
+      const builtDungeon = buildFiveRoomDungeon(spec.dungeonTheme, spec.goreLevel, spec.style);
+      dungeonRef.current = builtDungeon;
+      scene.add(builtDungeon.group);
+    }
+
     // Mount/unmount 2.5D Side-Scroller Platformer Level independently without reloading external GLB
     if (platformerRef.current) {
       scene.remove(platformerRef.current.group);
@@ -958,20 +990,26 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       platformerStateRef.current = builtPlatformer.createInitialState();
       builtPlatformer.syncVisuals(platformerStateRef.current);
       scene.add(builtPlatformer.group);
-      studioStageRefs.current.forEach((o) => {
-        o.visible = false;
-      });
-      scene.background = new THREE.Color('#38bdf8');
-      scene.fog = new THREE.FogExp2('#7dd3fc', 0.008);
+      scene.background = new THREE.Color('#6ec5f5');
+      scene.fog = new THREE.FogExp2('#a8dcf8', 0.0065);
     } else {
-      studioStageRefs.current.forEach((o) => {
-        o.visible = true;
-      });
       if (lastPlatformerHudKeyRef.current !== '') {
         lastPlatformerHudKeyRef.current = '';
         onPlatformerHudChange?.(null);
       }
+      if (!showDungeon) {
+        const bgHex = spec.style.look === 'manga' ? '#e4e4e7' : spec.style.look === 'soft' ? '#1e2436' : '#0c1222';
+        scene.background = new THREE.Color(bgHex);
+        scene.fog = new THREE.FogExp2(bgHex, 0.012);
+      }
     }
+
+    // Hide default studio floor disc & grid whenever a 3D world/course/platformer is active (zero floor z-fighting!)
+    const hasEnvironmentWorld =
+      overlays.platformerMode !== 'off' || overlays.obstacleCourseMode !== 'off' || showDungeon;
+    studioStageRefs.current.forEach((o) => {
+      o.visible = !hasEnvironmentWorld;
+    });
 
     // Fast path: if the same external GLB is already loaded, only rebuild gear & wireframe in <2ms!
     if (
@@ -989,10 +1027,6 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
     // Clear previous active objects
     if (activeGroupRef.current) scene.remove(activeGroupRef.current);
-    if (dungeonRef.current) {
-      scene.remove(dungeonRef.current.group);
-      dungeonRef.current = null;
-    }
     if (skeletonGroupRef.current) {
       scene.remove(skeletonGroupRef.current);
       skeletonGroupRef.current = null;
@@ -1008,23 +1042,6 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     creatureRef.current = null;
     worldPropRef.current = null;
     procRef.current = null;
-
-    const showDungeon =
-      overlays.obstacleCourseMode === 'off' &&
-      overlays.platformerMode === 'off' &&
-      (spec.category === 'dungeon' || overlays.playMode || overlays.showDungeonAroundChar);
-    if (showDungeon) {
-      const themeSpec = PHASE1_THEMES[spec.dungeonTheme] ?? PHASE1_THEMES.true_to_life;
-      scene.background = new THREE.Color(themeSpec.fogHex);
-      scene.fog = new THREE.FogExp2(themeSpec.fogHex, themeSpec.fogDensity);
-      const builtDungeon = buildFiveRoomDungeon(spec.dungeonTheme, spec.goreLevel, spec.style);
-      dungeonRef.current = builtDungeon;
-      scene.add(builtDungeon.group);
-    } else if (overlays.platformerMode === 'off') {
-      const bgHex = spec.style.look === 'manga' ? '#e4e4e7' : spec.style.look === 'soft' ? '#1e2436' : '#0c1222';
-      scene.background = new THREE.Color(bgHex);
-      scene.fog = new THREE.FogExp2(bgHex, 0.012);
-    }
 
     let cancelled = false;
     externalGlbRef.current = null;
@@ -1109,15 +1126,17 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       const limGroup = new THREE.Group();
       limGroup.visible = overlays.jointLimits;
-      for (const bName of ['knee_l', 'knee_r', 'elbow_l', 'elbow_r']) {
-        const boneObj = bones[bName];
-        if (!boneObj) continue;
-        const arc = new THREE.Mesh(
-          new THREE.RingGeometry(0.08, 0.11, 16, 1, 0, Math.PI * 0.78),
-          new THREE.MeshBasicMaterial({ color: '#10b981', side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
-        );
-        arc.rotation.y = Math.PI / 2;
-        boneObj.add(arc);
+      if (overlays.jointLimits) {
+        for (const bName of ['knee_l', 'knee_r', 'elbow_l', 'elbow_r']) {
+          const boneObj = bones[bName];
+          if (!boneObj) continue;
+          const arc = new THREE.Mesh(
+            new THREE.RingGeometry(0.08, 0.11, 16, 1, 0, Math.PI * 0.78),
+            new THREE.MeshBasicMaterial({ color: '#10b981', side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
+          );
+          arc.rotation.y = Math.PI / 2;
+          boneObj.add(arc);
+        }
       }
       scene.add(limGroup);
       limitsGroupRef.current = limGroup;

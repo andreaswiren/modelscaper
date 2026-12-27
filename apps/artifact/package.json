@@ -16,12 +16,16 @@
     "@modelscaper/motion": "workspace:*",
     "@modelscaper/providers": "workspace:*",
     "@modelscaper/schema": "workspace:*",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "lucide-react": "^1.96.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@types/three": "^0.188.0",

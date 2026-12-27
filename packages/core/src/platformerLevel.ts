@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import type { StyleConfig } from '@modelscaper/schema';
 import { attachOutlineIfNeeded, createStyledMaterial } from './styles';
+import {
+  applyPBRToMaterial,
+  createProceduralStyledMaterial,
+  createSkyBackdropTexture,
+  getWaterRipplePBR,
+  type ProceduralTextureKind
+} from './proceduralTextures';
 
 export type SideScrollerPlatformKind =
   | 'ground'
@@ -1081,8 +1088,9 @@ export function sampleSideScrollerAutoDemo(timeSec: number): SideScrollerAutoDem
 }
 
 /**
- * Builds a vibrant, Super Mario Wonder-style 2.5D side-scrolling platformer & side-shooter
- * test stage along the X axis (X: -2..32, Y: 0..6, Z = 0), styled using ModelScaper's active StyleConfig.
+ * Builds a sunlit Mediterranean stone-aqueduct & brass-conduit 2.5D side-scrolling platformer
+ * & side-shooter test stage along the X axis (X: -2..32, Y: 0..6, Z = 0), enhanced with
+ * procedural PBR CanvasTexture maps and styled using ModelScaper's active StyleConfig.
  */
 export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHandle {
   const group = new THREE.Group();
@@ -1091,13 +1099,115 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
   const mk = (
     geo: THREE.BufferGeometry,
     hex: string,
-    opts: { metalness?: number; roughness?: number; emissive?: string; emissiveIntensity?: number } = {}
+    opts: {
+      metalness?: number;
+      roughness?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      castShadow?: boolean;
+      receiveShadow?: boolean;
+      noOutline?: boolean;
+    } = {}
   ): THREE.Mesh => {
     const mesh = new THREE.Mesh(geo, createStyledMaterial(hex, style, opts));
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    attachOutlineIfNeeded(mesh, style);
+    mesh.castShadow = opts.castShadow ?? true;
+    mesh.receiveShadow = opts.receiveShadow ?? true;
+    if (!opts.noOutline) attachOutlineIfNeeded(mesh, style);
     return mesh;
+  };
+
+  const mkTex = (
+    geo: THREE.BufferGeometry,
+    texKind: ProceduralTextureKind,
+    tintHex: string,
+    opts: {
+      repeatX?: number;
+      repeatY?: number;
+      bumpScale?: number;
+      metalness?: number;
+      roughness?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      castShadow?: boolean;
+      receiveShadow?: boolean;
+      noOutline?: boolean;
+    } = {}
+  ): THREE.Mesh => {
+    const mat = createProceduralStyledMaterial(texKind, tintHex, style, {
+      repeatX: opts.repeatX,
+      repeatY: opts.repeatY,
+      bumpScale: opts.bumpScale,
+      metalness: opts.metalness,
+      roughness: opts.roughness,
+      emissive: opts.emissive,
+      emissiveIntensity: opts.emissiveIntensity
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = opts.castShadow ?? true;
+    mesh.receiveShadow = opts.receiveShadow ?? true;
+    if (!opts.noOutline) attachOutlineIfNeeded(mesh, style);
+    return mesh;
+  };
+
+  /** Reusable sculpted brass cogwheel emblem builder. */
+  const buildBrassGear = (radius: number, thickness: number, teeth = 8, hubHex = '#fef08a'): THREE.Group => {
+    const gear = new THREE.Group();
+    const ring = mk(new THREE.TorusGeometry(radius * 0.68, radius * 0.24, 5, 12), '#f59e0b', {
+      metalness: 0.72,
+      roughness: 0.24,
+      emissive: '#b45309',
+      emissiveIntensity: 0.16,
+      noOutline: true
+    });
+    ring.scale.set(1, 1, Math.max(0.35, thickness / (radius * 0.45)));
+    gear.add(ring);
+
+    const toothGeo = new THREE.BoxGeometry(radius * 0.26, radius * 0.34, thickness);
+    for (let i = 0; i < teeth; i++) {
+      const a = (i / teeth) * Math.PI * 2;
+      const tooth = mk(toothGeo, '#fbbf24', {
+        metalness: 0.7,
+        roughness: 0.26,
+        noOutline: true
+      });
+      tooth.position.set(Math.cos(a) * radius * 0.96, Math.sin(a) * radius * 0.96, 0);
+      tooth.rotation.z = a - Math.PI / 2;
+      gear.add(tooth);
+    }
+
+    const jewel = mk(new THREE.OctahedronGeometry(radius * 0.34, 0), hubHex, {
+      emissive: '#fef08a',
+      emissiveIntensity: 0.65,
+      metalness: 0.35,
+      roughness: 0.18,
+      noOutline: true
+    });
+    jewel.scale.set(1, 1, 0.55);
+    gear.add(jewel);
+    return gear;
+  };
+
+  /** Builds a warm wrought-iron Mediterranean street lantern. */
+  const buildStreetLantern = (height = 1.65): THREE.Group => {
+    const lGroup = new THREE.Group();
+    const base = mk(new THREE.CylinderGeometry(0.08, 0.12, 0.22, 8), '#334155', { metalness: 0.65, roughness: 0.4, noOutline: true });
+    base.position.y = 0.11;
+    const pole = mk(new THREE.CylinderGeometry(0.036, 0.048, height, 8), '#1e293b', { metalness: 0.7, roughness: 0.38, noOutline: true });
+    pole.position.y = height * 0.5 + 0.12;
+    const arm = mk(new THREE.BoxGeometry(0.36, 0.04, 0.04), '#1e293b', { metalness: 0.7, roughness: 0.38, noOutline: true });
+    arm.position.set(0.16, height + 0.06, 0);
+    const hood = mk(new THREE.ConeGeometry(0.14, 0.12, 6), '#334155', { metalness: 0.65, roughness: 0.35, noOutline: true });
+    hood.position.set(0.3, height + 0.02, 0);
+    const bulb = mk(new THREE.OctahedronGeometry(0.095, 0), '#fef3c7', {
+      emissive: '#fbbf24',
+      emissiveIntensity: 1.15,
+      roughness: 0.15,
+      castShadow: false,
+      noOutline: true
+    });
+    bulb.position.set(0.3, height - 0.1, 0);
+    lGroup.add(base, pole, arm, hood, bulb);
+    return lGroup;
   };
 
   const initialPlatforms = createInitialPlatforms();
@@ -1107,337 +1217,1291 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
 
   const platformMeshes = new Map<string, THREE.Group>();
   const coinMeshes = new Map<string, THREE.Group>();
-  const springVisuals = new Map<string, { pad: THREE.Mesh; coil: THREE.Mesh }>();
-  const enemyVisuals = new Map<string, { root: THREE.Group; body: THREE.Mesh; leftFoot: THREE.Mesh; rightFoot: THREE.Mesh }>();
+  const springVisuals = new Map<string, { pad: THREE.Object3D; coil: THREE.Object3D }>();
+  const enemyVisuals = new Map<
+    string,
+    { root: THREE.Group; body: THREE.Object3D; leftFoot: THREE.Object3D; rightFoot: THREE.Object3D; windupKey: THREE.Object3D }
+  >();
+  const spinningGears: { obj: THREE.Object3D; speed: number }[] = [];
+  const swayingGrass: { obj: THREE.Object3D; phase: number; baseRotZ: number }[] = [];
+  const wavingBanners: { obj: THREE.Object3D; phase: number }[] = [];
 
-  // 1. Build playable platforms along Z = 0 lane (depth ~2.4m so 2.5D looks lush & dimensional)
+  // Shared low-poly foliage geometries to keep triangle count lean (<20k tris)
+  const grassBladeGeo = new THREE.ConeGeometry(0.055, 0.24, 3);
+  const flowerBudGeo = new THREE.OctahedronGeometry(0.058, 0);
+  const ivyLeafGeo = new THREE.OctahedronGeometry(0.14, 0);
+  const flowerPalette = ['#f43f5e', '#facc15', '#fffbeb', '#f472b6', '#fb923c'];
+
+  // 0. Sunlit Cerulean-to-Golden Mediterranean Sky Backdrop (Z = -26, fog-free!)
+  const skyTex = createSkyBackdropTexture();
+  const skyMatParams: THREE.MeshBasicMaterialParameters = {
+    color: skyTex ? '#ffffff' : '#60a5fa',
+    fog: false,
+    depthWrite: false
+  };
+  if (skyTex) skyMatParams.map = skyTex;
+  const skyMat = new THREE.MeshBasicMaterial(skyMatParams);
+  const skyBackdrop = new THREE.Mesh(new THREE.PlaneGeometry(108, 42), skyMat);
+  skyBackdrop.position.set(15.0, 9.5, -26.0);
+  skyBackdrop.renderOrder = -10;
+  group.add(skyBackdrop);
+
+  // Subtle floating golden sunlit dust motes across the viaduct
+  const moteCount = 42;
+  const moteBasePos = new Float32Array(moteCount * 3);
+  const motePos = new Float32Array(moteCount * 3);
+  for (let i = 0; i < moteCount; i++) {
+    const mx = -1.5 + ((i * 3.73) % 34.5);
+    const my = 0.6 + ((i * 1.91) % 5.4);
+    const mz = -2.4 + ((i * 0.87) % 3.8);
+    moteBasePos[i * 3] = mx;
+    moteBasePos[i * 3 + 1] = my;
+    moteBasePos[i * 3 + 2] = mz;
+    motePos[i * 3] = mx;
+    motePos[i * 3 + 1] = my;
+    motePos[i * 3 + 2] = mz;
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+  const motePoints = new THREE.Points(
+    moteGeo,
+    new THREE.PointsMaterial({
+      color: '#fef08a',
+      size: 0.13,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    })
+  );
+  group.add(motePoints);
+
+  // 1. Build playable platforms along Z = 0 lane (exact physics dimensions & zero coplanar overlap)
   for (const p of initialPlatforms) {
     const pGroup = new THREE.Group();
     pGroup.name = `plat_${p.id}`;
     pGroup.position.set(p.x, p.y, 0);
 
     if (p.kind === 'ground') {
-      const soilH = Math.max(0.4, p.height - 0.24);
-      const soil = mk(new THREE.BoxGeometry(p.width, soilH, 2.5), '#b45309', { roughness: 0.82 });
-      soil.position.set(0, -0.24 - soilH * 0.5, 0);
-      pGroup.add(soil);
+      const grassH = 0.14;
+      const corniceH = 0.13;
+      const topLayersH = grassH + corniceH; // 0.27
+      const stoneH = Math.max(0.35, p.height - topLayersH);
 
-      // Decorative warm stone band inside soil
-      const band = mk(new THREE.BoxGeometry(p.width + 0.04, 0.16, 2.54), '#92400e', { roughness: 0.9 });
-      band.position.set(0, -0.58, 0);
-      pGroup.add(band);
+      // Weathered sunlit cobblestone masonry foundation (Y: -p.height .. -0.27)
+      const foundation = mkTex(
+        new THREE.BoxGeometry(p.width, stoneH, 2.46),
+        'cobblestone',
+        '#f5efe6',
+        {
+          repeatX: Math.max(1, p.width / 1.55),
+          repeatY: Math.max(0.5, stoneH / 1.35),
+          bumpScale: 0.06,
+          roughness: 0.84,
+          metalness: 0.04
+        }
+      );
+      foundation.position.set(0, -topLayersH - stoneH * 0.5, 0);
+      pGroup.add(foundation);
 
-      // Vibrant Wonder Grass top slab with slight rounded overhang
-      const grass = mk(new THREE.BoxGeometry(p.width + 0.16, 0.26, 2.66), '#22c55e', { roughness: 0.55 });
-      grass.position.set(0, -0.13, 0);
+      // Bevelled carved limestone cornice overhang (Y: -0.27 .. -0.14)
+      const cornice = mkTex(
+        new THREE.BoxGeometry(p.width + 0.14, corniceH, 2.62),
+        'stoneAshlar',
+        '#eee4d3',
+        {
+          repeatX: Math.max(1, p.width / 1.4),
+          repeatY: 0.5,
+          bumpScale: 0.04,
+          roughness: 0.72,
+          metalness: 0.05
+        }
+      );
+      cornice.position.set(0, -grassH - corniceH * 0.5, 0);
+      pGroup.add(cornice);
+
+      // Lush sunlit grass-turf top lip (Y: -0.14 .. 0.0 -> exact walkable top surface!)
+      const grass = mkTex(
+        new THREE.BoxGeometry(p.width + 0.22, grassH, 2.74),
+        'meadowGrass',
+        '#ffffff',
+        {
+          repeatX: Math.max(1, p.width / 1.6),
+          repeatY: 1.5,
+          bumpScale: 0.05,
+          roughness: 0.82,
+          metalness: 0.02
+        }
+      );
+      grass.position.set(0, -grassH * 0.5, 0);
       pGroup.add(grass);
 
-      // Bright lime front edge highlight strip
-      const trim = mk(new THREE.BoxGeometry(p.width + 0.2, 0.08, 0.12), '#86efac', {
-        emissive: '#4ade80',
-        emissiveIntensity: 0.25
+      // Decorative cobblestone pilasters & recessed aqueduct arch bays on front face (offset cleanly >= 0.02m)
+      const baySpacing = 2.6;
+      const bayCount = Math.max(1, Math.floor((p.width - 0.8) / baySpacing));
+      const actualSpan = (p.width - 0.9) / bayCount;
+      for (let bi = 0; bi <= bayCount; bi++) {
+        const px = -p.width * 0.5 + 0.45 + bi * actualSpan;
+        const pier = mkTex(
+          new THREE.BoxGeometry(0.32, stoneH - 0.04, 0.14),
+          'stoneAshlar',
+          '#e8decb',
+          { repeatX: 0.5, repeatY: Math.max(0.5, stoneH / 1.2), roughness: 0.76, noOutline: true }
+        );
+        pier.position.set(px, -topLayersH - stoneH * 0.5, 1.24 + 0.05);
+        pGroup.add(pier);
+
+        // Recessed shadow arch alcove between piers on taller walls
+        if (bi < bayCount && stoneH >= 0.95) {
+          const midX = px + actualSpan * 0.5;
+          const archW = Math.min(1.5, actualSpan - 0.56);
+          const archH = Math.min(stoneH - 0.22, 1.45);
+          const alcove = mk(new THREE.BoxGeometry(archW, archH, 0.04), '#3d352c', {
+            roughness: 0.95,
+            castShadow: false,
+            noOutline: true
+          });
+          alcove.position.set(midX, -topLayersH - archH * 0.5 - 0.14, 1.252);
+          pGroup.add(alcove);
+
+          const keystone = mk(new THREE.BoxGeometry(0.24, 0.22, 0.12), '#f2e8d5', {
+            roughness: 0.72,
+            noOutline: true
+          });
+          keystone.position.set(midX, -topLayersH - 0.14, 1.295);
+          pGroup.add(keystone);
+        }
+      }
+
+      // Low carved stone parapet bollards along the rear edge (Z = -1.24, out of play lane)
+      if (p.width >= 5.5) {
+        const postCount = Math.floor(p.width / 2.8);
+        for (let i = 0; i <= postCount; i++) {
+          const bx = -p.width * 0.44 + (i / Math.max(1, postCount)) * (p.width * 0.88);
+          const bollard = mkTex(new THREE.BoxGeometry(0.22, 0.42, 0.22), 'stoneAshlar', '#e6dcc8', {
+            repeatX: 0.5,
+            repeatY: 0.5,
+            roughness: 0.78,
+            noOutline: true
+          });
+          bollard.position.set(bx, 0.21, -1.23);
+          const cap = mk(new THREE.BoxGeometry(0.28, 0.07, 0.28), '#f5ede0', { roughness: 0.7, noOutline: true });
+          cap.position.set(bx, 0.45, -1.23);
+          pGroup.add(bollard, cap);
+        }
+      }
+
+      // 3D swaying grass blade tufts & tiny colorful wildflowers along front/back grass lips
+      const tuftCount = Math.max(3, Math.floor(p.width * 0.85));
+      for (let ti = 0; ti < tuftCount; ti++) {
+        const tx = -p.width * 0.46 + (ti / Math.max(1, tuftCount - 1)) * (p.width * 0.92);
+        const tz = ti % 2 === 0 ? 1.24 : -1.22;
+        const tuft = new THREE.Group();
+        tuft.position.set(tx, 0.01, tz);
+
+        for (let b = 0; b < 3; b++) {
+          const blade = mk(grassBladeGeo, b === 1 ? '#4ade80' : '#22c55e', {
+            roughness: 0.75,
+            castShadow: false,
+            noOutline: true
+          });
+          blade.position.set((b - 1) * 0.06, 0.1, (b % 2) * 0.03);
+          blade.rotation.z = (b - 1) * 0.32;
+          tuft.add(blade);
+        }
+
+        if (ti % 3 === 0) {
+          const flower = mk(flowerBudGeo, flowerPalette[ti % flowerPalette.length], {
+            emissive: flowerPalette[ti % flowerPalette.length],
+            emissiveIntensity: 0.18,
+            roughness: 0.5,
+            castShadow: false,
+            noOutline: true
+          });
+          flower.position.set(0.05, 0.22, 0.02);
+          tuft.add(flower);
+        }
+
+        pGroup.add(tuft);
+        swayingGrass.push({ obj: tuft, phase: tx * 0.9 + ti * 0.7, baseRotZ: 0 });
+      }
+    } else if (p.id === 'sky_bonus') {
+      // Wooden Sky Bonus Bridge: weathered timberPlanks deck + iron truss + rear guardrails + glowing end lanterns
+      const deckH = 0.26;
+      const beamH = p.height - deckH;
+      const deck = mkTex(new THREE.BoxGeometry(p.width, deckH, 1.56), 'timberPlanks', '#f3dec4', {
+        repeatX: 2.5,
+        repeatY: 1.0,
+        bumpScale: 0.055,
+        roughness: 0.78
       });
-      trim.position.set(0, -0.05, 1.32);
-      pGroup.add(trim);
+      deck.position.set(0, -deckH * 0.5, 0);
+      pGroup.add(deck);
+
+      const underBeam = mk(new THREE.BoxGeometry(p.width - 0.16, beamH, 1.22), '#334155', {
+        metalness: 0.65,
+        roughness: 0.42
+      });
+      underBeam.position.set(0, -deckH - beamH * 0.5, 0);
+      pGroup.add(underBeam);
+
+      // Front brass rim plates with bolts (offset cleanly at Z = +0.80)
+      const rimBar = mk(new THREE.BoxGeometry(p.width + 0.04, 0.08, 0.05), '#d97706', {
+        metalness: 0.72,
+        roughness: 0.3,
+        noOutline: true
+      });
+      rimBar.position.set(0, -0.14, 0.805);
+      pGroup.add(rimBar);
+
+      // Rear wooden guardrail posts, horizontal rail, and twin glowing bridge lanterns
+      const railPosts = 5;
+      for (let i = 0; i < railPosts; i++) {
+        const rx = -p.width * 0.46 + (i / (railPosts - 1)) * (p.width * 0.92);
+        const isEnd = i === 0 || i === railPosts - 1;
+        const postH = isEnd ? 0.98 : 0.76;
+        const post = mkTex(new THREE.BoxGeometry(0.11, postH, 0.11), 'timberPlanks', '#e2c49e', {
+          repeatX: 0.5,
+          repeatY: 1,
+          roughness: 0.8,
+          noOutline: true
+        });
+        post.position.set(rx, postH * 0.5, -0.72);
+        pGroup.add(post);
+
+        const bolt = mk(new THREE.CylinderGeometry(0.025, 0.025, 0.15, 6), '#475569', {
+          metalness: 0.75,
+          roughness: 0.35,
+          noOutline: true
+        });
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(rx, 0.55, -0.72);
+        pGroup.add(bolt);
+
+        if (isEnd) {
+          const cap = mk(new THREE.ConeGeometry(0.12, 0.12, 4), '#334155', { metalness: 0.6, roughness: 0.4, noOutline: true });
+          cap.position.set(rx, postH + 0.22, -0.72);
+          const lantern = mk(new THREE.BoxGeometry(0.14, 0.18, 0.14), '#fef3c7', {
+            emissive: '#fbbf24',
+            emissiveIntensity: 1.15,
+            roughness: 0.18,
+            castShadow: false,
+            noOutline: true
+          });
+          lantern.position.set(rx, postH + 0.08, -0.72);
+          pGroup.add(cap, lantern);
+        }
+      }
+      const topRail = mkTex(new THREE.BoxGeometry(p.width * 0.94, 0.08, 0.09), 'timberPlanks', '#e8cba5', {
+        repeatX: 2.5,
+        repeatY: 0.5,
+        roughness: 0.78,
+        noOutline: true
+      });
+      topRail.position.set(0, 0.72, -0.72);
+      pGroup.add(topRail);
     } else if (p.kind === 'brick') {
-      const brick = mk(new THREE.BoxGeometry(p.width, p.height, 1.35), '#ea580c', { roughness: 0.65 });
+      // Crisp terracotta masonry brick block with stone/brass architectural lip trim
+      const brick = mkTex(new THREE.BoxGeometry(p.width, p.height, 1.36), 'terracottaBrick', '#ffffff', {
+        repeatX: Math.max(1, p.width / 0.85),
+        repeatY: 1,
+        bumpScale: 0.055,
+        roughness: 0.78
+      });
       brick.position.set(0, -p.height * 0.5, 0);
       pGroup.add(brick);
 
-      // Crisp cream mortar grooves
-      const grooveH = mk(new THREE.BoxGeometry(p.width + 0.03, 0.05, 1.38), '#fed7aa');
-      grooveH.position.set(0, -p.height * 0.5, 0);
-      pGroup.add(grooveH);
+      // Non-overlapping top & bottom carved limestone/brass edge lips (offset by 0.025m)
+      for (const ty of [-0.045, -p.height + 0.045]) {
+        const lip = mk(new THREE.BoxGeometry(p.width + 0.05, 0.07, 1.41), '#d6c3a5', {
+          roughness: 0.65,
+          metalness: 0.15,
+          noOutline: true
+        });
+        lip.position.set(0, ty, 0);
+        pGroup.add(lip);
+      }
     } else if (p.kind === 'wonder_block') {
-      const block = mk(new THREE.BoxGeometry(p.width, p.height, 1.35), '#facc15', {
-        emissive: '#eab308',
-        emissiveIntensity: 0.35,
-        roughness: 0.35
+      // Ornate Golden-Brass Wonder / Gear Block
+      const block = mkTex(new THREE.BoxGeometry(p.width, p.height, 1.36), 'brassGearBlock', '#ffffff', {
+        repeatX: 1,
+        repeatY: 1,
+        bumpScale: 0.05,
+        metalness: 0.55,
+        roughness: 0.34,
+        emissive: '#d97706',
+        emissiveIntensity: 0.2
       });
       block.position.set(0, -p.height * 0.5, 0);
       pGroup.add(block);
 
-      // Glowing "?" jewel emblem on front face (+Z)
-      const emblem = mk(new THREE.OctahedronGeometry(0.18, 0), '#fffbeb', {
-        emissive: '#fef08a',
-        emissiveIntensity: 0.85
-      });
-      emblem.position.set(0, -p.height * 0.5, 0.72);
-      pGroup.add(emblem);
-    } else if (p.kind === 'moving_h' || p.kind === 'moving_v') {
-      const bodyHex = p.kind === 'moving_h' ? '#0ea5e9' : '#a855f7';
-      const glowHex = p.kind === 'moving_h' ? '#38bdf8' : '#d8b4fe';
-      const deck = mk(new THREE.BoxGeometry(p.width, p.height, 1.55), bodyHex, {
-        emissive: bodyHex,
-        emissiveIntensity: 0.22,
-        roughness: 0.4
-      });
-      deck.position.set(0, -p.height * 0.5, 0);
-      pGroup.add(deck);
+      // Gleaming chamfered brass edge trim bars (strictly non-overlapping corners)
+      const trimMatOpts = { metalness: 0.78, roughness: 0.24, emissive: '#b45309', emissiveIntensity: 0.15, noOutline: true };
+      const topTrim = mk(new THREE.BoxGeometry(p.width + 0.06, 0.07, 1.42), '#fde047', trimMatOpts);
+      topTrim.position.set(0, -0.035, 0);
+      const botTrim = mk(new THREE.BoxGeometry(p.width + 0.06, 0.07, 1.42), '#d97706', trimMatOpts);
+      botTrim.position.set(0, -p.height + 0.035, 0);
+      pGroup.add(topTrim, botTrim);
 
-      // Side glowing thrusters / chevrons
-      for (const sx of [-p.width * 0.38, p.width * 0.38]) {
-        const pod = mk(new THREE.CylinderGeometry(0.14, 0.18, 0.22, 10), glowHex, {
-          emissive: glowHex,
-          emissiveIntensity: 0.7
+      // Rotating embossed 3D brass gear emblem on front face (Z = 0.72 -> 0.04m clear of 0.68 face)
+      const gearEmblem = buildBrassGear(0.22, 0.05, 8, '#fffbeb');
+      gearEmblem.position.set(0, -p.height * 0.5, 0.725);
+      pGroup.add(gearEmblem);
+      spinningGears.push({ obj: gearEmblem, speed: 1.55 });
+    } else if (p.kind === 'moving_h' || p.kind === 'moving_v') {
+      // Riveted brass-and-steel clockwork lift carriage
+      const bodyTint = p.kind === 'moving_h' ? '#93c5fd' : '#c4b5fd';
+      const glowHex = p.kind === 'moving_h' ? '#38bdf8' : '#fbbf24';
+      const treadH = 0.09;
+      const bodyH = p.height - treadH;
+
+      const tread = mkTex(new THREE.BoxGeometry(p.width + 0.04, treadH, 1.6), 'timberPlanks', '#eed9b7', {
+        repeatX: 1.5,
+        repeatY: 1,
+        roughness: 0.72
+      });
+      tread.position.set(0, -treadH * 0.5, 0);
+      pGroup.add(tread);
+
+      const carriage = mkTex(new THREE.BoxGeometry(p.width, bodyH, 1.54), 'rivetedConduit', bodyTint, {
+        repeatX: 1.5,
+        repeatY: 0.5,
+        bumpScale: 0.045,
+        metalness: 0.55,
+        roughness: 0.36
+      });
+      carriage.position.set(0, -treadH - bodyH * 0.5, 0);
+      pGroup.add(carriage);
+
+      // Brass side trim bar on front face (offset cleanly by 0.025m)
+      const rail = mk(new THREE.BoxGeometry(p.width + 0.06, 0.065, 0.05), '#f59e0b', {
+        metalness: 0.78,
+        roughness: 0.24,
+        noOutline: true
+      });
+      rail.position.set(0, -treadH - bodyH * 0.5, 0.795);
+      pGroup.add(rail);
+
+      // Spinning brass clockwork side gears & glowing thruster nozzles underneath
+      for (const sx of [-p.width * 0.36, p.width * 0.36]) {
+        const sideGear = buildBrassGear(0.16, 0.045, 8, glowHex);
+        sideGear.position.set(sx, -treadH - bodyH * 0.5, 0.845);
+        pGroup.add(sideGear);
+        spinningGears.push({ obj: sideGear, speed: sx < 0 ? 2.4 : -2.4 });
+
+        const nozzle = mk(new THREE.CylinderGeometry(0.12, 0.16, 0.16, 10), '#475569', {
+          metalness: 0.72,
+          roughness: 0.32,
+          noOutline: true
         });
-        pod.position.set(sx, -p.height - 0.08, 0);
-        pGroup.add(pod);
+        nozzle.position.set(sx, -p.height - 0.08, 0);
+        const thrusterGlow = mk(new THREE.ConeGeometry(0.11, 0.22, 8), glowHex, {
+          emissive: glowHex,
+          emissiveIntensity: 1.0,
+          castShadow: false,
+          noOutline: true
+        });
+        thrusterGlow.rotation.x = Math.PI;
+        thrusterGlow.position.set(sx, -p.height - 0.24, 0);
+        pGroup.add(nozzle, thrusterGlow);
       }
     } else if (p.kind === 'pipe_overhead') {
-      // Classic vibrant emerald horizontal Warp Pipe supported by rear stanchions so the front lane stays 100% clear!
-      const tube = mk(new THREE.CylinderGeometry(0.56, 0.56, p.width - 0.24, 18), '#16a34a', {
-        roughness: 0.32,
-        metalness: 0.1
-      });
+      // Riveted cobalt-blue & brass-banded industrial conduit pipe
+      const pipeY = -p.height * 0.5;
+      const tube = mkTex(
+        new THREE.CylinderGeometry(0.55, 0.55, p.width - 0.34, 22),
+        'rivetedConduit',
+        '#7dd3fc',
+        {
+          repeatX: 2,
+          repeatY: 1.5,
+          bumpScale: 0.05,
+          metalness: 0.52,
+          roughness: 0.36
+        }
+      );
       tube.rotation.z = Math.PI / 2;
-      tube.position.set(0, -p.height * 0.5, 0);
+      tube.position.set(0, pipeY, 0);
       pGroup.add(tube);
 
-      for (const ex of [-p.width * 0.46, p.width * 0.46]) {
-        const lip = mk(new THREE.CylinderGeometry(0.66, 0.66, 0.26, 18), '#22c55e', {
-          emissive: '#15803d',
-          emissiveIntensity: 0.2,
-          roughness: 0.28
-        });
-        lip.rotation.z = Math.PI / 2;
-        lip.position.set(ex, -p.height * 0.5, 0);
-        pGroup.add(lip);
+      // Central brass expansion band
+      const midBand = mk(new THREE.CylinderGeometry(0.6, 0.6, 0.18, 22), '#d97706', {
+        metalness: 0.78,
+        roughness: 0.26,
+        noOutline: true
+      });
+      midBand.rotation.z = Math.PI / 2;
+      midBand.position.set(0, pipeY, 0);
+      pGroup.add(midBand);
 
-        // Rear support pillar tucked behind the play lane (Z = -1.15)
-        const pillar = mk(new THREE.BoxGeometry(0.24, 2.2, 0.24), '#15803d');
-        pillar.position.set(ex, -1.25, -1.15);
-        pGroup.add(pillar);
+      // End flanged brass collars + perimeter bolt studs + dark slatted intake grates + rear mounting brackets
+      const boltGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.08, 6);
+      for (const side of [-1, 1] as const) {
+        const ex = side * (p.width * 0.5 - 0.14);
+        const flange = mk(new THREE.CylinderGeometry(0.66, 0.66, 0.24, 22), '#eab308', {
+          metalness: 0.78,
+          roughness: 0.26
+        });
+        flange.rotation.z = Math.PI / 2;
+        flange.position.set(ex, pipeY, 0);
+        pGroup.add(flange);
+
+        // 8 bolt studs around flange rim
+        for (let bi = 0; bi < 8; bi++) {
+          const ang = (bi / 8) * Math.PI * 2;
+          const stud = mk(boltGeo, '#fef08a', { metalness: 0.82, roughness: 0.22, noOutline: true });
+          stud.rotation.z = Math.PI / 2;
+          stud.position.set(ex + side * 0.125, pipeY + Math.sin(ang) * 0.58, Math.cos(ang) * 0.58);
+          pGroup.add(stud);
+        }
+
+        // Dark recessed intake backing + slatted grate bars inside pipe opening
+        const grateBack = mk(new THREE.CylinderGeometry(0.49, 0.49, 0.04, 18), '#0f172a', {
+          roughness: 0.9,
+          castShadow: false,
+          noOutline: true
+        });
+        grateBack.rotation.z = Math.PI / 2;
+        grateBack.position.set(ex + side * 0.11, pipeY, 0);
+        pGroup.add(grateBack);
+
+        for (let s = -2; s <= 2; s++) {
+          const slat = mk(new THREE.BoxGeometry(0.04, 0.05, Math.sqrt(Math.max(0.05, 0.46 * 0.46 - (s * 0.16) ** 2)) * 1.9), '#334155', {
+            metalness: 0.65,
+            roughness: 0.38,
+            noOutline: true
+          });
+          slat.position.set(ex + side * 0.14, pipeY + s * 0.16, 0);
+          pGroup.add(slat);
+        }
+
+        // Stone-and-iron rear mounting stanchion tucked cleanly at Z = -1.25 (play lane 100% clear!)
+        const stanchionX = side * (p.width * 0.36);
+        const stoneBase = mkTex(new THREE.BoxGeometry(0.44, 0.55, 0.42), 'cobblestone', '#e8decb', {
+          repeatX: 0.5,
+          repeatY: 0.5,
+          roughness: 0.85,
+          noOutline: true
+        });
+        stoneBase.position.set(stanchionX, -p.height - 0.78, -1.25);
+        const ironPost = mk(new THREE.BoxGeometry(0.24, 1.9, 0.24), '#334155', {
+          metalness: 0.68,
+          roughness: 0.38,
+          noOutline: true
+        });
+        ironPost.position.set(stanchionX, -1.2, -1.25);
+        const bracketArm = mk(new THREE.BoxGeometry(0.26, 0.22, 1.1), '#475569', {
+          metalness: 0.68,
+          roughness: 0.38,
+          noOutline: true
+        });
+        bracketArm.position.set(stanchionX, pipeY, -0.72);
+        pGroup.add(stoneBase, ironPost, bracketArm);
       }
 
-      // Slide chevron indicator stripe underneath
-      const stripe = mk(new THREE.BoxGeometry(p.width * 0.7, 0.08, 0.14), '#facc15', {
-        emissive: '#eab308',
-        emissiveIntensity: 0.65
+      // Golden slide-indicator bar along front lower lip (offset cleanly at Z = +0.64)
+      const slideBar = mk(new THREE.BoxGeometry(p.width * 0.64, 0.08, 0.07), '#facc15', {
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.65,
+        metalness: 0.5,
+        roughness: 0.25,
+        noOutline: true
       });
-      stripe.position.set(0, -p.height + 0.06, 0.58);
-      pGroup.add(stripe);
+      slideBar.position.set(0, -p.height + 0.12, 0.62);
+      pGroup.add(slideBar);
+
+      // Draped lush ivy vines & tiny blossoms hanging off upper/rear pipe edge
+      for (let v = 0; v < 7; v++) {
+        const vx = -p.width * 0.38 + v * (p.width * 0.125);
+        const leaf = mk(ivyLeafGeo, v % 2 === 0 ? '#16a34a' : '#22c55e', {
+          roughness: 0.75,
+          castShadow: false,
+          noOutline: true
+        });
+        leaf.scale.set(1.1, 1.35, 0.7);
+        leaf.position.set(vx, pipeY + 0.42 - (v % 3) * 0.14, v % 2 === 0 ? 0.48 : -0.52);
+        pGroup.add(leaf);
+        if (v % 3 === 1) {
+          const bloom = mk(flowerBudGeo, '#f472b6', {
+            emissive: '#ec4899',
+            emissiveIntensity: 0.25,
+            castShadow: false,
+            noOutline: true
+          });
+          bloom.position.set(vx + 0.06, pipeY + 0.34, 0.56);
+          pGroup.add(bloom);
+        }
+      }
     } else if (p.kind === 'goal_pedestal') {
-      const ped = mk(new THREE.BoxGeometry(p.width, p.height, 1.8), '#fbbf24', {
-        emissive: '#d97706',
-        emissiveIntensity: 0.22,
-        roughness: 0.35
+      // Carved cobblestone & gleaming brass-trimmed victory pedestal
+      const pedBase = mkTex(new THREE.BoxGeometry(p.width, p.height - 0.1, 1.8), 'cobblestone', '#f3eadc', {
+        repeatX: 1.5,
+        repeatY: 0.5,
+        roughness: 0.78
       });
-      ped.position.set(0, -p.height * 0.5, 0);
-      pGroup.add(ped);
+      pedBase.position.set(0, -0.1 - (p.height - 0.1) * 0.5, 0);
+      const pedCap = mk(new THREE.BoxGeometry(p.width + 0.12, 0.1, 1.92), '#eab308', {
+        metalness: 0.75,
+        roughness: 0.26,
+        emissive: '#b45309',
+        emissiveIntensity: 0.18
+      });
+      pedCap.position.set(0, -0.05, 0);
+      pGroup.add(pedBase, pedCap);
     }
 
     group.add(pGroup);
     platformMeshes.set(p.id, pGroup);
   }
 
-  // 2. Spinning Golden Coins
+  // 2. Embossed Golden Medallion Coins (bevelled rim + recessed disc + raised crest)
+  const coinRimGeo = new THREE.TorusGeometry(0.24, 0.044, 6, 12);
+  const coinDiscGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.046, 12);
+  const coinCrestGeo = new THREE.OctahedronGeometry(0.11, 0);
   for (const c of initialCoins) {
     const cGroup = new THREE.Group();
     cGroup.name = c.id;
     cGroup.position.set(c.x, c.y, 0);
 
-    const disc = mk(new THREE.CylinderGeometry(0.26, 0.26, 0.08, 16), '#facc15', {
-      emissive: '#f59e0b',
-      emissiveIntensity: 0.55,
-      metalness: 0.45,
-      roughness: 0.22
+    const rim = mk(coinRimGeo, '#facc15', {
+      emissive: '#d97706',
+      emissiveIntensity: 0.35,
+      metalness: 0.78,
+      roughness: 0.2
+    });
+    const disc = mk(coinDiscGeo, '#eab308', {
+      emissive: '#b45309',
+      emissiveIntensity: 0.3,
+      metalness: 0.68,
+      roughness: 0.26,
+      noOutline: true
     });
     disc.rotation.x = Math.PI / 2;
-    const inner = mk(new THREE.BoxGeometry(0.1, 0.24, 0.11), '#fef08a', {
-      emissive: '#fef08a',
-      emissiveIntensity: 0.6
+    const crest = mk(coinCrestGeo, '#fef9c3', {
+      emissive: '#fde047',
+      emissiveIntensity: 0.6,
+      metalness: 0.5,
+      roughness: 0.18,
+      noOutline: true
     });
-    cGroup.add(disc, inner);
+    crest.scale.set(0.85, 1.18, 0.52);
+
+    cGroup.add(rim, disc, crest);
     group.add(cGroup);
     coinMeshes.set(c.id, cGroup);
   }
 
-  // 3. Bouncy Spring Pad
+  // 3. Cast-Iron, Spiral Brass Coil & Crimson Leather Spring Pad
   for (const sp of initialSprings) {
     const spGroup = new THREE.Group();
     spGroup.name = sp.id;
     spGroup.position.set(sp.x, sp.y, 0);
 
-    const base = mk(new THREE.BoxGeometry(sp.width, 0.14, 1.0), '#334155', { metalness: 0.4 });
-    base.position.set(0, 0.07, 0);
-    const coil = mk(new THREE.CylinderGeometry(0.28, 0.32, 0.34, 12), '#facc15', {
-      metalness: 0.5,
-      roughness: 0.3
+    const base = mk(new THREE.BoxGeometry(sp.width, 0.13, 1.02), '#334155', {
+      metalness: 0.68,
+      roughness: 0.38
     });
-    coil.position.set(0, 0.28, 0);
-    const pad = mk(new THREE.BoxGeometry(sp.width + 0.08, 0.16, 1.08), '#ef4444', {
-      emissive: '#dc2626',
-      emissiveIntensity: 0.45
-    });
-    pad.position.set(0, 0.46, 0);
+    base.position.set(0, 0.065, 0);
+    spGroup.add(base);
 
-    spGroup.add(base, coil, pad);
+    // 4 brass corner anchor bolts
+    for (const bx of [-sp.width * 0.4, sp.width * 0.4]) {
+      for (const bz of [-0.4, 0.4]) {
+        const bolt = mk(new THREE.CylinderGeometry(0.036, 0.036, 0.05, 6), '#f59e0b', {
+          metalness: 0.8,
+          roughness: 0.25,
+          noOutline: true
+        });
+        bolt.position.set(bx, 0.145, bz);
+        spGroup.add(bolt);
+      }
+    }
+
+    // Stacked spiral brass torus coils inside coilGroup (pivot at base Y = 0.13)
+    const coilGroup = new THREE.Group();
+    coilGroup.position.set(0, 0.13, 0);
+    const piston = mk(new THREE.CylinderGeometry(0.09, 0.11, 0.32, 10), '#475569', {
+      metalness: 0.72,
+      roughness: 0.32,
+      noOutline: true
+    });
+    piston.position.set(0, 0.16, 0);
+    coilGroup.add(piston);
+
+    for (let r = 0; r < 3; r++) {
+      const ring = mk(new THREE.TorusGeometry(0.29, 0.044, 8, 18), '#facc15', {
+        metalness: 0.82,
+        roughness: 0.2,
+        emissive: '#b45309',
+        emissiveIntensity: 0.18,
+        noOutline: true
+      });
+      ring.rotation.x = Math.PI / 2;
+      ring.rotation.y = r * 0.35;
+      ring.position.set(0, 0.06 + r * 0.1, 0);
+      coilGroup.add(ring);
+    }
+    spGroup.add(coilGroup);
+
+    // Crimson leather-and-brass cushion top
+    const padGroup = new THREE.Group();
+    padGroup.position.set(0, 0.46, 0);
+    const brassCollar = mk(new THREE.BoxGeometry(sp.width + 0.08, 0.07, 1.08), '#d97706', {
+      metalness: 0.78,
+      roughness: 0.24
+    });
+    brassCollar.position.set(0, -0.02, 0);
+    const cushion = mk(new THREE.BoxGeometry(sp.width + 0.02, 0.12, 1.02), '#dc2626', {
+      emissive: '#991b1b',
+      emissiveIntensity: 0.32,
+      roughness: 0.48
+    });
+    cushion.position.set(0, 0.065, 0);
+    const topBoss = mk(new THREE.CylinderGeometry(0.18, 0.21, 0.03, 12), '#fde047', {
+      metalness: 0.75,
+      roughness: 0.22,
+      noOutline: true
+    });
+    topBoss.position.set(0, 0.14, 0);
+    padGroup.add(brassCollar, cushion, topBoss);
+    spGroup.add(padGroup);
+
     group.add(spGroup);
-    springVisuals.set(sp.id, { pad, coil });
+    springVisuals.set(sp.id, { pad: padGroup, coil: coilGroup });
   }
 
-  // 4. Patrolling Target Enemies (Vibrant Wonder Critters!)
+  // 4. Stylized Steampunk / Clockwork Patrolling Critters (brass helmet, goggles, spinning wind-up key)
   for (const e of initialEnemies) {
     const eGroup = new THREE.Group();
     eGroup.name = e.id;
     eGroup.position.set(e.x, e.y, 0);
 
     const isCaptain = e.maxHp > 1;
-    const body = mk(new THREE.SphereGeometry(0.42, 14, 12), isCaptain ? '#f97316' : '#ef4444', {
-      emissive: isCaptain ? '#c2410c' : '#b91c1c',
-      emissiveIntensity: 0.28,
-      roughness: 0.4
+    const bodyGroup = new THREE.Group();
+    bodyGroup.position.set(0, 0.56, 0);
+
+    // Riveted brass/copper armored dome chassis
+    const dome = mk(new THREE.SphereGeometry(0.41, 14, 12), isCaptain ? '#d97706' : '#dc2626', {
+      metalness: 0.52,
+      roughness: 0.34,
+      emissive: isCaptain ? '#92400e' : '#7f1d1d',
+      emissiveIntensity: 0.18
     });
-    body.scale.set(1.05, 0.96, 0.95);
-    body.position.set(0, 0.56, 0);
-    eGroup.add(body);
+    dome.scale.set(1.06, 0.94, 0.94);
+    bodyGroup.add(dome);
 
-    // Expressive cartoon eyes facing +Z / side
-    for (const ez of [-0.14, 0.14]) {
-      const eyeWhite = mk(new THREE.SphereGeometry(0.11, 10, 8), '#ffffff');
-      eyeWhite.position.set(0.32, 0.66, ez);
-      const pupil = mk(new THREE.SphereGeometry(0.055, 8, 8), '#0f172a');
-      pupil.position.set(0.4, 0.66, ez);
-      eGroup.add(eyeWhite, pupil);
+    // Dark iron riveted belt rim around chassis equator
+    const belt = mk(new THREE.CylinderGeometry(0.44, 0.44, 0.11, 14), '#334155', {
+      metalness: 0.72,
+      roughness: 0.35,
+      noOutline: true
+    });
+    belt.position.set(0, -0.08, 0);
+    bodyGroup.add(belt);
+
+    // Brass-rimmed steampunk goggles & expressive eyes facing +X
+    const strap = mk(new THREE.TorusGeometry(0.41, 0.032, 6, 16), '#451a03', { roughness: 0.7, noOutline: true });
+    strap.rotation.x = Math.PI / 2;
+    strap.position.set(0, 0.1, 0);
+    bodyGroup.add(strap);
+
+    for (const ez of [-0.145, 0.145]) {
+      const bezel = mk(new THREE.CylinderGeometry(0.125, 0.125, 0.08, 12), '#f59e0b', {
+        metalness: 0.8,
+        roughness: 0.24,
+        noOutline: true
+      });
+      bezel.rotation.z = Math.PI / 2;
+      bezel.position.set(0.35, 0.11, ez);
+
+      const lens = mk(new THREE.SphereGeometry(0.095, 10, 8), isCaptain ? '#fef08a' : '#e0f2fe', {
+        emissive: isCaptain ? '#facc15' : '#38bdf8',
+        emissiveIntensity: 0.55,
+        roughness: 0.15,
+        noOutline: true
+      });
+      lens.position.set(0.37, 0.11, ez);
+
+      const pupil = mk(new THREE.SphereGeometry(0.048, 8, 8), '#0f172a', { noOutline: true });
+      pupil.position.set(0.45, 0.11, ez);
+      bodyGroup.add(bezel, lens, pupil);
     }
 
-    // Target bullseye emblem on torso or golden captain crown
+    // Captain brass crown/chimney vs trooper brass pressure gauge
     if (isCaptain) {
-      const crown = mk(new THREE.ConeGeometry(0.2, 0.28, 6), '#facc15', {
-        emissive: '#eab308',
-        emissiveIntensity: 0.5
+      const crown = mk(new THREE.CylinderGeometry(0.18, 0.24, 0.22, 6), '#facc15', {
+        metalness: 0.78,
+        roughness: 0.24,
+        emissive: '#b45309',
+        emissiveIntensity: 0.25
       });
-      crown.position.set(0, 1.08, 0);
-      eGroup.add(crown);
+      crown.position.set(0, 0.44, 0);
+      bodyGroup.add(crown);
     } else {
-      const antenna = mk(new THREE.SphereGeometry(0.1, 8, 8), '#fde047', {
-        emissive: '#facc15',
-        emissiveIntensity: 0.6
+      const stem = mk(new THREE.CylinderGeometry(0.035, 0.045, 0.16, 8), '#94a3b8', { metalness: 0.7, noOutline: true });
+      stem.position.set(0, 0.42, 0);
+      const bulb = mk(new THREE.SphereGeometry(0.09, 8, 8), '#fde047', {
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.65,
+        noOutline: true
       });
-      antenna.position.set(0, 1.04, 0);
-      eGroup.add(antenna);
+      bulb.position.set(0, 0.53, 0);
+      bodyGroup.add(stem, bulb);
     }
 
-    const leftFoot = mk(new THREE.BoxGeometry(0.24, 0.18, 0.22), '#451a03');
-    leftFoot.position.set(0.1, 0.09, -0.18);
-    const rightFoot = mk(new THREE.BoxGeometry(0.24, 0.18, 0.22), '#451a03');
-    rightFoot.position.set(-0.1, 0.09, 0.18);
+    // Spinning brass wind-up key on back (-X side)
+    const windupKey = new THREE.Group();
+    windupKey.position.set(-0.44, 0.04, 0);
+    const keyShaft = mk(new THREE.CylinderGeometry(0.032, 0.032, 0.22, 8), '#eab308', {
+      metalness: 0.82,
+      roughness: 0.22,
+      noOutline: true
+    });
+    keyShaft.rotation.z = Math.PI / 2;
+    keyShaft.position.set(-0.08, 0, 0);
+    const loopTop = mk(new THREE.TorusGeometry(0.1, 0.028, 6, 12), '#facc15', {
+      metalness: 0.82,
+      roughness: 0.22,
+      noOutline: true
+    });
+    loopTop.rotation.y = Math.PI / 2;
+    loopTop.position.set(-0.22, 0.095, 0);
+    const loopBot = mk(new THREE.TorusGeometry(0.1, 0.028, 6, 12), '#facc15', {
+      metalness: 0.82,
+      roughness: 0.22,
+      noOutline: true
+    });
+    loopBot.rotation.y = Math.PI / 2;
+    loopBot.position.set(-0.22, -0.095, 0);
+    windupKey.add(keyShaft, loopTop, loopBot);
+    bodyGroup.add(windupKey);
+    eGroup.add(bodyGroup);
+
+    // Sturdy riveted leather-and-iron boots
+    const makeBoot = (zPos: number, xPos: number) => {
+      const boot = new THREE.Group();
+      boot.position.set(xPos, 0.1, zPos);
+      const upper = mk(new THREE.BoxGeometry(0.28, 0.16, 0.22), '#451a03', { roughness: 0.72 });
+      const sole = mk(new THREE.BoxGeometry(0.31, 0.05, 0.24), '#334155', { metalness: 0.65, roughness: 0.4, noOutline: true });
+      sole.position.y = -0.075;
+      boot.add(upper, sole);
+      return boot;
+    };
+    const leftFoot = makeBoot(-0.18, 0.1);
+    const rightFoot = makeBoot(0.18, -0.1);
     eGroup.add(leftFoot, rightFoot);
 
     group.add(eGroup);
-    enemyVisuals.set(e.id, { root: eGroup, body, leftFoot, rightFoot });
+    enemyVisuals.set(e.id, { root: eGroup, body: bodyGroup, leftFoot, rightFoot, windupKey });
   }
 
-  // 5. Goal Flagpole at X = GOAL_X
+  // 5. Goal Flagpole & Miniature Mediterranean Aqueduct Castle Arch at X = GOAL_X
   const flagGroup = new THREE.Group();
   flagGroup.name = 'goal_flagpole';
   flagGroup.position.set(GOAL_X, 1.65, 0);
 
-  const pole = mk(new THREE.CylinderGeometry(0.075, 0.085, 4.1, 12), '#e2e8f0', {
-    metalness: 0.65,
-    roughness: 0.25
+  const pole = mk(new THREE.CylinderGeometry(0.07, 0.088, 4.15, 12), '#e2e8f0', {
+    metalness: 0.75,
+    roughness: 0.22
   });
-  pole.position.set(0, 2.05, 0);
+  pole.position.set(0, 2.075, 0);
   flagGroup.add(pole);
 
-  const finial = mk(new THREE.OctahedronGeometry(0.26, 0), '#facc15', {
-    emissive: '#f59e0b',
-    emissiveIntensity: 0.75
-  });
-  finial.position.set(0, 4.2, 0);
+  for (const cy of [0.15, 1.5, 2.9, 4.05]) {
+    const collar = mk(new THREE.TorusGeometry(0.1, 0.032, 6, 12), '#f59e0b', {
+      metalness: 0.82,
+      roughness: 0.22,
+      noOutline: true
+    });
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, cy, 0);
+    flagGroup.add(collar);
+  }
+
+  const finial = buildBrassGear(0.3, 0.08, 8, '#fef08a');
+  finial.position.set(0, 4.35, 0);
   flagGroup.add(finial);
 
-  const pennant = mk(new THREE.BoxGeometry(1.15, 0.68, 0.08), '#ec4899', {
-    emissive: '#db2777',
-    emissiveIntensity: 0.45
+  const starRing = mk(new THREE.TorusGeometry(0.45, 0.048, 8, 20), '#facc15', {
+    emissive: '#f59e0b',
+    emissiveIntensity: 0.55,
+    metalness: 0.8,
+    roughness: 0.2
   });
-  pennant.position.set(-0.58, 3.55, 0);
-  flagGroup.add(pennant);
-
-  const starRing = mk(new THREE.TorusGeometry(0.42, 0.055, 8, 20), '#38bdf8', {
-    emissive: '#0ea5e9',
-    emissiveIntensity: 0.7
-  });
-  starRing.position.set(0, 4.2, 0);
+  starRing.position.set(0, 4.35, 0);
   flagGroup.add(starRing);
+
+  // Crimson-and-gold royal pennant banner
+  const pennant = new THREE.Group();
+  pennant.position.set(0, 3.55, 0);
+  const bannerCloth = mk(new THREE.BoxGeometry(1.24, 0.7, 0.06), '#b91c1c', {
+    emissive: '#991b1b',
+    emissiveIntensity: 0.3,
+    roughness: 0.65
+  });
+  bannerCloth.position.set(-0.66, 0, 0);
+  const goldTrimTop = mk(new THREE.BoxGeometry(1.26, 0.08, 0.08), '#facc15', {
+    metalness: 0.7,
+    roughness: 0.28,
+    noOutline: true
+  });
+  goldTrimTop.position.set(-0.66, 0.32, 0);
+  const goldTrimBot = mk(new THREE.BoxGeometry(1.26, 0.08, 0.08), '#facc15', {
+    metalness: 0.7,
+    roughness: 0.28,
+    noOutline: true
+  });
+  goldTrimBot.position.set(-0.66, -0.32, 0);
+  const bannerCrest = mk(new THREE.OctahedronGeometry(0.16, 0), '#fef08a', {
+    emissive: '#fde047',
+    emissiveIntensity: 0.55,
+    noOutline: true
+  });
+  bannerCrest.scale.set(1, 1, 0.45);
+  bannerCrest.position.set(-0.66, 0, 0.05);
+  pennant.add(bannerCloth, goldTrimTop, goldTrimBot, bannerCrest);
+  flagGroup.add(pennant);
   group.add(flagGroup);
 
+  // Decorative Miniature Castle Archway behind GOAL_X (Z = -1.95, cleanly behind play lane)
+  const castleGroup = new THREE.Group();
+  castleGroup.position.set(GOAL_X + 0.45, 1.2, -1.95);
+  for (const tx of [-1.25, 1.25]) {
+    const tower = mkTex(new THREE.CylinderGeometry(0.52, 0.58, 3.3, 12), 'cobblestone', '#f0e6d2', {
+      repeatX: 2,
+      repeatY: 2.5,
+      roughness: 0.82
+    });
+    tower.position.set(tx, 1.65, 0);
+    const roof = mkTex(new THREE.ConeGeometry(0.68, 1.15, 12), 'terracottaBrick', '#ffffff', {
+      repeatX: 2,
+      repeatY: 1.5,
+      roughness: 0.75
+    });
+    roof.position.set(tx, 3.85, 0);
+    const spire = mk(new THREE.SphereGeometry(0.1, 8, 8), '#facc15', { metalness: 0.8, roughness: 0.22, noOutline: true });
+    spire.position.set(tx, 4.46, 0);
+    castleGroup.add(tower, roof, spire);
+  }
+  const gateWall = mkTex(new THREE.BoxGeometry(2.1, 2.7, 0.7), 'stoneAshlar', '#ece2ce', {
+    repeatX: 2,
+    repeatY: 2,
+    roughness: 0.8
+  });
+  gateWall.position.set(0, 1.35, 0);
+  const archVoid = mk(new THREE.BoxGeometry(1.15, 1.85, 0.1), '#1c1917', { roughness: 0.95, castShadow: false, noOutline: true });
+  archVoid.position.set(0, 0.92, 0.34);
+  const archKeystone = mk(new THREE.BoxGeometry(0.32, 0.3, 0.16), '#f5ede0', { roughness: 0.7, noOutline: true });
+  archKeystone.position.set(0, 1.98, 0.38);
+  castleGroup.add(gateWall, archVoid, archKeystone);
+  for (let b = -2; b <= 2; b++) {
+    const bar = mk(new THREE.CylinderGeometry(0.025, 0.025, 1.8, 6), '#334155', { metalness: 0.7, noOutline: true });
+    bar.position.set(b * 0.22, 0.92, 0.39);
+    castleGroup.add(bar);
+  }
+  group.add(castleGroup);
+
   // 6. Glowing Side-Shooter Energy Bolt Pool
+  const boltCoreGeo = new THREE.CapsuleGeometry(0.11, 0.34, 3, 8);
+  const boltHaloGeo = new THREE.OctahedronGeometry(0.19, 1);
   const boltPool: THREE.Group[] = [];
   for (let i = 0; i < MAX_PROJECTILES; i++) {
     const bolt = new THREE.Group();
     bolt.visible = false;
-    const core = mk(new THREE.CapsuleGeometry(0.11, 0.34, 6, 10), '#e0f2fe', {
+    const core = mk(boltCoreGeo, '#e0f2fe', {
       emissive: '#38bdf8',
-      emissiveIntensity: 1.2
+      emissiveIntensity: 1.25,
+      castShadow: false,
+      noOutline: true
     });
     core.rotation.z = Math.PI / 2;
-    const halo = mk(new THREE.SphereGeometry(0.2, 10, 8), '#22d3ee', {
+    const halo = mk(boltHaloGeo, '#22d3ee', {
       emissive: '#06b6d4',
-      emissiveIntensity: 0.9
+      emissiveIntensity: 0.85,
+      castShadow: false,
+      noOutline: true
     });
-    halo.scale.set(1.5, 0.85, 0.85);
+    halo.scale.set(1.5, 0.82, 0.82);
     bolt.add(core, halo);
     group.add(bolt);
     boltPool.push(bolt);
   }
 
-  // 7. Joyful Mario Wonder-style Background Scenery (tucked cleanly at Z = -2.6..-5.5)
-  const clouds: THREE.Group[] = [];
+  // 7. Lush Layered Parallax Mediterranean Aqueduct Scenery (Z = -1.25 to -18)
+
+  // 7a. Warm wrought-iron street lanterns along rear platform edges (Z = -1.25)
+  const lanternCoords: [number, number][] = [
+    [1.1, 0],
+    [6.1, 0.9],
+    [14.7, 0],
+    [20.2, 0],
+    [27.4, 1.2]
+  ];
+  for (const [lx, ly] of lanternCoords) {
+    const lantern = buildStreetLantern(1.65);
+    lantern.position.set(lx, ly, -1.24);
+    group.add(lantern);
+  }
+
+  // 7b. Shimmering Turquoise River/Canal Water Plane below Y = -1.45
+  const waterPBR = getWaterRipplePBR(16, 7);
+  const waterMat = createStyledMaterial('#38bdf8', style, {
+    roughness: 0.16,
+    metalness: 0.28,
+    emissive: '#0284c7',
+    emissiveIntensity: 0.18
+  });
+  applyPBRToMaterial(waterMat, waterPBR, 0.04);
+  const waterPlane = new THREE.Mesh(new THREE.PlaneGeometry(66, 26), waterMat);
+  waterPlane.rotation.x = -Math.PI / 2;
+  waterPlane.position.set(15.0, -1.48, -9.5);
+  waterPlane.receiveShadow = true;
+  group.add(waterPlane);
+
+  // 7c. Grand Multi-Arch Limestone Aqueduct Viaduct spanning midground (Z = -6.5)
+  const aqueductGroup = new THREE.Group();
+  aqueductGroup.position.set(0, 0, -6.5);
+  const archSpan = 5.4;
+  const startPierX = -4.2;
+  const archCount = 7;
+
+  // Continuous upper aqueduct channel & stone cornice
+  const aquaLen = archSpan * archCount + 1.4;
+  const aquaCenterX = startPierX + (archSpan * archCount) * 0.5;
+  const upperChannel = mkTex(new THREE.BoxGeometry(aquaLen, 1.15, 1.65), 'stoneAshlar', '#f1e6d2', {
+    repeatX: 16,
+    repeatY: 1,
+    roughness: 0.82,
+    castShadow: false,
+    noOutline: true
+  });
+  upperChannel.position.set(aquaCenterX, 5.15, 0);
+  const upperCornice = mk(new THREE.BoxGeometry(aquaLen + 0.3, 0.24, 1.9), '#f8f1e3', {
+    roughness: 0.74,
+    castShadow: false,
+    noOutline: true
+  });
+  upperCornice.position.set(aquaCenterX, 5.82, 0);
+  aqueductGroup.add(upperChannel, upperCornice);
+
+  for (let i = 0; i <= archCount; i++) {
+    const px = startPierX + i * archSpan;
+    // Sturdy limestone aqueduct pier rising from canal
+    const pier = mkTex(new THREE.BoxGeometry(1.25, 6.2, 1.6), 'cobblestone', '#ede1cc', {
+      repeatX: 1,
+      repeatY: 4,
+      roughness: 0.85,
+      castShadow: false,
+      noOutline: true
+    });
+    pier.position.set(px, 1.5, 0);
+    const pierPlinth = mk(new THREE.BoxGeometry(1.5, 0.55, 1.85), '#d9ccb6', {
+      roughness: 0.88,
+      castShadow: false,
+      noOutline: true
+    });
+    pierPlinth.position.set(px, -1.25, 0);
+    const pierCap = mk(new THREE.BoxGeometry(1.48, 0.24, 1.82), '#f5ecdc', {
+      roughness: 0.75,
+      castShadow: false,
+      noOutline: true
+    });
+    pierCap.position.set(px, 3.05, 0);
+    aqueductGroup.add(pier, pierPlinth, pierCap);
+
+    // Hanging crimson-and-gold royal banners on alternating piers
+    if (i % 2 === 1) {
+      const bannerHolder = new THREE.Group();
+      bannerHolder.position.set(px, 4.45, 0.88);
+      const rod = mk(new THREE.CylinderGeometry(0.035, 0.035, 1.05, 6), '#f59e0b', {
+        metalness: 0.75,
+        castShadow: false,
+        noOutline: true
+      });
+      rod.rotation.z = Math.PI / 2;
+      const cloth = mk(new THREE.BoxGeometry(0.84, 2.05, 0.05), '#b91c1c', {
+        roughness: 0.7,
+        castShadow: false,
+        noOutline: true
+      });
+      cloth.position.set(0, -1.04, 0);
+      const stripe = mk(new THREE.BoxGeometry(0.2, 2.02, 0.07), '#facc15', {
+        metalness: 0.5,
+        roughness: 0.35,
+        castShadow: false,
+        noOutline: true
+      });
+      stripe.position.set(0, -1.04, 0.01);
+      bannerHolder.add(rod, cloth, stripe);
+      aqueductGroup.add(bannerHolder);
+      wavingBanners.push({ obj: bannerHolder, phase: i * 1.1 });
+    }
+
+    // Climbing ivy clusters & flowering pink bougainvillea vines on aqueduct piers
+    if (i % 2 === 0) {
+      for (let v = 0; v < 5; v++) {
+        const ivy = mk(ivyLeafGeo, v % 2 === 0 ? '#15803d' : '#22c55e', {
+          roughness: 0.78,
+          castShadow: false,
+          noOutline: true
+        });
+        ivy.scale.set(2.2, 2.1, 1.1);
+        ivy.position.set(px + (v % 2 === 0 ? 0.45 : -0.45), 2.1 + v * 0.65, 0.85);
+        aqueductGroup.add(ivy);
+
+        if (v >= 2) {
+          const boug = mk(ivyLeafGeo, v % 2 === 0 ? '#ec4899' : '#f472b6', {
+            emissive: '#db2777',
+            emissiveIntensity: 0.16,
+            roughness: 0.65,
+            castShadow: false,
+            noOutline: true
+          });
+          boug.scale.set(1.4, 1.35, 0.9);
+          boug.position.set(px + (v % 2 === 0 ? 0.56 : -0.52), 2.35 + v * 0.65, 0.96);
+          aqueductGroup.add(boug);
+        }
+      }
+    }
+
+    // Semicircular limestone arch ring & carved keystone between piers
+    if (i < archCount) {
+      const archX = px + archSpan * 0.5;
+      const archRing = mkTex(
+        new THREE.TorusGeometry(2.08, 0.38, 6, 12, Math.PI),
+        'stoneAshlar',
+        '#efe4cf',
+        { repeatX: 3, repeatY: 0.5, roughness: 0.8, castShadow: false, noOutline: true }
+      );
+      archRing.position.set(archX, 2.85, 0);
+      archRing.scale.set(1, 0.85, 1.9);
+      const ks = mk(new THREE.BoxGeometry(0.46, 0.52, 1.72), '#faf3e4', {
+        roughness: 0.72,
+        castShadow: false,
+        noOutline: true
+      });
+      ks.position.set(archX, 4.72, 0);
+      aqueductGroup.add(archRing, ks);
+    }
+  }
+
+  // Cascading white-blue waterfall curtain pouring from aqueduct arch #3 into the canal
+  const waterfallX = startPierX + archSpan * 3.1;
+  const waterfallMat = createStyledMaterial('#bae6fd', style, {
+    emissive: '#38bdf8',
+    emissiveIntensity: 0.35,
+    roughness: 0.2
+  });
+  applyPBRToMaterial(waterfallMat, waterPBR, 0.03);
+  const waterfallCurtain = new THREE.Mesh(new THREE.BoxGeometry(1.55, 6.45, 0.22), waterfallMat);
+  waterfallCurtain.position.set(waterfallX, 1.78, 0.45);
+  aqueductGroup.add(waterfallCurtain);
+
+  const waterfallFoam = mk(new THREE.TorusGeometry(0.95, 0.22, 6, 12), '#f0f9ff', {
+    emissive: '#e0f2fe',
+    emissiveIntensity: 0.45,
+    roughness: 0.5,
+    castShadow: false,
+    noOutline: true
+  });
+  waterfallFoam.rotation.x = Math.PI / 2;
+  waterfallFoam.position.set(waterfallX, -1.35, 0.55);
+  aqueductGroup.add(waterfallFoam);
+  group.add(aqueductGroup);
+
+  // 7d. Sunlit Distant Mediterranean Cypress Hills, Turning Windmill & Red-Roofed Village Towers (Z = -11..-17)
   const hillSpecs: [number, number, number, string][] = [
-    [2.5, 2.8, -3.6, '#4ade80'],
-    [10.5, 3.6, -4.4, '#34d399'],
-    [18.5, 3.1, -3.9, '#2dd4bf'],
-    [27.0, 4.0, -4.6, '#4ade80']
+    [-2.5, 5.4, -12.5, '#65a30d'],
+    [9.0, 6.2, -14.5, '#4d7c0f'],
+    [21.5, 5.8, -13.8, '#65a30d'],
+    [34.5, 6.6, -15.2, '#84cc16']
   ];
   for (const [hx, hr, hz, hex] of hillSpecs) {
-    const hill = mk(new THREE.SphereGeometry(hr, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), hex, { roughness: 0.75 });
-    hill.scale.set(1.35, 1.0, 0.55);
-    hill.position.set(hx, -0.4, hz);
+    const hill = mk(new THREE.SphereGeometry(hr, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.5), hex, {
+      roughness: 0.88,
+      castShadow: false,
+      noOutline: true
+    });
+    hill.scale.set(1.65, 0.92, 0.5);
+    hill.position.set(hx, -1.6, hz);
     group.add(hill);
   }
 
-  // Stylized Wonder Mushrooms & Flowers along background edge
-  const flowerXs = [-0.8, 4.6, 15.0, 20.6, 28.0];
-  flowerXs.forEach((fx, idx) => {
-    const stem = mk(new THREE.CylinderGeometry(0.08, 0.11, 1.0, 8), '#fef3c7');
-    stem.position.set(fx, 0.5 + (fx > 26 ? 1.2 : 0), -1.85);
-    const cap = mk(
-      new THREE.SphereGeometry(0.42, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      idx % 2 === 0 ? '#f43f5e' : '#8b5cf6',
-      { emissive: idx % 2 === 0 ? '#e11d48' : '#7c3aed', emissiveIntensity: 0.2 }
-    );
-    cap.position.set(fx, 1.0 + (fx > 26 ? 1.2 : 0), -1.85);
-    group.add(stem, cap);
-  });
+  // Tall slender Mediterranean Cypress trees scattered on midground hills
+  const cypressCoords: [number, number, number][] = [
+    [-1.2, 1.4, -10.4],
+    [1.8, 1.8, -11.2],
+    [14.2, 2.0, -11.5],
+    [16.0, 1.7, -11.0],
+    [25.6, 2.2, -11.6],
+    [27.4, 1.8, -11.1]
+  ];
+  for (const [cx, cy, cz] of cypressCoords) {
+    const trunk = mk(new THREE.CylinderGeometry(0.09, 0.14, 0.9, 6), '#78350f', { castShadow: false, noOutline: true });
+    trunk.position.set(cx, cy, cz);
+    const foliage = mk(new THREE.ConeGeometry(0.42, 2.35, 7), '#166534', { roughness: 0.85, castShadow: false, noOutline: true });
+    foliage.position.set(cx, cy + 1.45, cz);
+    group.add(trunk, foliage);
+  }
 
-  // Fluffy floating sky clouds
+  // Turning Wooden Mediterranean Windmill on sunlit hillside (X = 5.4, Z = -13.2)
+  const windmillGroup = new THREE.Group();
+  windmillGroup.position.set(5.4, 2.6, -13.2);
+  const millTower = mkTex(new THREE.CylinderGeometry(0.75, 1.15, 3.8, 12), 'stoneAshlar', '#f6efe2', {
+    repeatX: 2,
+    repeatY: 3,
+    roughness: 0.84,
+    castShadow: false,
+    noOutline: true
+  });
+  millTower.position.y = 1.9;
+  const millCap = mkTex(new THREE.ConeGeometry(0.95, 1.05, 12), 'terracottaBrick', '#ffffff', {
+    repeatX: 2,
+    repeatY: 1,
+    roughness: 0.78,
+    castShadow: false,
+    noOutline: true
+  });
+  millCap.position.y = 4.25;
+  windmillGroup.add(millTower, millCap);
+
+  const windmillSails = new THREE.Group();
+  windmillSails.position.set(0, 3.55, 0.88);
+  const millHub = mk(new THREE.CylinderGeometry(0.16, 0.18, 0.34, 8), '#78350f', { castShadow: false, noOutline: true });
+  millHub.rotation.x = Math.PI / 2;
+  windmillSails.add(millHub);
+  for (let s = 0; s < 4; s++) {
+    const sailArm = new THREE.Group();
+    sailArm.rotation.z = (s * Math.PI) / 2;
+    const spar = mk(new THREE.BoxGeometry(0.12, 2.4, 0.08), '#78350f', { castShadow: false, noOutline: true });
+    spar.position.set(0, 1.2, 0);
+    const cloth = mk(new THREE.BoxGeometry(0.54, 1.85, 0.03), '#fef3c7', { roughness: 0.85, castShadow: false, noOutline: true });
+    cloth.position.set(0.28, 1.38, 0.04);
+    sailArm.add(spar, cloth);
+    windmillSails.add(sailArm);
+  }
+  windmillGroup.add(windmillSails);
+  group.add(windmillGroup);
+
+  // Sunlit Distant Red-Roofed Hilltop Village Towers (Z = -14..-16.5)
+  const villageSpecs: [number, number, number, number, number][] = [
+    [18.8, 2.2, -14.2, 1.35, 3.4],
+    [20.4, 2.0, -14.8, 1.85, 2.4],
+    [22.4, 2.4, -14.4, 1.25, 4.1],
+    [32.5, 2.6, -15.4, 1.5, 3.8]
+  ];
+  for (const [vx, vy, vz, vw, vh] of villageSpecs) {
+    const tower = mkTex(new THREE.BoxGeometry(vw, vh, vw), 'stoneAshlar', '#f5e8d3', {
+      repeatX: 1,
+      repeatY: 2,
+      roughness: 0.85,
+      castShadow: false,
+      noOutline: true
+    });
+    tower.position.set(vx, vy + vh * 0.5, vz);
+    const roof = mkTex(new THREE.ConeGeometry(vw * 0.88, 1.15, 4), 'terracottaBrick', '#ffffff', {
+      repeatX: 1,
+      repeatY: 1,
+      roughness: 0.78,
+      castShadow: false,
+      noOutline: true
+    });
+    roof.rotation.y = Math.PI / 4;
+    roof.position.set(vx, vy + vh + 0.56, vz);
+    const windowGlow = mk(new THREE.BoxGeometry(vw * 0.28, 0.44, 0.06), '#fef08a', {
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.55,
+      castShadow: false,
+      noOutline: true
+    });
+    windowGlow.position.set(vx, vy + vh * 0.68, vz + vw * 0.52);
+    group.add(tower, roof, windowGlow);
+  }
+
+  // 7e. Sculpted Sunlit Floating Clouds
+  const clouds: THREE.Group[] = [];
   const cloudPositions: [number, number, number][] = [
-    [1.5, 5.2, -3.4],
-    [8.8, 5.7, -4.2],
-    [16.2, 5.4, -3.8],
-    [23.5, 5.9, -4.4],
-    [30.5, 5.5, -3.6]
+    [1.2, 6.0, -9.5],
+    [9.4, 6.6, -11.0],
+    [17.8, 6.2, -10.2],
+    [25.6, 6.8, -11.4],
+    [33.0, 6.1, -9.8]
   ];
   for (const [cx, cy, cz] of cloudPositions) {
     const cGroup = new THREE.Group();
     cGroup.position.set(cx, cy, cz);
-    const p1 = mk(new THREE.SphereGeometry(0.55, 10, 8), '#f8fafc', { roughness: 0.9 });
-    const p2 = mk(new THREE.SphereGeometry(0.42, 10, 8), '#f8fafc', { roughness: 0.9 });
-    p2.position.set(-0.48, -0.1, 0);
-    const p3 = mk(new THREE.SphereGeometry(0.42, 10, 8), '#f8fafc', { roughness: 0.9 });
-    p3.position.set(0.48, -0.1, 0);
-    cGroup.add(p1, p2, p3);
+    const puffs: [number, number, number, number][] = [
+      [0, 0.08, 0, 0.72],
+      [-0.62, -0.08, 0.06, 0.52],
+      [0.64, -0.06, -0.05, 0.54],
+      [0.24, 0.26, -0.08, 0.46]
+    ];
+    for (const [px, py, pz, pr] of puffs) {
+      const puff = mk(new THREE.SphereGeometry(pr, 8, 6), '#fffdf7', {
+        roughness: 0.94,
+        emissive: '#fef3c7',
+        emissiveIntensity: 0.08,
+        castShadow: false,
+        noOutline: true
+      });
+      puff.scale.set(1.25, 0.78, 0.85);
+      puff.position.set(px, py, pz);
+      cGroup.add(puff);
+    }
     group.add(cGroup);
     clouds.push(cGroup);
   }
 
-  const animateCloudsAndFlag = (timeSec: number, goalReached: boolean) => {
+  const animateScenery = (timeSec: number, goalReached: boolean) => {
+    // Drifting sunlit clouds
     clouds.forEach((c, idx) => {
-      c.position.y = cloudPositions[idx][1] + Math.sin(timeSec * 0.9 + idx * 1.4) * 0.16;
+      const base = cloudPositions[idx];
+      c.position.x = base[0] + Math.sin(timeSec * 0.16 + idx * 1.3) * 0.85;
+      c.position.y = base[1] + Math.sin(timeSec * 0.75 + idx * 1.4) * 0.18;
     });
-    finial.rotation.y = timeSec * 2.4;
+
+    // Turning Mediterranean windmill sails
+    windmillSails.rotation.z = -timeSec * 0.85;
+
+    // Animated canal water shimmer & waterfall foam pulse
+    if (waterPBR.colorMap) {
+      waterPBR.colorMap.offset.x = (timeSec * 0.06) % 1;
+      waterPBR.colorMap.offset.y = Math.sin(timeSec * 0.4) * 0.05;
+    }
+    if (waterPBR.bumpMap) {
+      waterPBR.bumpMap.offset.x = (timeSec * 0.06) % 1;
+      waterPBR.bumpMap.offset.y = Math.sin(timeSec * 0.4) * 0.05;
+    }
+    const foamPulse = 1 + Math.sin(timeSec * 5.2) * 0.12;
+    waterfallFoam.scale.set(foamPulse, foamPulse, 1);
+
+    // Spinning brass gears on wonder blocks & moving clockwork platforms
+    for (const g of spinningGears) {
+      g.obj.rotation.z = timeSec * g.speed;
+    }
+
+    // Gentle breeze sway on meadow grass tufts & aqueduct royal banners
+    for (const g of swayingGrass) {
+      g.obj.rotation.z = g.baseRotZ + Math.sin(timeSec * 2.4 + g.phase) * 0.09;
+    }
+    for (const b of wavingBanners) {
+      b.obj.rotation.x = Math.sin(timeSec * 2.6 + b.phase) * 0.1;
+    }
+
+    // Drifting golden sunlit dust motes
+    const posAttr = moteGeo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < moteCount; i++) {
+      posAttr.setXYZ(
+        i,
+        moteBasePos[i * 3] + Math.sin(timeSec * 0.65 + i) * 0.35,
+        moteBasePos[i * 3 + 1] + Math.cos(timeSec * 0.85 + i * 1.3) * 0.24,
+        moteBasePos[i * 3 + 2]
+      );
+    }
+    posAttr.needsUpdate = true;
+
+    // Goal flagpole crown gear & royal pennant
+    finial.rotation.z = timeSec * 1.9;
+    finial.rotation.y = timeSec * 1.4;
     starRing.rotation.y = -timeSec * 1.8;
     starRing.rotation.x = Math.sin(timeSec * 1.3) * 0.35;
     pennant.rotation.y = Math.sin(timeSec * 5.2) * 0.22;
@@ -1446,7 +2510,7 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
 
   const syncVisuals = (state: SideScrollerPlayerState): void => {
     const t = state.timeSec;
-    animateCloudsAndFlag(t, state.goalReached);
+    animateScenery(t, state.goalReached);
 
     // Sync moving platforms & block head-bumps
     for (const p of state.platforms) {
@@ -1474,10 +2538,10 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
       if (!vis) continue;
       const stretch = sp.bounceTimer > 0 ? 1 + Math.sin((sp.bounceTimer / 0.45) * Math.PI * 2.5) * 0.45 : 1;
       vis.coil.scale.set(1, Math.max(0.55, stretch), 1);
-      vis.pad.position.y = 0.28 + 0.18 * Math.max(0.55, stretch);
+      vis.pad.position.y = 0.14 + 0.32 * Math.max(0.55, stretch);
     }
 
-    // Sync patrolling enemies
+    // Sync patrolling clockwork enemies
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
       const vis = enemyVisuals.get(e.id);
@@ -1497,6 +2561,7 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
         vis.leftFoot.position.x = step * 0.14;
         vis.rightFoot.position.x = -step * 0.14;
         vis.body.position.y = 0.56 + Math.abs(step) * 0.06;
+        vis.windupKey.rotation.x = t * 5.8 + i;
       }
     }
 
@@ -1515,7 +2580,7 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
   };
 
   const updateAmbient = (timeSec: number, demoSample?: SideScrollerAutoDemoSample): void => {
-    animateCloudsAndFlag(timeSec, demoSample ? demoSample.x >= GOAL_X - 0.6 : false);
+    animateScenery(timeSec, demoSample ? demoSample.x >= GOAL_X - 0.6 : false);
 
     // Animate moving platforms smoothly in ambient / auto-demo mode
     for (const p of initialPlatforms) {
@@ -1538,7 +2603,7 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
       cMesh.position.y = c.y + Math.sin(timeSec * 3.0 + idx * 0.6) * 0.09;
     });
 
-    // Patrol enemies smoothly in ambient / auto-demo mode
+    // Patrol clockwork enemies smoothly in ambient / auto-demo mode
     initialEnemies.forEach((e, idx) => {
       const vis = enemyVisuals.get(e.id);
       if (!vis) return;
@@ -1554,6 +2619,7 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
       const step = Math.sin(timeSec * 9.0 + idx);
       vis.leftFoot.position.x = step * 0.14;
       vis.rightFoot.position.x = -step * 0.14;
+      vis.windupKey.rotation.x = timeSec * 5.8 + idx;
     });
 
     // Show Auto-Demo glowing energy bolt when shooting!

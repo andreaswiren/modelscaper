@@ -11,3 +11,4 @@ apps/artifact/public/generated
 docs/screenshots
 *.log
 .DS_Store
+.data

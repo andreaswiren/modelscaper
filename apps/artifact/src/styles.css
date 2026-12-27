@@ -901,3 +901,698 @@ textarea:focus-visible {
     border-radius: 0;
   }
 }
+
+/* ================= AUTHENTICATION GATE (.ms-auth-*) ================= */
+.ms-auth-screen {
+  position: relative;
+  width: 100vw;
+  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(14, 165, 233, 0.16) 0%, transparent 52%),
+    radial-gradient(circle at 80% 85%, rgba(99, 102, 241, 0.14) 0%, transparent 48%),
+    var(--bg-canvas);
+  -webkit-overflow-scrolling: touch;
+}
+
+.ms-auth-backdrop-grid {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+  background-size: 36px 36px;
+  mask-image: radial-gradient(circle at 50% 40%, #000 18%, transparent 78%);
+}
+
+.ms-auth-card {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
+  background: rgba(13, 19, 34, 0.88);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 24px 22px 18px;
+  box-shadow:
+    0 28px 70px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(56, 189, 248, 0.08) inset;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ms-auth-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.ms-auth-title {
+  margin: 4px 0 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.ms-auth-subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.ms-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.ms-auth-input {
+  padding: 9px 10px;
+  font-size: 13px;
+}
+
+.ms-auth-password-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.ms-auth-password-wrap .ms-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ms-auth-submit {
+  width: 100%;
+  padding: 9px 14px;
+  font-size: 13px;
+  margin-top: 2px;
+}
+
+.ms-auth-passkey-btn {
+  width: 100%;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #e0f2fe;
+}
+
+.ms-auth-passkey-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+}
+
+.ms-auth-back-btn {
+  width: 100%;
+  padding: 8px 12px;
+}
+
+.ms-auth-code-input {
+  padding: 11px 12px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.ms-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.ms-auth-divider::before,
+.ms-auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.ms-auth-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ms-auth-alert.error {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.48);
+  color: #fecaca;
+}
+
+.ms-auth-alert.info {
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #bae6fd;
+}
+
+.ms-auth-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* ================= SECURITY & ADMIN MODAL (.ms-sec-*) ================= */
+.ms-sec-modal {
+  width: min(980px, 96vw);
+}
+
+.ms-sec-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ms-sec-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ms-sec-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ms-sec-alert.error {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
+.ms-sec-alert.success {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+}
+
+.ms-sec-alert.warn {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+.ms-sec-dismiss {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  opacity: 0.8;
+}
+
+.ms-sec-dismiss:hover {
+  opacity: 1;
+}
+
+.ms-sec-profile {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ms-sec-profile-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ms-sec-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 16px rgba(14, 165, 233, 0.25);
+}
+
+.ms-sec-profile-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.ms-sec-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.ms-sec-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.ms-sec-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ms-sec-inline-form .ms-input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.ms-sec-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background: rgba(8, 13, 25, 0.55);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.ms-sec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ms-sec-row-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #0b1120;
+  border: 1px solid var(--border);
+}
+
+.ms-sec-row-card.muted {
+  opacity: 0.65;
+}
+
+.ms-sec-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.ms-sec-qr-wrap {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  padding: 12px;
+  border-radius: 10px;
+  background: #090f1d;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.ms-sec-qr-box {
+  background: #ffffff;
+  padding: 12px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.ms-sec-qr-box img {
+  display: block;
+  width: 184px;
+  height: 184px;
+}
+
+.ms-sec-qr-steps {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ms-sec-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  flex-wrap: wrap;
+}
+
+.ms-sec-mono {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #7dd3fc;
+  word-break: break-all;
+}
+
+.ms-sec-otp-input {
+  max-width: 190px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-align: center;
+}
+
+.ms-sec-recovery-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+}
+
+.ms-sec-recovery-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ms-sec-codes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ms-sec-code-pill {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #090e1a;
+  border: 1px solid var(--border-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: center;
+  color: #fef3c7;
+  user-select: all;
+}
+
+.ms-sec-subdrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: #090f1d;
+  border: 1px solid var(--border-strong);
+}
+
+.ms-sec-subdrawer.danger {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.ms-sec-token-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.ms-sec-snippet {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #070b15;
+  border: 1px solid var(--border-strong);
+  color: #cbd5e1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.ms-sec-scope-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #0b1120;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.ms-sec-scope-card:hover:not(.disabled) {
+  border-color: var(--border-strong);
+  background: #121c33;
+}
+
+.ms-sec-scope-card.selected {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.ms-sec-scope-card.disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.ms-sec-scope-card input[type='checkbox'] {
+  margin-top: 2px;
+  accent-color: #38bdf8;
+}
+
+.ms-sec-role-legend {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ms-sec-role-pill-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.ms-sec-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+}
+
+.ms-sec-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.ms-sec-user-card {
+  align-items: center;
+}
+
+.ms-sec-user-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ms-sec-role-select {
+  width: auto;
+  min-width: 108px;
+  padding: 4px 7px;
+  font-size: 11.5px;
+}
+
+.ms-sec-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #0b1120;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.ms-sec-checkbox {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.ms-sec-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ms-sec-audit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #0b1120;
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.ms-sec-audit-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ms-sec-audit-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-sec-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+}
+
+@media (max-width: 720px) {
+  .ms-auth-screen {
+    padding: 12px;
+    align-items: flex-start;
+  }
+
+  .ms-auth-card {
+    padding: 20px 16px 16px;
+    border-radius: 14px;
+    margin: 12px auto;
+  }
+
+  .ms-auth-grid-responsive,
+  .ms-sec-grid-responsive {
+    grid-template-columns: 1fr;
+  }
+
+  .ms-sec-role-legend {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ms-sec-body {
+    padding: 12px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .ms-sec-qr-wrap {
+    justify-content: center;
+  }
+
+  .ms-sec-qr-steps {
+    min-width: 100%;
+  }
+
+  .ms-sec-otp-input {
+    max-width: 100%;
+  }
+
+  .ms-sec-user-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+

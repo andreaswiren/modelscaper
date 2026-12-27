@@ -430,31 +430,71 @@ export const ENGINE_PROFILES: Record<EngineProfileId, EngineProfile> = {
   }
 };
 
+export const BUNDLED_BASE_HUMANS = {
+  male: {
+    label: 'Tripo3D Male Base',
+    glbUrl: '/models/tripo-base-male-rigged.glb',
+    prompt: 'Realistic athletic bald adult male human base mesh in dark gray briefs, neutral A-pose, Mixamo 66-bone rig'
+  },
+  female: {
+    label: 'Tripo3D Female Base',
+    glbUrl: '/models/tripo-base-female-rigged.glb',
+    prompt: 'Realistic athletic bald adult female human base mesh in charcoal sports bra and briefs, neutral A-pose, Mixamo 66-bone rig'
+  }
+} as const;
+
 export function createDefaultAssetSpec(overrides: Partial<AssetSpec> = {}): AssetSpec {
   const now = new Date().toISOString();
+  const isHumanoidDefault = (overrides.category ?? 'character_humanoid') === 'character_humanoid';
+  const defaultExternalGlb =
+    overrides.externalGlbUrl !== undefined
+      ? overrides.externalGlbUrl
+      : isHumanoidDefault
+        ? BUNDLED_BASE_HUMANS.male.glbUrl
+        : null;
+  const defaultGear =
+    overrides.gear !== undefined
+      ? overrides.gear
+      : defaultExternalGlb
+        ? {
+            head: 'none' as const,
+            shoulders: 'none' as const,
+            torso: 'none' as const,
+            back: 'backpack' as const,
+            gloves: 'leather_gloves' as const,
+            belt: 'utility_belt' as const,
+            legs: 'trousers' as const,
+            footwear: 'boots' as const,
+            mainHand: 'sword' as const,
+            offHand: 'none' as const
+          }
+        : {};
   return AssetSpecSchema.parse({
     id: overrides.id ?? `asset-${Math.random().toString(36).slice(2, 10)}`,
-    name: overrides.name ?? 'Hero Ranger',
+    name: overrides.name ?? (defaultExternalGlb ? BUNDLED_BASE_HUMANS.male.label : 'Hero Ranger'),
     version: overrides.version ?? 1,
     parentVersionId: overrides.parentVersionId ?? null,
     category: overrides.category ?? 'character_humanoid',
     seed: overrides.seed ?? 42,
-    engine: overrides.engine ?? 'local_procedural',
-    providerId: overrides.providerId ?? null,
+    engine: overrides.engine ?? (defaultExternalGlb ? 'provider' : 'local_procedural'),
+    providerId: overrides.providerId ?? (defaultExternalGlb ? 'tripo3d' : null),
+    externalGlbUrl: defaultExternalGlb,
+    externalTaskId: overrides.externalTaskId ?? (defaultExternalGlb ? 'bundled-tripo-male-base' : null),
+    externalPrompt: overrides.externalPrompt ?? (defaultExternalGlb ? BUNDLED_BASE_HUMANS.male.prompt : null),
     rigFamily: overrides.rigFamily ?? 'biped_plantigrade',
     jointLimitProfile: overrides.jointLimitProfile ?? 'anatomical',
     style: overrides.style ?? {},
     measurements: overrides.measurements ?? {},
-    triangleTarget: overrides.triangleTarget ?? 12000,
+    triangleTarget: overrides.triangleTarget ?? 28000,
     engineProfile: overrides.engineProfile ?? 'web_threejs',
-    gear: overrides.gear ?? {},
+    gear: defaultGear,
     activeClipId: overrides.activeClipId ?? 'idle',
     expression: overrides.expression ?? 'neutral',
     handPoseLeft: overrides.handPoseLeft ?? 'relaxed',
     handPoseRight: overrides.handPoseRight ?? 'sword_grip',
     dungeonTheme: overrides.dungeonTheme ?? 'true_to_life',
     goreLevel: overrides.goreLevel ?? 'off',
-    tags: overrides.tags ?? ['starter', 'hero'],
+    tags: overrides.tags ?? ['starter', 'hero', 'rigged-base'],
     createdAt: overrides.createdAt ?? now,
     updatedAt: overrides.updatedAt ?? now
   });

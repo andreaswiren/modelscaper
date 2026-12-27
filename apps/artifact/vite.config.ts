@@ -62,6 +62,28 @@ function modelscaperServerPlugin(): Plugin {
   const generatedDir = path.resolve(import.meta.dirname, 'public/generated');
   const gnmPython = path.join(repoRoot, '.venv-gnm/bin/python');
   const gnmScript = path.join(repoRoot, 'workers/gnm/gnm_service.py');
+  let authServicePromise: Promise<{
+    handleAuthRequest: (
+      req: IncomingMessage,
+      res: ServerResponse,
+      helpers: { readJsonBody: typeof readJsonBody; sendJson: typeof sendJson; urlObj: URL }
+    ) => Promise<boolean>;
+    requireAuth: (
+      req: IncomingMessage,
+      res: ServerResponse,
+      opts?: { minRole?: string; scope?: string | null }
+    ) => unknown;
+  }> | null = null;
+
+  const getAuthService = () => {
+    if (!authServicePromise) {
+      // @ts-expect-error ESM .mjs runtime module loaded directly in Vite dev server
+      authServicePromise = import('./auth/routes.mjs').then((mod: { createAuthService: (o: unknown) => unknown }) =>
+        mod.createAuthService({ publicUrl: 'http://localhost:5173', repoRoot })
+      ) as typeof authServicePromise;
+    }
+    return authServicePromise!;
+  };
 
   return {
     name: 'modelscaper-server-proxy',
@@ -71,14 +93,42 @@ function modelscaperServerPlugin(): Plugin {
         const urlObj = new URL(req.url, 'http://localhost:5173');
         const pathname = urlObj.pathname;
 
+        // 0. Authentication, Passkeys, TOTP 2FA, PAT Tokens & Admin RBAC routes
+        if (
+          pathname.startsWith('/api/auth/') ||
+          pathname === '/api/auth' ||
+          pathname.startsWith('/api/admin/') ||
+          pathname === '/api/admin'
+        ) {
+          try {
+            const auth = await getAuthService();
+            const handled = await auth.handleAuthRequest(req, res, { readJsonBody, sendJson, urlObj });
+            if (handled) return;
+          } catch (err) {
+            return sendJson(res, 500, { error: (err as Error).message });
+          }
+        }
+
         // 1. Neutral local generated GLB / JSON asset server (supports GET & HEAD)
         if (pathname.startsWith('/local-assets/') && (req.method === 'GET' || req.method === 'HEAD')) {
+          const auth = await getAuthService();
+          if (!auth.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' })) return;
           serveGeneratedFile(req, res, generatedDir, pathname.slice('/local-assets/'.length));
           return;
         }
 
         // 2. Google GNM local parametric generator proxy (Apache 2.0, CPU NumPy)
         if (pathname.startsWith('/api/providers/gnm')) {
+          const auth = await getAuthService();
+          const isMutation = req.method === 'POST';
+          if (
+            !auth.requireAuth(req, res, {
+              minRole: isMutation ? 'creator' : 'viewer',
+              scope: isMutation ? 'studio:write' : 'studio:read'
+            })
+          ) {
+            return;
+          }
           const subPath = pathname.replace('/api/providers/gnm', '');
           try {
             if (req.method === 'GET' && subPath === '/status') {
@@ -163,6 +213,8 @@ function modelscaperServerPlugin(): Plugin {
 
         // 3. Server-side CORS proxy for LLM AI Providers (Anthropic, OpenAI, GitHub Copilot, OpenRouter)
         if (pathname === '/api/ai/chat' && req.method === 'POST') {
+          const auth = await getAuthService();
+          if (!auth.requireAuth(req, res, { minRole: 'reviewer', scope: 'studio:write' })) return;
           try {
             const body = await readJsonBody(req);
             const targetUrl = String(body.url || '');
@@ -193,6 +245,18 @@ function modelscaperServerPlugin(): Plugin {
         // 4. Tripo3D v3 Proxy
         if (!pathname.startsWith('/api/providers/tripo3d')) {
           return next();
+        }
+        {
+          const auth = await getAuthService();
+          const isMutation = req.method === 'POST';
+          if (
+            !auth.requireAuth(req, res, {
+              minRole: isMutation ? 'creator' : 'viewer',
+              scope: isMutation ? 'studio:write' : 'studio:read'
+            })
+          ) {
+            return;
+          }
         }
 
         const apiKey = process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '';

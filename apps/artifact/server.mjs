@@ -4,12 +4,16 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { createAuthService } from './auth/routes.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const DIST_DIR = path.resolve(__dirname, 'dist');
 const GENERATED_DIR = path.resolve(process.env.GENERATED_DIR || path.join(__dirname, 'public/generated'));
+const BUILTIN_GENERATED_DIR = path.resolve(
+  process.env.BUILTIN_GENERATED_DIR || path.join(REPO_ROOT, 'builtin-generated')
+);
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_URL = (process.env.PUBLIC_URL || 'https://modelscaper.lab60.andreaswiren.se').replace(/\/$/, '');
@@ -18,6 +22,26 @@ const GNM_PYTHON = process.env.GNM_PYTHON || path.join(REPO_ROOT, '.venv-gnm/bin
 const GNM_SCRIPT = process.env.GNM_SCRIPT || path.join(REPO_ROOT, 'workers/gnm/gnm_service.py');
 
 fs.mkdirSync(GENERATED_DIR, { recursive: true });
+
+// Seed pre-warmed built-in Google GNM V4 GLBs & metadata into GENERATED_DIR on boot if absent
+if (fs.existsSync(BUILTIN_GENERATED_DIR)) {
+  try {
+    for (const file of fs.readdirSync(BUILTIN_GENERATED_DIR)) {
+      const src = path.join(BUILTIN_GENERATED_DIR, file);
+      const dst = path.join(GENERATED_DIR, file);
+      if (fs.statSync(src).isFile() && !fs.existsSync(dst)) {
+        fs.copyFileSync(src, dst);
+      }
+    }
+  } catch (err) {
+    console.warn('[modelscaper-studio] Warning seeding builtin-generated assets:', err.message);
+  }
+}
+
+const authService = createAuthService({
+  publicUrl: PUBLIC_URL,
+  repoRoot: REPO_ROOT
+});
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -118,24 +142,35 @@ async function handleRequest(req, res) {
   const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
   const pathname = urlObj.pathname;
 
-  // Healthcheck
+  // Healthcheck (public)
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/health') {
     if (req.method === 'HEAD') {
       res.statusCode = 200;
       res.end();
       return;
     }
+    const authPub = authService.getPublicAuthState(req);
     return sendJson(res, 200, {
       ok: true,
       service: 'modelscaper-studio',
       nodeVersion: process.version,
       publicUrl: PUBLIC_URL,
       tripoConfigured: Boolean(process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY),
-      gnmAvailable: fs.existsSync(GNM_PYTHON) && fs.existsSync(GNM_SCRIPT)
+      gnmAvailable: fs.existsSync(GNM_PYTHON) && fs.existsSync(GNM_SCRIPT),
+      gnmBodyCached: fs.existsSync(path.join(GENERATED_DIR, 'gnm-body-v4.glb')),
+      gnmHeadCached: fs.existsSync(path.join(GENERATED_DIR, 'gnm-head-v4.glb')),
+      authEnabled: authPub.requireLogin,
+      authSetupRequired: authPub.setupRequired
     });
   }
 
-  // Proxy /mcp to MCP HTTP service
+  // Auth, Passkeys, TOTP 2FA, PAT Tokens, Roles, Settings & Audit routes
+  if (pathname.startsWith('/api/auth/') || pathname === '/api/auth' || pathname.startsWith('/api/admin/') || pathname === '/api/admin') {
+    const handled = await authService.handleAuthRequest(req, res, { readJsonBody, sendJson, urlObj });
+    if (handled) return;
+  }
+
+  // Proxy /mcp to MCP HTTP service (protected by session or Bearer PAT with mcp:call scope)
   if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
     if (req.method === 'OPTIONS') {
       res.statusCode = 204;
@@ -145,17 +180,28 @@ async function handleRequest(req, res) {
       res.end();
       return;
     }
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'mcp:call' });
+    if (!auth) return;
     return proxyToMcp(req, res, pathname, urlObj.search);
   }
 
-  // Local generated GLB / JSON assets
+  // Local generated GLB / JSON assets (protected by session or Bearer PAT)
   if (pathname.startsWith('/local-assets/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
+    if (!auth) return;
     return serveGeneratedFile(req, res, pathname.slice('/local-assets/'.length));
   }
 
-  // Google GNM local parametric generator proxy
+  // Built-in Google GNM local parametric generator (no external API key required)
   if (pathname.startsWith('/api/providers/gnm')) {
     const subPath = pathname.replace('/api/providers/gnm', '');
+    const isMutation = req.method === 'POST';
+    const auth = authService.requireAuth(req, res, {
+      minRole: isMutation ? 'creator' : 'viewer',
+      scope: isMutation ? 'studio:write' : 'studio:read'
+    });
+    if (!auth) return;
+
     try {
       if (req.method === 'GET' && subPath === '/status') {
         const bodyCached = fs.existsSync(path.join(GENERATED_DIR, 'gnm-body-v4.glb'));
@@ -177,7 +223,7 @@ async function handleRequest(req, res) {
       }
       if (req.method === 'POST' && subPath === '/generate') {
         if (!fs.existsSync(GNM_PYTHON) || !fs.existsSync(GNM_SCRIPT)) {
-          return sendJson(res, 503, { error: 'Local Google GNM Python environment is not installed in this container.' });
+          return sendJson(res, 503, { error: 'Built-in Google GNM Python environment is not installed in this container.' });
         }
         const body = await readJsonBody(req);
         const variant = body.variant === 'head' ? 'head' : 'body';
@@ -213,6 +259,8 @@ async function handleRequest(req, res) {
 
   // Server-side CORS proxy for LLM AI Providers
   if (pathname === '/api/ai/chat' && req.method === 'POST') {
+    const auth = authService.requireAuth(req, res, { minRole: 'reviewer', scope: 'studio:write' });
+    if (!auth) return;
     try {
       const body = await readJsonBody(req);
       const targetUrl = String(body.url || '');
@@ -237,6 +285,13 @@ async function handleRequest(req, res) {
 
   // Tripo3D v3 proxy
   if (pathname.startsWith('/api/providers/tripo3d')) {
+    const isMutation = req.method === 'POST';
+    const auth = authService.requireAuth(req, res, {
+      minRole: isMutation ? 'creator' : 'viewer',
+      scope: isMutation ? 'studio:write' : 'studio:read'
+    });
+    if (!auth) return;
+
     const apiKey = process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '';
     const baseUrl = (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
     const subPath = pathname.replace('/api/providers/tripo3d', '');
@@ -341,7 +396,7 @@ async function handleRequest(req, res) {
     }
   }
 
-  // Dynamic PUBLIC_URL injection for /llms.txt
+  // Dynamic PUBLIC_URL injection for /llms.txt (public)
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/llms.txt') {
     const llmsPath = path.join(DIST_DIR, 'llms.txt');
     if (fs.existsSync(llmsPath)) {

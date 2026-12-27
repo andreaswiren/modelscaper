@@ -226,54 +226,44 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
         )}
       </div>
 
-      {(cachedBases?.male || cachedBases?.female) && (
-        <div className="ms-grid-2">
-          {cachedBases.male && (
-            <button
-              className="ms-btn success ms-btn-sm"
-              onClick={() => {
-                const m = cachedBases.male!;
-                const url = m.riggedGlbUrl || m.meshGlbUrl || '';
-                if (!url) return;
-                onModelReady({
-                  glbUrl: url,
-                  taskId: m.rigTaskId || m.genTaskId,
-                  prompt: m.prompt,
-                  creditsConsumed: (m.creditsConsumedGen ?? 0) + (m.creditsConsumedRig ?? 0),
-                  rigged: Boolean(m.riggedGlbUrl),
-                  label: 'Tripo3D Male Base',
-                  clearGear: true
-                });
-              }}
-              title="Bald Male Base Human in Briefs (Mixamo Rigged GLB, ready for gear)"
-            >
-              <CheckCircle2 size={12} /> Male Base (Briefs)
-            </button>
-          )}
-          {cachedBases.female && (
-            <button
-              className="ms-btn success ms-btn-sm"
-              onClick={() => {
-                const f = cachedBases.female!;
-                const url = f.riggedGlbUrl || f.meshGlbUrl || '';
-                if (!url) return;
-                onModelReady({
-                  glbUrl: url,
-                  taskId: f.rigTaskId || f.genTaskId,
-                  prompt: f.prompt,
-                  creditsConsumed: (f.creditsConsumedGen ?? 0) + (f.creditsConsumedRig ?? 0),
-                  rigged: Boolean(f.riggedGlbUrl),
-                  label: 'Tripo3D Female Base',
-                  clearGear: true
-                });
-              }}
-              title="Bald Female Base Human in Bra & Briefs (Mixamo Rigged GLB, ready for gear)"
-            >
-              <CheckCircle2 size={12} /> Female Base (Bra)
-            </button>
-          )}
-        </div>
-      )}
+      <div className="ms-grid-2">
+        <button
+          className="ms-btn success ms-btn-sm"
+          onClick={() => {
+            const m = cachedBases?.male;
+            onModelReady({
+              glbUrl: '/models/tripo-base-male-rigged.glb',
+              taskId: m?.rigTaskId || m?.genTaskId || 'bundled-tripo-male-base',
+              prompt: m?.prompt || 'Bundled Tripo3D Bald Male Base Human in Briefs (66-bone Mixamo Rig)',
+              creditsConsumed: 0,
+              rigged: true,
+              label: 'Tripo3D Male Base',
+              clearGear: true
+            });
+          }}
+          title="Bundled Bald Male Base Human in Briefs (Mixamo Rigged GLB, ready for gear)"
+        >
+          <CheckCircle2 size={12} /> Male Base (Bundled)
+        </button>
+        <button
+          className="ms-btn success ms-btn-sm"
+          onClick={() => {
+            const f = cachedBases?.female;
+            onModelReady({
+              glbUrl: '/models/tripo-base-female-rigged.glb',
+              taskId: f?.rigTaskId || f?.genTaskId || 'bundled-tripo-female-base',
+              prompt: f?.prompt || 'Bundled Tripo3D Bald Female Base Human in Bra & Briefs (66-bone Mixamo Rig)',
+              creditsConsumed: 0,
+              rigged: true,
+              label: 'Tripo3D Female Base',
+              clearGear: true
+            });
+          }}
+          title="Bundled Bald Female Base Human in Bra & Briefs (Mixamo Rigged GLB, ready for gear)"
+        >
+          <CheckCircle2 size={12} /> Female Base (Bundled)
+        </button>
+      </div>
 
       {cachedHuman && (
         <button
