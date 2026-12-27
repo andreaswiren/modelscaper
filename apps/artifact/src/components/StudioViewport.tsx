@@ -1,0 +1,669 @@
+import React, { useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { AssetSpec, ClipVariant, PerformanceMetrics } from '@modelscaper/schema';
+import {
+  buildFiveRoomDungeon,
+  buildHumanoidCharacter,
+  buildProceduralAsset,
+  buildQuadrupedWolf,
+  measureSceneMetrics,
+  PHASE1_THEMES,
+  solveTwoBoneIK,
+  type DungeonInteractiveRefs,
+  type ProceduralAssetHandle,
+  type QuadrupedRigHandle,
+  type RiggedCharacterHandle
+} from '@modelscaper/core';
+import {
+  evaluateHumanoidPose,
+  evaluateQuadrupedPose,
+  sampleLipSyncAt,
+  type ImpactImpulseState,
+  type LipSyncTrack
+} from '@modelscaper/motion';
+
+export interface IkOverrides {
+  enabled: boolean;
+  rightHandTarget: [number, number, number];
+  leftHandTarget: [number, number, number];
+}
+
+export interface ViewportOverlayState {
+  wireframe: boolean;
+  skeleton: boolean;
+  weights: boolean;
+  jointLimits: boolean;
+  playMode: boolean;
+  showDungeonAroundChar: boolean;
+  stressTestCount: number;
+  eyeTarget: [number, number, number];
+  blinkAmount: number;
+  toeLeftDeg: number;
+  toeRightDeg: number;
+  doorOpen: boolean;
+  chestOpen: boolean;
+  leverPulled: boolean;
+}
+
+export interface StudioViewportHandle {
+  getActiveExportObject: () => THREE.Object3D | null;
+  getActiveBones: () => Record<string, THREE.Object3D> | undefined;
+  captureThumbnail: (width?: number, height?: number) => string;
+  captureEightDirectionSpriteSheet: (frameSize?: number) => { dataUrl: string; metadata: object } | null;
+  triggerImpact: (part: 'shoulder' | 'chest' | 'legs' | 'full_fall', force?: number) => void;
+  sendPlayInput: (action: 'jump' | 'slash' | 'interact' | 'crouch' | 'reset') => void;
+}
+
+interface StudioViewportProps {
+  spec: AssetSpec;
+  clipVariant: Partial<ClipVariant>;
+  overlays: ViewportOverlayState;
+  ik: IkOverrides;
+  playing: boolean;
+  scrubTimeSec: number | null;
+  lipSyncTrack: LipSyncTrack | null;
+  lipSyncPlaying: boolean;
+  onTimeUpdate: (timeSec: number) => void;
+  onMetricsUpdate: (metrics: PerformanceMetrics) => void;
+  onPlayInteract?: (msg: string) => void;
+}
+
+export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportProps>(function StudioViewport(
+  {
+    spec,
+    clipVariant,
+    overlays,
+    ik,
+    playing,
+    scrubTimeSec,
+    lipSyncTrack,
+    lipSyncPlaying,
+    onTimeUpdate,
+    onMetricsUpdate,
+    onPlayInteract
+  },
+  ref
+) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+
+  const activeGroupRef = useRef<THREE.Group | null>(null);
+  const charRef = useRef<RiggedCharacterHandle | null>(null);
+  const quadRef = useRef<QuadrupedRigHandle | null>(null);
+  const procRef = useRef<ProceduralAssetHandle | null>(null);
+  const dungeonRef = useRef<DungeonInteractiveRefs | null>(null);
+  const skeletonGroupRef = useRef<THREE.Group | null>(null);
+  const limitsGroupRef = useRef<THREE.Group | null>(null);
+  const stressClonesRef = useRef<THREE.Group[]>([]);
+
+  const stateRef = useRef({
+    spec,
+    clipVariant,
+    overlays,
+    ik,
+    playing,
+    scrubTimeSec,
+    lipSyncTrack,
+    lipSyncPlaying
+  });
+  stateRef.current = { spec, clipVariant, overlays, ik, playing, scrubTimeSec, lipSyncTrack, lipSyncPlaying };
+
+  const impactRef = useRef<ImpactImpulseState>({
+    active: false,
+    timeRemaining: 0,
+    duration: 0.9,
+    part: 'shoulder',
+    directionX: 1,
+    directionZ: 1,
+    force: 1
+  });
+
+  const playStateRef = useRef({
+    x: 0,
+    y: 0,
+    z: 1.5,
+    yaw: Math.PI,
+    vy: 0,
+    crouching: false,
+    slashTimer: 0,
+    keys: new Set<string>()
+  });
+
+  const timeRef = useRef(0);
+  const lipTimeRef = useRef(0);
+
+  useImperativeHandle(ref, () => ({
+    getActiveExportObject: () => activeGroupRef.current,
+    getActiveBones: () => charRef.current?.bones ?? quadRef.current?.bones,
+    captureThumbnail(width = 360, height = 240) {
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const camera = cameraRef.current;
+      if (!renderer || !scene || !camera) return '';
+      renderer.render(scene, camera);
+      const src = renderer.domElement;
+      const out = document.createElement('canvas');
+      out.width = width;
+      out.height = height;
+      const ctx = out.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(src, 0, 0, width, height);
+      }
+      return out.toDataURL('image/png');
+    },
+    captureEightDirectionSpriteSheet(frameSize = 128) {
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const targetObj = activeGroupRef.current;
+      if (!renderer || !scene || !targetObj) return null;
+
+      const sheet = document.createElement('canvas');
+      sheet.width = frameSize * 8;
+      sheet.height = frameSize;
+      const ctx = sheet.getContext('2d');
+      if (!ctx) return null;
+
+      const ortho = new THREE.OrthographicCamera(-1.4, 1.4, 2.3, -0.3, 0.1, 30);
+      const prevBg = scene.background;
+      scene.background = null;
+      renderer.setClearAlpha(0);
+
+      const dirNames = ['S', 'SW', 'W', 'NW', 'N', 'NE', 'E', 'SE'];
+      const framesMeta: Record<string, { x: number; y: number; w: number; h: number; pivotX: number; pivotY: number }> = {};
+
+      for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        ortho.position.set(Math.sin(angle) * 5, 2.1, Math.cos(angle) * 5);
+        ortho.lookAt(0, 0.95, 0);
+        renderer.render(scene, ortho);
+        ctx.drawImage(renderer.domElement, 0, 0, renderer.domElement.width, renderer.domElement.height, i * frameSize, 0, frameSize, frameSize);
+        framesMeta[dirNames[i]] = { x: i * frameSize, y: 0, w: frameSize, h: frameSize, pivotX: 0.5, pivotY: 0.9 };
+      }
+
+      scene.background = prevBg;
+      renderer.setClearAlpha(1);
+      return {
+        dataUrl: sheet.toDataURL('image/png'),
+        metadata: {
+          assetId: stateRef.current.spec.id,
+          clip: stateRef.current.spec.activeClipId,
+          directions: 8,
+          projection: 'isometric_orthographic',
+          frameSize,
+          frames: framesMeta
+        }
+      };
+    },
+    triggerImpact(part, force = 1.1) {
+      impactRef.current = {
+        active: true,
+        timeRemaining: part === 'full_fall' ? 1.45 : 0.78,
+        duration: part === 'full_fall' ? 1.45 : 0.78,
+        part,
+        directionX: 1,
+        directionZ: 1,
+        force
+      };
+    },
+    sendPlayInput(action) {
+      const ps = playStateRef.current;
+      if (action === 'jump' && ps.y <= 0.01) ps.vy = 5.4;
+      if (action === 'crouch') ps.crouching = !ps.crouching;
+      if (action === 'slash') ps.slashTimer = 0.65;
+      if (action === 'reset') {
+        ps.x = 0;
+        ps.y = 0;
+        ps.z = 1.5;
+        ps.yaw = Math.PI;
+        ps.vy = 0;
+      }
+      if (action === 'interact') {
+        onPlayInteract?.('Interacted with nearest dungeon object (door / lever / chest).');
+      }
+    }
+  }));
+
+  // Initialize Three.js scene once
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0c1222');
+    scene.fog = new THREE.FogExp2('#0c1222', 0.015);
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(44, container.clientWidth / Math.max(1, container.clientHeight), 0.05, 120);
+    camera.position.set(2.4, 1.95, 3.3);
+    cameraRef.current = camera;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.target.set(0, 0.95, 0);
+    controlsRef.current = controls;
+
+    // Studio 3-point lighting
+    const hemi = new THREE.HemisphereLight('#e2e8f0', '#1e293b', 0.85);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.0);
+    keyLight.position.set(4.5, 7.5, 5.2);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 35;
+    keyLight.shadow.camera.left = -10;
+    keyLight.shadow.camera.right = 10;
+    keyLight.shadow.camera.top = 10;
+    keyLight.shadow.camera.bottom = -10;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.9);
+    rimLight.position.set(-4.5, 3.8, -5.0);
+    scene.add(rimLight);
+
+    // Ground grid & subtle studio stage disk
+    const grid = new THREE.GridHelper(24, 24, '#334155', '#1e293b');
+    grid.position.y = 0.002;
+    scene.add(grid);
+
+    const stageMat = new THREE.MeshStandardMaterial({ color: '#11192e', roughness: 0.9, metalness: 0.08 });
+    const stage = new THREE.Mesh(new THREE.CircleGeometry(14, 48), stageMat);
+    stage.rotation.x = -Math.PI / 2;
+    stage.receiveShadow = true;
+    scene.add(stage);
+
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth;
+      const h = Math.max(1, container.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', onResize);
+
+    // Keyboard listeners for Play Mode
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!stateRef.current.overlays.playMode) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      playStateRef.current.keys.add(k);
+      if (k === ' ' && playStateRef.current.y <= 0.01) {
+        playStateRef.current.vy = 5.4;
+      }
+      if (k === 'c') {
+        playStateRef.current.crouching = !playStateRef.current.crouching;
+      }
+      if (k === 'f') {
+        playStateRef.current.slashTimer = 0.65;
+      }
+      if (k === 'e') {
+        onPlayInteract?.('Triggered interact (door / lever / chest).');
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      playStateRef.current.keys.delete(e.key.toLowerCase());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    // Render loop with real frame-time & 1% low profiling
+    let rafId = 0;
+    let lastNow = performance.now();
+    const frameTimes: number[] = [];
+    let lastMetricEmit = 0;
+
+    const animate = (now: number) => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      const frameMs = dt * 1000;
+      frameTimes.push(frameMs);
+      if (frameTimes.length > 90) frameTimes.shift();
+
+      const st = stateRef.current;
+
+      if (st.scrubTimeSec !== null) {
+        timeRef.current = st.scrubTimeSec;
+      } else if (st.playing) {
+        timeRef.current += dt;
+      }
+
+      // Stepped animation FPS option (8, 12, 15 fps drawn look)
+      const evalTime =
+        st.spec.style.steppedFps > 0
+          ? Math.floor(timeRef.current * st.spec.style.steppedFps) / st.spec.style.steppedFps
+          : timeRef.current;
+
+      // Update Impact timer
+      if (impactRef.current.active) {
+        impactRef.current.timeRemaining = Math.max(0, impactRef.current.timeRemaining - dt);
+        if (impactRef.current.timeRemaining <= 0) impactRef.current.active = false;
+      }
+
+      // Play Mode character locomotion through the 5-room dungeon
+      let effectiveClip = st.spec.activeClipId;
+      if (st.overlays.playMode && charRef.current) {
+        const ps = playStateRef.current;
+        const keys = ps.keys;
+        let mx = 0;
+        let mz = 0;
+        if (keys.has('w') || keys.has('arrowup')) mz -= 1;
+        if (keys.has('s') || keys.has('arrowdown')) mz += 1;
+        if (keys.has('a') || keys.has('arrowleft')) mx -= 1;
+        if (keys.has('d') || keys.has('arrowright')) mx += 1;
+
+        const moving = mx !== 0 || mz !== 0;
+        const sprinting = keys.has('shift');
+        const speed = ps.crouching ? 1.8 : sprinting ? 5.6 : 3.4;
+
+        if (moving) {
+          const len = Math.hypot(mx, mz);
+          ps.x = THREE.MathUtils.clamp(ps.x + (mx / len) * speed * dt, -4.4, 4.4);
+          ps.z = THREE.MathUtils.clamp(ps.z + (mz / len) * speed * dt, -14.5, 3.6);
+          ps.yaw = Math.atan2(mx, mz);
+        }
+        ps.vy -= 14.5 * dt;
+        ps.y = Math.max(0, ps.y + ps.vy * dt);
+        if (ps.y <= 0.001) ps.vy = 0;
+
+        if (ps.slashTimer > 0) {
+          ps.slashTimer = Math.max(0, ps.slashTimer - dt);
+          effectiveClip = 'sword_slash_r';
+        } else if (ps.y > 0.15) {
+          effectiveClip = 'jump_running';
+        } else if (ps.crouching) {
+          effectiveClip = moving ? 'crouch_walk' : 'crouch_idle';
+        } else if (moving) {
+          effectiveClip = sprinting ? 'sprint' : 'run';
+        } else {
+          effectiveClip = 'idle';
+        }
+
+        charRef.current.root.position.set(ps.x, ps.y, ps.z);
+        charRef.current.root.rotation.y = ps.yaw;
+        controls.target.lerp(new THREE.Vector3(ps.x, ps.y + 1.0, ps.z), 0.14);
+      } else if (charRef.current) {
+        charRef.current.root.position.set(0, 0, 0);
+        charRef.current.root.rotation.y = 0;
+      }
+
+      // Evaluate Humanoid animation + IK + Face + Lip Sync + Toes
+      if (charRef.current) {
+        const baseHipY = (st.spec.style.proportions === 'chibi' ? 0.48 : 0.86) * ((st.spec.measurements.heightM || 1.75) / 1.75) + 0.06;
+        evaluateHumanoidPose(charRef.current, effectiveClip, evalTime, st.clipVariant, impactRef.current, baseHipY);
+
+        // Two-Bone IK override when enabled
+        if (st.ik.enabled) {
+          const hScale = (st.spec.measurements.heightM || 1.75) / 1.75;
+          const uLen = (st.spec.style.proportions === 'chibi' ? 0.17 : 0.29) * hScale;
+          const lLen = (st.spec.style.proportions === 'chibi' ? 0.15 : 0.26) * hScale;
+          const rSh = new THREE.Vector3();
+          charRef.current.bones.shoulder_r.getWorldPosition(rSh);
+          const solvedR = solveTwoBoneIK([rSh.x, rSh.y, rSh.z], st.ik.rightHandTarget, uLen, lLen, false);
+          charRef.current.applyJointRotation('shoulder_r', solvedR.upperAngleX, 0, solvedR.upperAngleZ);
+          charRef.current.applyJointRotation('elbow_r', solvedR.lowerBendX, 0, 0);
+
+          const lSh = new THREE.Vector3();
+          charRef.current.bones.shoulder_l.getWorldPosition(lSh);
+          const solvedL = solveTwoBoneIK([lSh.x, lSh.y, lSh.z], st.ik.leftHandTarget, uLen, lLen, false);
+          charRef.current.applyJointRotation('shoulder_l', solvedL.upperAngleX, 0, solvedL.upperAngleZ);
+          charRef.current.applyJointRotation('elbow_l', solvedL.lowerBendX, 0, 0);
+        }
+
+        // Auto blink + Eye look-at + Lip sync
+        const autoBlink = Math.sin(timeRef.current * 0.9) > 0.985 ? 1 : 0;
+        const blink = Math.max(st.overlays.blinkAmount, autoBlink);
+        let jawOpen = 0;
+        let mouthWidth = 1;
+        if (st.lipSyncPlaying && st.lipSyncTrack) {
+          lipTimeRef.current = (lipTimeRef.current + dt) % Math.max(0.2, st.lipSyncTrack.durationSec);
+          const sample = sampleLipSyncAt(st.lipSyncTrack, lipTimeRef.current);
+          jawOpen = sample.jawOpen;
+          mouthWidth = sample.mouthWidth;
+        }
+        charRef.current.applyExpression(st.spec.expression, blink, jawOpen, mouthWidth);
+        charRef.current.applyEyeLookAt(new THREE.Vector3(...st.overlays.eyeTarget));
+        charRef.current.applyToeFlex(st.overlays.toeLeftDeg, st.overlays.toeRightDeg);
+      }
+
+      if (quadRef.current) {
+        evaluateQuadrupedPose(quadRef.current, st.spec.activeClipId, evalTime, st.clipVariant.speed ?? 1);
+      }
+
+      if (procRef.current?.update) {
+        procRef.current.update(evalTime, charRef.current?.root.position);
+      }
+
+      if (dungeonRef.current) {
+        dungeonRef.current.updateInteractives(
+          timeRef.current,
+          st.overlays.doorOpen,
+          st.overlays.chestOpen,
+          st.overlays.leverPulled
+        );
+      }
+
+      // Sync Skeleton overlay nodes
+      if (skeletonGroupRef.current && skeletonGroupRef.current.visible) {
+        const bones = charRef.current?.bones ?? quadRef.current?.bones;
+        if (bones) {
+          const pts = Object.values(bones);
+          const markers = skeletonGroupRef.current.children;
+          const worldPos = new THREE.Vector3();
+          pts.forEach((b, idx) => {
+            if (markers[idx]) {
+              b.getWorldPosition(worldPos);
+              markers[idx].position.copy(worldPos);
+            }
+          });
+        }
+      }
+
+      // Animate stress test clones gently
+      if (stressClonesRef.current.length > 0) {
+        stressClonesRef.current.forEach((clone, idx) => {
+          clone.position.y = Math.abs(Math.sin(evalTime * 4 + idx * 0.7)) * 0.08;
+          clone.rotation.y = Math.sin(evalTime * 0.7 + idx) * 0.4;
+        });
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+
+      if (now - lastMetricEmit > 250) {
+        lastMetricEmit = now;
+        onTimeUpdate(timeRef.current);
+        const avgMs = frameTimes.reduce((a, b) => a + b, 0) / Math.max(1, frameTimes.length);
+        const sorted = [...frameTimes].sort((a, b) => b - a);
+        const p99Ms = sorted[Math.max(0, Math.floor(sorted.length * 0.01))] ?? avgMs;
+        const activeObj = activeGroupRef.current;
+        if (activeObj) {
+          const boneCount = charRef.current
+            ? Object.keys(charRef.current.bones).length +
+              charRef.current.fingerBones.left.flat().length +
+              charRef.current.fingerBones.right.flat().length
+            : quadRef.current
+              ? Object.keys(quadRef.current.bones).length
+              : 0;
+          const metrics = measureSceneMetrics(
+            activeObj,
+            st.spec,
+            1000 / Math.max(1, avgMs),
+            avgMs,
+            1000 / Math.max(1, p99Ms),
+            Math.max(1, st.overlays.stressTestCount),
+            boneCount
+          );
+          onMetricsUpdate(metrics);
+        }
+      }
+    };
+
+    rafId = requestAnimationFrame(animate);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      controls.dispose();
+      renderer.dispose();
+    };
+  }, []);
+
+  // Rebuild 3D asset / dungeon / overlays whenever spec or structural toggles change
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    // Clear previous active objects
+    if (activeGroupRef.current) scene.remove(activeGroupRef.current);
+    if (dungeonRef.current) {
+      scene.remove(dungeonRef.current.group);
+      dungeonRef.current = null;
+    }
+    if (skeletonGroupRef.current) {
+      scene.remove(skeletonGroupRef.current);
+      skeletonGroupRef.current = null;
+    }
+    if (limitsGroupRef.current) {
+      scene.remove(limitsGroupRef.current);
+      limitsGroupRef.current = null;
+    }
+    stressClonesRef.current.forEach((c) => scene.remove(c));
+    stressClonesRef.current = [];
+    charRef.current = null;
+    quadRef.current = null;
+    procRef.current = null;
+
+    const showDungeon = spec.category === 'dungeon' || overlays.playMode || overlays.showDungeonAroundChar;
+    if (showDungeon) {
+      const themeSpec = PHASE1_THEMES[spec.dungeonTheme] ?? PHASE1_THEMES.true_to_life;
+      scene.background = new THREE.Color(themeSpec.fogHex);
+      scene.fog = new THREE.FogExp2(themeSpec.fogHex, themeSpec.fogDensity);
+      const builtDungeon = buildFiveRoomDungeon(spec.dungeonTheme, spec.goreLevel, spec.style);
+      dungeonRef.current = builtDungeon;
+      scene.add(builtDungeon.group);
+    } else {
+      const bgHex = spec.style.look === 'manga' ? '#e4e4e7' : spec.style.look === 'soft' ? '#1e2436' : '#0c1222';
+      scene.background = new THREE.Color(bgHex);
+      scene.fog = new THREE.FogExp2(bgHex, 0.014);
+    }
+
+    const holder = new THREE.Group();
+    if (spec.category === 'character_humanoid' || overlays.playMode) {
+      const char = buildHumanoidCharacter(spec);
+      char.setWireframe(overlays.wireframe);
+      char.setWeightView(overlays.weights);
+      charRef.current = char;
+      holder.add(char.root);
+    } else if (spec.category === 'character_quadruped') {
+      const quad = buildQuadrupedWolf(spec);
+      quad.setWireframe(overlays.wireframe);
+      quad.setWeightView(overlays.weights);
+      quadRef.current = quad;
+      holder.add(quad.root);
+    } else if (spec.category === 'dungeon') {
+      // Dungeon already added above; keep holder pointing to it for metrics/export
+      if (dungeonRef.current) {
+        activeGroupRef.current = dungeonRef.current.group;
+      }
+    } else {
+      const proc = buildProceduralAsset(spec.category, spec.seed, spec.style);
+      proc.setWireframe(overlays.wireframe);
+      procRef.current = proc;
+      holder.add(proc.root);
+    }
+
+    if (spec.category !== 'dungeon') {
+      scene.add(holder);
+      activeGroupRef.current = holder;
+    }
+
+    // Skeleton joint overlay markers
+    const bones = charRef.current?.bones ?? quadRef.current?.bones;
+    if (bones) {
+      const skelGroup = new THREE.Group();
+      skelGroup.visible = overlays.skeleton;
+      const jointGeo = new THREE.OctahedronGeometry(0.032, 0);
+      const jointMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', depthTest: false });
+      Object.keys(bones).forEach(() => {
+        const m = new THREE.Mesh(jointGeo, jointMat);
+        m.renderOrder = 999;
+        skelGroup.add(m);
+      });
+      scene.add(skelGroup);
+      skeletonGroupRef.current = skelGroup;
+
+      // Joint limit arc indicators on knees and elbows
+      const limGroup = new THREE.Group();
+      limGroup.visible = overlays.jointLimits;
+      for (const bName of ['knee_l', 'knee_r', 'elbow_l', 'elbow_r']) {
+        const boneObj = bones[bName];
+        if (!boneObj) continue;
+        const arc = new THREE.Mesh(
+          new THREE.RingGeometry(0.08, 0.11, 16, 1, 0, Math.PI * 0.78),
+          new THREE.MeshBasicMaterial({ color: '#10b981', side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
+        );
+        arc.rotation.y = Math.PI / 2;
+        boneObj.add(arc);
+      }
+      scene.add(limGroup);
+      limitsGroupRef.current = limGroup;
+    }
+
+    // Stress Test Clones (up to 50 copies on screen!)
+    if (overlays.stressTestCount > 1 && spec.category !== 'dungeon' && activeGroupRef.current) {
+      const count = Math.min(50, overlays.stressTestCount);
+      for (let i = 1; i < count; i++) {
+        const clone = activeGroupRef.current.clone();
+        const cols = Math.ceil(Math.sqrt(count));
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        clone.position.set((col - cols / 2) * 1.45, 0, -1.6 - row * 1.45);
+        scene.add(clone);
+        stressClonesRef.current.push(clone);
+      }
+    }
+  }, [
+    spec.id,
+    spec.category,
+    spec.seed,
+    spec.style,
+    spec.measurements,
+    spec.triangleTarget,
+    spec.gear,
+    spec.dungeonTheme,
+    spec.goreLevel,
+    spec.handPoseLeft,
+    spec.handPoseRight,
+    overlays.playMode,
+    overlays.showDungeonAroundChar,
+    overlays.stressTestCount,
+    overlays.wireframe,
+    overlays.weights,
+    overlays.skeleton,
+    overlays.jointLimits
+  ]);
+
+  return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
+});

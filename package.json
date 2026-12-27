@@ -1,0 +1,14 @@
+{
+  "name": "modelscaper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ModelScaper — Game Asset Creation, Rigging, Animation, QA, and Multi-Engine Export Studio",
+  "scripts": {
+    "dev": "pnpm --filter @modelscaper/artifact dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "verify:upstreams": "node scripts/verify-upstreams.mjs"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

@@ -1,0 +1,436 @@
+import { z } from 'zod';
+
+export const LookStyleSchema = z.enum([
+  'true_to_life',
+  'semi_realistic',
+  'cartoon',
+  'anime',
+  'manga',
+  'cel_shaded',
+  'soft',
+  'painterly',
+  'comic',
+  'clay_toy',
+  'chibi',
+  'low_poly_retro'
+]);
+export type LookStyle = z.infer<typeof LookStyleSchema>;
+
+export const ProportionPresetSchema = z.enum(['real', 'heroic', 'chibi', 'custom']);
+export type ProportionPreset = z.infer<typeof ProportionPresetSchema>;
+
+export const DetailLevelSchema = z.enum(['hero', 'standard', 'crowd']);
+export type DetailLevel = z.infer<typeof DetailLevelSchema>;
+
+export const RigFamilySchema = z.enum([
+  'biped_plantigrade',
+  'biped_digitigrade',
+  'quadruped_canine',
+  'quadruped_feline',
+  'quadruped_hoofed',
+  'quadruped_heavy',
+  'avian',
+  'winged_quadruped',
+  'serpentine',
+  'aquatic',
+  'hexapod',
+  'octopod',
+  'mechanical',
+  'custom'
+]);
+export type RigFamily = z.infer<typeof RigFamilySchema>;
+
+export const AssetCategorySchema = z.enum([
+  'character_humanoid',
+  'character_quadruped',
+  'weapon',
+  'door',
+  'house',
+  'wall',
+  'stone',
+  'cart',
+  'tree',
+  'grass_field',
+  'dungeon'
+]);
+export type AssetCategory = z.infer<typeof AssetCategorySchema>;
+
+export const DungeonThemeSchema = z.enum([
+  'childish',
+  'true_to_life',
+  'dark',
+  'gory',
+  'hell',
+  'ancient_ruin',
+  'ice',
+  'sewer_swamp',
+  'crystal_arcane',
+  'mine_cave',
+  'haunted',
+  'mechanical',
+  'cyberpunk',
+  'dark_bloody_cyber',
+  'space_station_dark',
+  'space_station_bright',
+  'alien_hive',
+  'derelict_industry',
+  'wasteland_bunker'
+]);
+export type DungeonTheme = z.infer<typeof DungeonThemeSchema>;
+
+export const GoreLevelSchema = z.enum(['off', 'mild', 'full']);
+export type GoreLevel = z.infer<typeof GoreLevelSchema>;
+
+export const JointLimitProfileSchema = z.enum(['anatomical', 'stylised', 'unlimited']);
+export type JointLimitProfile = z.infer<typeof JointLimitProfileSchema>;
+
+export const EngineProfileIdSchema = z.enum([
+  'web_threejs',
+  'mobile_urp',
+  'desktop_unity_hdrp',
+  'desktop_ue5',
+  'godot_4',
+  'babylon_js'
+]);
+export type EngineProfileId = z.infer<typeof EngineProfileIdSchema>;
+
+export const StyleConfigSchema = z.object({
+  look: LookStyleSchema.default('true_to_life'),
+  proportions: ProportionPresetSchema.default('real'),
+  detailLevel: DetailLevelSchema.default('hero'),
+  shadeSteps: z.number().min(1).max(6).default(3),
+  shadowSoftness: z.number().min(0).max(1).default(0.35),
+  outlineWidth: z.number().min(0).max(4).default(1.2),
+  outlineColor: z.string().default('#14161f'),
+  rimLight: z.number().min(0).max(1).default(0.45),
+  eyeScale: z.number().min(0.6).max(2.2).default(1.0),
+  exaggeration: z.number().min(0).max(1).default(0.25),
+  steppedFps: z.union([z.literal(0), z.literal(8), z.literal(12), z.literal(15)]).default(0)
+});
+export type StyleConfig = z.infer<typeof StyleConfigSchema>;
+
+export const BodyMeasurementsSchema = z.object({
+  heightM: z.number().min(0.4).max(4.0).default(1.75),
+  shoulderWidthM: z.number().min(0.2).max(1.2).default(0.46),
+  chestM: z.number().min(0.3).max(2.0).default(0.96),
+  waistM: z.number().min(0.25).max(1.8).default(0.8),
+  hipsM: z.number().min(0.3).max(1.9).default(0.94),
+  armLengthM: z.number().min(0.2).max(1.6).default(0.74),
+  legLengthM: z.number().min(0.2).max(2.0).default(0.88),
+  handSizeM: z.number().min(0.06).max(0.4).default(0.19),
+  footSizeM: z.number().min(0.08).max(0.55).default(0.27),
+  headToBodyRatio: z.number().min(2.5).max(9.0).default(7.5),
+  weightKg: z.number().min(10).max(400).default(74)
+});
+export type BodyMeasurements = z.infer<typeof BodyMeasurementsSchema>;
+
+export const GearSlotsSchema = z.object({
+  head: z.enum(['none', 'helm', 'hood', 'visor']).default('none'),
+  torso: z.enum(['none', 'cuirass', 'tunic', 'exo_vest']).default('tunic'),
+  cape: z.boolean().default(false),
+  mainHand: z.enum(['none', 'sword', 'greatsword', 'bow', 'rifle', 'staff']).default('sword'),
+  offHand: z.enum(['none', 'shield', 'torch']).default('none'),
+  footwear: z.enum(['barefoot', 'boots', 'greaves']).default('boots')
+});
+export type GearSlots = z.infer<typeof GearSlotsSchema>;
+
+export const HandPoseIdSchema = z.enum([
+  'relaxed',
+  'fist',
+  'flat',
+  'point',
+  'pinch',
+  'hook',
+  'spread',
+  'thumbs_up',
+  'sword_grip',
+  'two_hand_grip',
+  'bow_grip',
+  'staff_grip',
+  'shield_grip',
+  'ledge_grip'
+]);
+export type HandPoseId = z.infer<typeof HandPoseIdSchema>;
+
+export const ExpressionIdSchema = z.enum([
+  'neutral',
+  'happy',
+  'sad',
+  'angry',
+  'afraid',
+  'surprised',
+  'disgusted',
+  'pain',
+  'effort',
+  'smirk',
+  'focused',
+  'tired',
+  'dead'
+]);
+export type ExpressionId = z.infer<typeof ExpressionIdSchema>;
+
+export const ClipVariantSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  baseClipId: z.string(),
+  speed: z.number().min(0.2).max(2.5).default(1),
+  strideLength: z.number().min(0.5).max(1.8).default(1),
+  armSpread: z.number().min(0.5).max(1.8).default(1),
+  posture: z.number().min(-1).max(1).default(0),
+  energy: z.number().min(0.3).max(1.8).default(1),
+  stanceWidth: z.number().min(0.6).max(1.6).default(1),
+  mirror: z.boolean().default(false),
+  inPlace: z.boolean().default(true)
+});
+export type ClipVariant = z.infer<typeof ClipVariantSchema>;
+
+export const AssetSpecSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  version: z.number().int().min(1).default(1),
+  parentVersionId: z.string().nullable().default(null),
+  category: AssetCategorySchema,
+  seed: z.number().int().default(42),
+  engine: z.enum(['local_procedural', 'sculta', 'blender', 'humanoit', 'provider']).default('local_procedural'),
+  providerId: z.string().nullable().default(null),
+  rigFamily: RigFamilySchema.default('biped_plantigrade'),
+  jointLimitProfile: JointLimitProfileSchema.default('anatomical'),
+  style: StyleConfigSchema,
+  measurements: BodyMeasurementsSchema,
+  triangleTarget: z.number().int().min(300).max(120000).default(12000),
+  engineProfile: EngineProfileIdSchema.default('web_threejs'),
+  gear: GearSlotsSchema,
+  activeClipId: z.string().default('idle'),
+  expression: ExpressionIdSchema.default('neutral'),
+  handPoseLeft: HandPoseIdSchema.default('relaxed'),
+  handPoseRight: HandPoseIdSchema.default('sword_grip'),
+  dungeonTheme: DungeonThemeSchema.default('true_to_life'),
+  goreLevel: GoreLevelSchema.default('off'),
+  tags: z.array(z.string()).default([]),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type AssetSpec = z.infer<typeof AssetSpecSchema>;
+
+export const QACheckItemSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  status: z.enum(['pass', 'warn', 'fail']),
+  detail: z.string(),
+  boneOrPart: z.string().optional(),
+  frame: z.number().optional(),
+  suggestedFix: z.string().optional()
+});
+export type QACheckItem = z.infer<typeof QACheckItemSchema>;
+
+export const QAReportSchema = z.object({
+  assetId: z.string(),
+  version: z.number(),
+  overall: z.enum(['pass', 'warn', 'fail']),
+  checkedAt: z.string(),
+  jointLimitProfile: JointLimitProfileSchema,
+  checks: z.array(QACheckItemSchema)
+});
+export type QAReport = z.infer<typeof QAReportSchema>;
+
+export const PerformanceMetricsSchema = z.object({
+  triangles: z.number(),
+  vertices: z.number(),
+  bones: z.number(),
+  maxInfluencesPerVertex: z.number(),
+  blendShapes: z.number(),
+  materials: z.number(),
+  drawCalls: z.number(),
+  estimatedGpuMemoryMb: z.number(),
+  estimatedPackageSizeKb: z.number(),
+  fps: z.number(),
+  frameTimeMs: z.number(),
+  slowest1PercentFps: z.number(),
+  instanceCount: z.number(),
+  profileStatus: z.enum(['pass', 'warn', 'fail'])
+});
+export type PerformanceMetrics = z.infer<typeof PerformanceMetricsSchema>;
+
+export const ApprovalAnnotationSchema = z.object({
+  id: z.string(),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  note: z.string(),
+  createdAt: z.string()
+});
+export type ApprovalAnnotation = z.infer<typeof ApprovalAnnotationSchema>;
+
+export const ApprovalCardSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  assetId: z.string().optional(),
+  category: z.enum(['concept', 'model_3d', 'clip', 'palette', 'material', 'theme', 'note']),
+  status: z.enum(['pending', 'approved', 'rejected', 'changes_requested']).default('pending'),
+  thumbnailDataUrl: z.string().optional(),
+  summary: z.string(),
+  style: LookStyleSchema.optional(),
+  theme: DungeonThemeSchema.optional(),
+  reasons: z.array(z.string()).default([]),
+  annotations: z.array(ApprovalAnnotationSchema).default([]),
+  estimatedCostUsd: z.number().default(0),
+  createdAt: z.string()
+});
+export type ApprovalCard = z.infer<typeof ApprovalCardSchema>;
+
+export const ProjectDirectionSchema = z.object({
+  version: z.number().int().min(1).default(1),
+  lockedLook: LookStyleSchema.nullable().default(null),
+  lockedProportions: ProportionPresetSchema.nullable().default(null),
+  lockedTheme: DungeonThemeSchema.nullable().default(null),
+  goreLevel: GoreLevelSchema.default('off'),
+  palette: z.array(z.string()).default(['#3b82f6', '#f59e0b', '#10b981', '#1e293b']),
+  rules: z.array(z.string()).default([]),
+  updatedAt: z.string()
+});
+export type ProjectDirection = z.infer<typeof ProjectDirectionSchema>;
+
+export interface EngineProfile {
+  id: EngineProfileId;
+  name: string;
+  platform: 'web' | 'mobile' | 'desktop' | 'console';
+  targetFps: number;
+  maxTrianglesLod0: number;
+  recommendedTrianglesLod0: number;
+  maxBones: number;
+  maxInfluences: number;
+  maxDrawCalls: number;
+  maxGpuMemoryMb: number;
+  coordinateSystem: string;
+  preferredFormat: 'glb' | 'fbx' | 'blend';
+  docUrl: string;
+  verifiedDate: string;
+}
+
+export const ENGINE_PROFILES: Record<EngineProfileId, EngineProfile> = {
+  web_threejs: {
+    id: 'web_threejs',
+    name: 'Three.js (WebGL2)',
+    platform: 'web',
+    targetFps: 60,
+    maxTrianglesLod0: 40000,
+    recommendedTrianglesLod0: 12000,
+    maxBones: 90,
+    maxInfluences: 4,
+    maxDrawCalls: 25,
+    maxGpuMemoryMb: 64,
+    coordinateSystem: 'Y-up, +Z forward, metres',
+    preferredFormat: 'glb',
+    docUrl: 'https://threejs.org/docs/',
+    verifiedDate: '2026-12-27'
+  },
+  mobile_urp: {
+    id: 'mobile_urp',
+    name: 'Unity URP (Mobile)',
+    platform: 'mobile',
+    targetFps: 60,
+    maxTrianglesLod0: 18000,
+    recommendedTrianglesLod0: 12000,
+    maxBones: 75,
+    maxInfluences: 4,
+    maxDrawCalls: 16,
+    maxGpuMemoryMb: 48,
+    coordinateSystem: 'Left-handed Y-up, +Z forward, metres',
+    preferredFormat: 'fbx',
+    docUrl: 'https://docs.unity3d.com/',
+    verifiedDate: '2026-12-27'
+  },
+  desktop_unity_hdrp: {
+    id: 'desktop_unity_hdrp',
+    name: 'Unity HDRP (Desktop)',
+    platform: 'desktop',
+    targetFps: 60,
+    maxTrianglesLod0: 90000,
+    recommendedTrianglesLod0: 40000,
+    maxBones: 130,
+    maxInfluences: 4,
+    maxDrawCalls: 40,
+    maxGpuMemoryMb: 256,
+    coordinateSystem: 'Left-handed Y-up, +Z forward, metres',
+    preferredFormat: 'fbx',
+    docUrl: 'https://docs.unity3d.com/',
+    verifiedDate: '2026-12-27'
+  },
+  desktop_ue5: {
+    id: 'desktop_ue5',
+    name: 'Unreal Engine 5+',
+    platform: 'desktop',
+    targetFps: 60,
+    maxTrianglesLod0: 120000,
+    recommendedTrianglesLod0: 45000,
+    maxBones: 130,
+    maxInfluences: 4,
+    maxDrawCalls: 48,
+    maxGpuMemoryMb: 384,
+    coordinateSystem: 'Left-handed Z-up, +X forward, cm (100x)',
+    preferredFormat: 'fbx',
+    docUrl: 'https://dev.epicgames.com/documentation/en-us/unreal-engine',
+    verifiedDate: '2026-12-27'
+  },
+  godot_4: {
+    id: 'godot_4',
+    name: 'Godot 4.x',
+    platform: 'desktop',
+    targetFps: 60,
+    maxTrianglesLod0: 65000,
+    recommendedTrianglesLod0: 30000,
+    maxBones: 130,
+    maxInfluences: 4,
+    maxDrawCalls: 32,
+    maxGpuMemoryMb: 192,
+    coordinateSystem: 'Right-handed Y-up, -Z forward, metres',
+    preferredFormat: 'glb',
+    docUrl: 'https://docs.godotengine.org/',
+    verifiedDate: '2026-12-27'
+  },
+  babylon_js: {
+    id: 'babylon_js',
+    name: 'Babylon.js',
+    platform: 'web',
+    targetFps: 60,
+    maxTrianglesLod0: 45000,
+    recommendedTrianglesLod0: 15000,
+    maxBones: 90,
+    maxInfluences: 4,
+    maxDrawCalls: 28,
+    maxGpuMemoryMb: 80,
+    coordinateSystem: 'Left-handed Y-up (glTF right-handed auto-converted)',
+    preferredFormat: 'glb',
+    docUrl: 'https://doc.babylonjs.com/',
+    verifiedDate: '2026-12-27'
+  }
+};
+
+export function createDefaultAssetSpec(overrides: Partial<AssetSpec> = {}): AssetSpec {
+  const now = new Date().toISOString();
+  return AssetSpecSchema.parse({
+    id: overrides.id ?? `asset-${Math.random().toString(36).slice(2, 10)}`,
+    name: overrides.name ?? 'Hero Ranger',
+    version: overrides.version ?? 1,
+    parentVersionId: overrides.parentVersionId ?? null,
+    category: overrides.category ?? 'character_humanoid',
+    seed: overrides.seed ?? 42,
+    engine: overrides.engine ?? 'local_procedural',
+    providerId: overrides.providerId ?? null,
+    rigFamily: overrides.rigFamily ?? 'biped_plantigrade',
+    jointLimitProfile: overrides.jointLimitProfile ?? 'anatomical',
+    style: overrides.style ?? {},
+    measurements: overrides.measurements ?? {},
+    triangleTarget: overrides.triangleTarget ?? 12000,
+    engineProfile: overrides.engineProfile ?? 'web_threejs',
+    gear: overrides.gear ?? {},
+    activeClipId: overrides.activeClipId ?? 'idle',
+    expression: overrides.expression ?? 'neutral',
+    handPoseLeft: overrides.handPoseLeft ?? 'relaxed',
+    handPoseRight: overrides.handPoseRight ?? 'sword_grip',
+    dungeonTheme: overrides.dungeonTheme ?? 'true_to_life',
+    goreLevel: overrides.goreLevel ?? 'off',
+    tags: overrides.tags ?? ['starter', 'hero'],
+    createdAt: overrides.createdAt ?? now,
+    updatedAt: overrides.updatedAt ?? now
+  });
+}
