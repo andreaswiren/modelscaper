@@ -1,21 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
+  Bell,
   Box,
   Castle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  ClipboardCopy,
   Columns2,
   Command,
   Download,
   Film,
   Footprints,
   Gamepad2,
-  History,
-  KeyRound,
-  Layers,
+  Info,
   Mic,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,7 +23,8 @@ import {
   Pause,
   Play,
   Plug,
-  Send,
+  RefreshCw,
+  ScrollText,
   Settings,
   ShieldCheck,
   Shirt,
@@ -32,9 +32,8 @@ import {
   Smile,
   Sparkles,
   Swords,
-  Terminal,
   Upload,
-  UserCheck,
+  User,
   Zap,
   ZoomIn,
   ZoomOut
@@ -88,9 +87,7 @@ import {
 import {
   createDefaultLlmProviderConfigs,
   DEFAULT_THRESHOLD_POLICY,
-  executeStudioCommand,
   globalTokenLedger,
-  type AssistantToolCallLog,
   type LlmProviderKeyConfig,
   type StudioToolContext,
   type ThresholdPolicy
@@ -103,7 +100,7 @@ import {
   type StudioViewportHandle,
   type ViewportOverlayState
 } from './components/StudioViewport';
-import { ProviderSettingsModal } from './components/ProviderSettingsModal';
+import { SettingsCenterModal } from './components/SettingsCenterModal';
 import { TwoDPanel } from './components/TwoDPanel';
 import { PixelConverterPanel } from './components/PixelConverterPanel';
 import { AiHarnessPanel } from './components/AiHarnessPanel';
@@ -113,8 +110,7 @@ import { TripoGenerateCard } from './components/TripoGenerateCard';
 import { GnmGenerateCard } from './components/GnmGenerateCard';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { AuthGate } from './components/AuthGate';
-import { SecurityAdminModal } from './components/SecurityAdminModal';
-import type { AuthMeResponse } from './types/auth';
+import type { AuthMeResponse, AuthRole, SettingsSectionId } from './types/auth';
 import {
   buildProjectBackup,
   loadAllVersionSnapshots,
@@ -146,6 +142,79 @@ import { cn } from '@/lib/utils';
 type StudioMode = 'create' | 'gear' | 'rig' | 'motion' | 'world' | 'review';
 type ReviewSubTab = 'qa' | 'library' | 'approval' | 'assistant';
 type SheetDetent = 'collapsed' | 'half' | 'expanded';
+type StageMode = 'studio' | 'quad' | 'platformer' | 'stride' | 'dungeon';
+type QuickSubjectId = 'male' | 'female' | 'gnm';
+type StudioEventSeverity = 'info' | 'warning' | 'error';
+
+interface NotificationFeedItem {
+  id: string | number;
+  eventType: string;
+  title: string;
+  message: string;
+  severity: StudioEventSeverity;
+  createdAt: string;
+  actorUsername?: string | null;
+}
+
+const GNM_BODY_GLB_URL = '/local-assets/gnm-body-v4.glb';
+
+const STAGE_META: { id: StageMode; label: string; shortLabel: string; icon: React.ReactNode }[] = [
+  { id: 'studio', label: 'Studio', shortLabel: 'Studio', icon: <Box size={11} /> },
+  { id: 'quad', label: '4-View', shortLabel: '4-View', icon: <Columns2 size={11} /> },
+  { id: 'platformer', label: '2D Run', shortLabel: '2D Run', icon: <Gamepad2 size={11} /> },
+  { id: 'stride', label: 'Stride', shortLabel: 'Stride', icon: <Footprints size={11} /> },
+  { id: 'dungeon', label: 'Dungeon', shortLabel: 'Dungeon', icon: <Castle size={11} /> }
+];
+
+function normalizeFeedItems(raw: unknown): NotificationFeedItem[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? ((raw as Record<string, unknown>).items ??
+          (raw as Record<string, unknown>).deliveries ??
+          (raw as Record<string, unknown>).events ??
+          (raw as Record<string, unknown>).notifications ??
+          (raw as Record<string, unknown>).feed ??
+          [])
+      : [];
+  if (!Array.isArray(list)) return [];
+  return list.map((entry, idx) => {
+    const rec = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const rawSev = String(rec.severity ?? 'info').toLowerCase();
+    const severity: StudioEventSeverity =
+      rawSev === 'error' || rawSev === 'critical'
+        ? 'error'
+        : rawSev === 'warn' || rawSev === 'warning'
+          ? 'warning'
+          : 'info';
+    return {
+      id: (rec.id as string | number | undefined) ?? `${String(rec.createdAt ?? idx)}-${idx}`,
+      eventType: String(rec.eventType ?? rec.event_type ?? rec.type ?? 'studio_event'),
+      title: String(rec.title ?? rec.eventType ?? rec.type ?? 'Studio Event'),
+      message: String(rec.message ?? rec.detail ?? ''),
+      severity,
+      createdAt: String(rec.createdAt ?? rec.created_at ?? rec.timestamp ?? new Date().toISOString()),
+      actorUsername: (rec.actorUsername ?? rec.actor_username ?? null) as string | null
+    };
+  });
+}
+
+function formatRelativeTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 45) return 'now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
+  return `${Math.floor(diffSec / 86400)}d`;
+}
+
+function roleDotClass(role?: AuthRole): string {
+  if (role === 'admin') return 'bg-emerald-400';
+  if (role === 'creator') return 'bg-sky-400';
+  if (role === 'reviewer') return 'bg-amber-400';
+  return 'bg-zinc-400';
+}
 
 const ASSET_CATEGORIES: { id: AssetCategory; label: string; group: 'Characters' | 'Creatures & Robots' | 'Nature & Cosmic' | 'Architecture & Props' }[] = [
   { id: 'character_humanoid', label: 'Humanoid Rig', group: 'Characters' },
@@ -220,13 +289,31 @@ export const App: React.FC = () => {
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [securityOpen, setSecurityOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<'providers' | 'ai_llms' | 'add' | 'budgets' | 'sdk'>('providers');
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
   const [authState, setAuthState] = useState<AuthMeResponse | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [statusBanner, setStatusBanner] = useState<string>('ModelScaper Studio ready · ⌘K to search anything.');
   const [courseZone, setCourseZone] = useState<string>('');
   const [platformerHud, setPlatformerHud] = useState<PlatformerHudState | null>(null);
+
+  // Live Notification Bell popover & feed state
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifItems, setNotifItems] = useState<NotificationFeedItem[]>([]);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [lastSeenNotifId, setLastSeenNotifId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('ms_last_seen_notif_id') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const notifRef = useRef<HTMLDivElement | null>(null);
+
+  const openSettings = (section: SettingsSectionId = 'general') => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+    setNotifOpen(false);
+  };
 
   const refreshAuth = async () => {
     try {
@@ -261,11 +348,106 @@ export const App: React.FC = () => {
     void refreshAuth();
   }, []);
 
+  const fetchNotificationFeed = useCallback(async () => {
+    if (!authState?.authenticated) return;
+    setNotifLoading(true);
+    try {
+      const res = await fetch('/api/notifications/feed?limit=20', { credentials: 'same-origin' });
+      if (res.ok) {
+        const json: unknown = await res.json();
+        setNotifItems(normalizeFeedItems(json));
+      }
+    } catch {
+      // Ignore transient network errors when polling feed
+    } finally {
+      setNotifLoading(false);
+    }
+  }, [authState?.authenticated]);
+
+  const emitClientEvent = useCallback(
+    async (
+      eventType: string,
+      title: string,
+      message: string,
+      severity: StudioEventSeverity = 'info',
+      payload?: Record<string, unknown>
+    ) => {
+      try {
+        await fetch('/api/events', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ eventType, title, message, severity, payload })
+        });
+        void fetchNotificationFeed();
+      } catch {
+        // Silent catch when unauthenticated or offline
+      }
+    },
+    [fetchNotificationFeed]
+  );
+
+  // Poll live notification feed when authenticated
+  useEffect(() => {
+    if (!authState?.authenticated) {
+      setNotifItems([]);
+      return;
+    }
+    void fetchNotificationFeed();
+    const timer = window.setInterval(() => {
+      void fetchNotificationFeed();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [authState?.authenticated, fetchNotificationFeed]);
+
+  // Close notification popover on outside click or Escape
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notifOpen]);
+
+  const markNotificationsSeen = useCallback((items: NotificationFeedItem[]) => {
+    if (items.length === 0) return;
+    const newestId = String(items[0].id);
+    setLastSeenNotifId(newestId);
+    try {
+      window.localStorage.setItem('ms_last_seen_notif_id', newestId);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const unreadNotifCount = useMemo(() => {
+    if (notifItems.length === 0) return 0;
+    if (!lastSeenNotifId) return notifItems.length;
+    const idx = notifItems.findIndex((i) => String(i.id) === lastSeenNotifId);
+    return idx === -1 ? notifItems.length : idx;
+  }, [notifItems, lastSeenNotifId]);
+
+  const hasUnreadError = useMemo(
+    () => notifItems.slice(0, unreadNotifCount).some((item) => item.severity === 'error'),
+    [notifItems, unreadNotifCount]
+  );
+
   const handleLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     } finally {
-      setSecurityOpen(false);
+      setSettingsOpen(false);
+      setNotifOpen(false);
       await refreshAuth();
     }
   };
@@ -361,14 +543,6 @@ export const App: React.FC = () => {
     rules: [],
     updatedAt: new Date().toISOString()
   });
-
-  const [assistantInput, setAssistantInput] = useState('');
-  const [assistantLog, setAssistantLog] = useState<{ role: 'user' | 'studio'; text: string; calls?: AssistantToolCallLog[] }[]>([
-    {
-      role: 'studio',
-      text: 'Shared Studio Tool Runner ready (executes the exact MCP tool schema). Try: "anime dwarf smith with greatsword", "cyberpunk dungeon", "switch to wolf", or "open provider settings".'
-    }
-  ]);
 
   const [exportTarget, setExportTarget] = useState<ExportTargetId>('godot');
   const [useImperial, setUseImperial] = useState(false);
@@ -485,13 +659,107 @@ export const App: React.FC = () => {
 
   const enabledExternalCount = providers.filter((p) => p.enabled && p.adapterId !== 'local_procedural').length;
 
+  const activeQuickSubject: QuickSubjectId | null = useMemo(() => {
+    if (spec.externalGlbUrl === BUNDLED_BASE_HUMANS.male.glbUrl) return 'male';
+    if (spec.externalGlbUrl === BUNDLED_BASE_HUMANS.female.glbUrl) return 'female';
+    if (spec.externalGlbUrl === GNM_BODY_GLB_URL || spec.providerId === 'google_gnm') return 'gnm';
+    return null;
+  }, [spec.externalGlbUrl, spec.providerId]);
+
+  const activeStageMode: StageMode = useMemo(() => {
+    if (overlays.platformerMode !== 'off') return 'platformer';
+    if (overlays.obstacleCourseMode !== 'off') return 'stride';
+    if (overlays.playMode) return 'dungeon';
+    if (overlays.multiView) return 'quad';
+    return 'studio';
+  }, [overlays.platformerMode, overlays.obstacleCourseMode, overlays.playMode, overlays.multiView]);
+
+  const handleQuickSubject = (subject: QuickSubjectId) => {
+    const unarmored = GEAR_LOADOUT_PRESETS.find((p) => p.id === 'unarmored');
+    const cleanGear = unarmored ? { gear: { ...spec.gear, ...unarmored.gear } } : {};
+
+    if (subject === 'male') {
+      commitSpecChange(
+        {
+          category: 'character_humanoid',
+          name: BUNDLED_BASE_HUMANS.male.label,
+          engine: 'provider',
+          providerId: 'tripo3d',
+          externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
+          externalTaskId: 'bundled-tripo-male-base',
+          externalPrompt: BUNDLED_BASE_HUMANS.male.prompt,
+          ...cleanGear
+        },
+        'Switch to Male Base Human'
+      );
+      setStatusBanner('Loaded Tripo3D Male Base (clean unarmored · 66-bone Mixamo rig).');
+      void emitClientEvent(
+        'character_done',
+        'Loaded Male Base Human',
+        'Bundled Tripo3D Male Base loaded clean unarmored.',
+        'info',
+        { subject: 'male', providerId: 'tripo3d' }
+      );
+      return;
+    }
+
+    if (subject === 'female') {
+      commitSpecChange(
+        {
+          category: 'character_humanoid',
+          name: BUNDLED_BASE_HUMANS.female.label,
+          engine: 'provider',
+          providerId: 'tripo3d',
+          externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
+          externalTaskId: 'bundled-tripo-female-base',
+          externalPrompt: BUNDLED_BASE_HUMANS.female.prompt,
+          ...cleanGear
+        },
+        'Switch to Female Base Human'
+      );
+      setStatusBanner('Loaded Tripo3D Female Base (clean unarmored · 66-bone Mixamo rig).');
+      void emitClientEvent(
+        'character_done',
+        'Loaded Female Base Human',
+        'Bundled Tripo3D Female Base loaded clean unarmored.',
+        'info',
+        { subject: 'female', providerId: 'tripo3d' }
+      );
+      return;
+    }
+
+    commitSpecChange(
+      {
+        category: 'character_humanoid',
+        name: 'Google GNM Body V4',
+        engine: 'provider',
+        providerId: 'google_gnm',
+        externalGlbUrl: GNM_BODY_GLB_URL,
+        externalTaskId: 'gnm-body-0',
+        externalPrompt: 'Google GNM V4 body (seed 0)',
+        expression: 'neutral',
+        ...cleanGear
+      },
+      'Switch to Google GNM Body V4'
+    );
+    setStatusBanner('Loaded Google GNM Body V4 (clean unarmored · Apache 2.0 · 6 live morphs).');
+    void emitClientEvent(
+      'character_done',
+      'Loaded Google GNM Body V4',
+      'Built-in Google GNM Body V4 loaded clean unarmored.',
+      'info',
+      { subject: 'gnm', providerId: 'google_gnm' }
+    );
+  };
+
   const toggleStrideCourse = (mode: 'off' | 'auto_run' | 'manual') => {
     setOverlays((o) => ({
       ...o,
       obstacleCourseMode: mode,
       platformerMode: 'off',
       playMode: false,
-      showDungeonAroundChar: false
+      showDungeonAroundChar: false,
+      multiView: mode !== 'off' ? false : o.multiView
     }));
     setPlatformerHud(null);
     if (mode !== 'off') {
@@ -503,13 +771,13 @@ export const App: React.FC = () => {
       }
       setStatusBanner(
         mode === 'auto_run'
-          ? 'Stride 36m Obstacle Course: Auto-Running Sprint → Hurdle → Slide → Chasm Jump → Vault → Roll → Strike!'
-          : 'Stride Course Manual Mode: WASD/D-Pad to run, Shift sprint, Space jump, C slide, F slash.'
+          ? 'Stride 36m Course: Auto-Running Sprint → Hurdle → Slide → Jump → Vault → Roll → Strike.'
+          : 'Stride Manual: WASD/D-Pad to run, Shift sprint, Space jump, C slide, F slash.'
       );
     } else {
       setCourseZone('');
       viewportRef.current?.setCameraPreset('three_quarter');
-      setStatusBanner('Exited Stride Obstacle Course.');
+      setStatusBanner('Returned to Studio Orbit stage.');
     }
   };
 
@@ -531,15 +799,76 @@ export const App: React.FC = () => {
       }
       setStatusBanner(
         mode === 'auto_demo'
-          ? 'QuickPlay 2.5D Side-Scroller: Auto-Demo running jumps, slide pipe, spring bounce & side-shooter!'
-          : 'QuickPlay 2.5D Manual (Mario Physics): A/D run, Shift sprint, Space jump/double-jump (coyote+buffer), S+Space backflip/long-jump, S mid-air stomp, F shoot!'
+          ? '2D Run Auto-Demo: Jumps, pipe slide, spring bounce & side-shooter active.'
+          : '2D Run Manual: A/D run, Shift sprint, Space jump/double-jump, S+Space backflip, F shoot.'
       );
     } else {
       setCourseZone('');
       setPlatformerHud(null);
       viewportRef.current?.setCameraPreset('three_quarter');
-      setStatusBanner('Exited 2.5D Side-Scroller Platformer.');
+      setStatusBanner('Returned to Studio Orbit stage.');
     }
+  };
+
+  const handleSelectStageMode = (mode: StageMode) => {
+    if (mode === 'studio') {
+      setOverlays((o) => ({
+        ...o,
+        multiView: false,
+        platformerMode: 'off',
+        obstacleCourseMode: 'off',
+        playMode: false,
+        showDungeonAroundChar: false
+      }));
+      setCourseZone('');
+      setPlatformerHud(null);
+      viewportRef.current?.setCameraPreset('three_quarter');
+      setStatusBanner('Studio Orbit stage active.');
+      return;
+    }
+    if (mode === 'quad') {
+      setOverlays((o) => ({
+        ...o,
+        multiView: true,
+        platformerMode: 'off',
+        obstacleCourseMode: 'off',
+        playMode: false,
+        showDungeonAroundChar: false
+      }));
+      setCourseZone('');
+      setPlatformerHud(null);
+      setStatusBanner('4-View Quad Camera active (Orbit · Front · Side · Back).');
+      return;
+    }
+    if (mode === 'platformer') {
+      togglePlatformerMode('auto_demo');
+      return;
+    }
+    if (mode === 'stride') {
+      toggleStrideCourse('auto_run');
+      return;
+    }
+    setOverlays((o) => ({
+      ...o,
+      playMode: true,
+      showDungeonAroundChar: true,
+      multiView: false,
+      obstacleCourseMode: 'off',
+      platformerMode: 'off'
+    }));
+    setCourseZone('');
+    setPlatformerHud(null);
+    setMobileSheet('collapsed');
+    if (spec.category !== 'character_humanoid' && !spec.externalGlbUrl) {
+      commitSpecChange({ category: 'character_humanoid' }, 'Enter Dungeon Play Mode');
+    }
+    setStatusBanner('Dungeon Stage: WASD/D-Pad to explore, Space jump, E interact, F slash.');
+  };
+
+  const handleCycleMobileStage = () => {
+    const order: StageMode[] = ['studio', 'quad', 'platformer', 'stride', 'dungeon'];
+    const nextIdx = (order.indexOf(activeStageMode) + 1) % order.length;
+    handleSelectStageMode(order[nextIdx]);
   };
 
   const handleExportGLB = async () => {
@@ -547,10 +876,21 @@ export const App: React.FC = () => {
     if (!obj) return;
     try {
       const blob = await exportObjectToGLB(obj);
-      triggerBlobDownload(blob, `${spec.name.toLowerCase().replace(/\s+/g, '_')}_v${spec.version}.glb`);
-      setStatusBanner(`Exported GLB (${(blob.size / 1024).toFixed(1)} KB) — Y-up, +Z forward, metres.`);
+      const filename = `${spec.name.toLowerCase().replace(/\s+/g, '_')}_v${spec.version}.glb`;
+      triggerBlobDownload(blob, filename);
+      const kb = (blob.size / 1024).toFixed(1);
+      setStatusBanner(`Exported GLB (${kb} KB) — Y-up, +Z forward, metres.`);
+      void emitClientEvent(
+        'asset_exported',
+        `Exported ${spec.name} (GLB)`,
+        `${filename} (${kb} KB · ${metrics.triangles.toLocaleString()} tris)`,
+        'info',
+        { format: 'glb', filename, sizeBytes: blob.size, version: spec.version }
+      );
     } catch (err) {
-      setStatusBanner(`GLB export failed: ${(err as Error).message}`);
+      const msg = (err as Error).message;
+      setStatusBanner(`GLB export failed: ${msg}`);
+      void emitClientEvent('api_error', 'GLB Export Failed', msg, 'error', { format: 'glb', asset: spec.name });
     }
   };
 
@@ -558,17 +898,30 @@ export const App: React.FC = () => {
     const obj = viewportRef.current?.getActiveExportObject();
     if (!obj) return;
     const blob = exportObjectToSTL(obj);
-    triggerBlobDownload(blob, `${spec.name.toLowerCase().replace(/\s+/g, '_')}_v${spec.version}.stl`);
+    const filename = `${spec.name.toLowerCase().replace(/\s+/g, '_')}_v${spec.version}.stl`;
+    triggerBlobDownload(blob, filename);
     setStatusBanner('Exported STL solid (geometry only, no materials).');
+    void emitClientEvent(
+      'asset_exported',
+      `Exported ${spec.name} (STL)`,
+      `${filename} solid mesh ready for 3D print.`,
+      'info',
+      { format: 'stl', filename, sizeBytes: blob.size }
+    );
   };
 
   const handleExportPackageManifest = () => {
     const manifest = buildPackageManifest(spec, exportTarget, metrics, qaReport);
-    triggerBlobDownload(
-      new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }),
-      `${spec.name.toLowerCase().replace(/\s+/g, '_')}_${exportTarget}_manifest.json`
-    );
+    const filename = `${spec.name.toLowerCase().replace(/\s+/g, '_')}_${exportTarget}_manifest.json`;
+    triggerBlobDownload(new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), filename);
     setStatusBanner(`Exported ${exportTarget.toUpperCase()} package manifest & CREDITS.json.`);
+    void emitClientEvent(
+      'asset_exported',
+      `Exported ${exportTarget.toUpperCase()} Package`,
+      `${filename} (${qaReport.overall.toUpperCase()} QA)`,
+      'info',
+      { format: 'manifest', target: exportTarget, filename }
+    );
   };
 
   const handleCopySpec = async () => {
@@ -622,49 +975,60 @@ export const App: React.FC = () => {
     setStatusBanner(`Speaking ${speechLang === 'sv' ? 'Swedish' : 'English'} (${track.frames.length} visemes).`);
   };
 
-  const handleRunAssistant = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cmd = assistantInput.trim();
-    if (!cmd) return;
-    setAssistantInput('');
-    setAssistantLog((prev) => [...prev, { role: 'user', text: cmd }]);
-    const res = await executeStudioCommand(cmd, {
-      getSpec: () => spec,
-      updateSpec: (patch, reason) => commitSpecChange(patch, reason),
-      setActiveTab: () => setActiveMode('create'),
-      triggerImpact: (part, force) => viewportRef.current?.triggerImpact(part, force),
-      openProviderSettings: () => setSettingsOpen(true),
-      exportGlb: handleExportGLB
-    });
-    setAssistantLog((prev) => [...prev, { role: 'studio', text: res.reply, calls: res.toolCalls }]);
-  };
-
   const commandItems = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
       {
-        id: 'cmd-multiview',
-        label: overlays.multiView ? 'Switch to Single Orbit View' : 'Enable Quad Multi-View (Orbit + Front + Side + Back)',
-        category: 'Viewport',
-        keywords: 'quad multi view sides front back',
-        run: () => setOverlays((o) => ({ ...o, multiView: !o.multiView }))
+        id: 'cmd-stage-studio',
+        label: 'Stage: Studio Single Orbit View',
+        category: 'Stage',
+        keywords: 'orbit studio single view reset pedestal',
+        run: () => handleSelectStageMode('studio')
+      },
+      {
+        id: 'cmd-stage-quad',
+        label: 'Stage: 4-View Quad Camera (Orbit + Front + Side + Back)',
+        category: 'Stage',
+        keywords: 'quad multi view sides front back 4-view',
+        run: () => handleSelectStageMode('quad')
       },
       {
         id: 'cmd-platformer-demo',
-        label: 'QuickPlay: 2.5D Side-Scroller Platformer / Side-Shooter (Auto-Demo)',
-        category: 'QuickPlay',
+        label: 'Stage: 2D Run Side-Scroller Platformer (Auto-Demo)',
+        category: 'Stage',
         keywords: 'mario wonder 2d side scroller platformer shooter quickplay jump',
         run: () => togglePlatformerMode('auto_demo')
       },
       {
         id: 'cmd-platformer-manual',
-        label: 'QuickPlay: Play 2.5D Side-Scroller Manually (A/D, Space, S/C, F)',
-        category: 'QuickPlay',
+        label: 'Stage: Play 2D Run Side-Scroller Manually (A/D, Space, S/C, F)',
+        category: 'Stage',
         keywords: 'mario wonder 2d side scroller manual play shoot',
         run: () => togglePlatformerMode('manual')
       },
       {
+        id: 'cmd-stride-auto',
+        label: 'Stage: Stride 36m Obstacle Course (Auto-Run)',
+        category: 'Stage',
+        keywords: 'stride obstacle hurdle slide jump vault run test',
+        run: () => toggleStrideCourse('auto_run')
+      },
+      {
+        id: 'cmd-stride-manual',
+        label: 'Stage: Play Stride Obstacle Course Manually (WASD / Touch)',
+        category: 'Stage',
+        keywords: 'stride manual play',
+        run: () => toggleStrideCourse('manual')
+      },
+      {
+        id: 'cmd-stage-dungeon',
+        label: 'Stage: 5-Room Dungeon Play Mode',
+        category: 'Stage',
+        keywords: 'dungeon play room explore wasd',
+        run: () => handleSelectStageMode('dungeon')
+      },
+      {
         id: 'cmd-pixel-converter',
-        label: 'Open 3D-to-2D Pixel Art Sprite Converter (Platformer / Zelda Top-Down)',
+        label: 'Open 3D-to-2D Pixel Art Sprite Converter',
         category: '2D Export',
         keywords: 'pixel art 2d sprite sheet zelda final fantasy platformer topdown converter',
         run: () => {
@@ -675,74 +1039,92 @@ export const App: React.FC = () => {
         }
       },
       {
-        id: 'cmd-stride-auto',
-        label: 'Send Character Through Stride 36m Obstacle Course (Auto-Run)',
-        category: 'Testing Course',
-        keywords: 'stride obstacle hurdle slide jump vault run test',
-        run: () => toggleStrideCourse('auto_run')
-      },
-      {
-        id: 'cmd-stride-manual',
-        label: 'Play Stride Obstacle Course Manually (WASD / Touch)',
-        category: 'Testing Course',
-        keywords: 'stride manual play',
-        run: () => toggleStrideCourse('manual')
-      },
-      {
-        id: 'cmd-providers',
-        label: 'Open External Providers & AI LLM Settings (Tripo3D, GNM, Anthropic, OpenAI)',
+        id: 'cmd-settings-general',
+        label: 'Settings: General Studio Preferences',
         category: 'Settings',
-        keywords: 'tripo meshy elevenlabs higgsfield gnm anthropic openai copilot openrouter api key',
-        run: () => setSettingsOpen(true)
+        keywords: 'settings general preferences title',
+        run: () => openSettings('general')
       },
       {
-        id: 'cmd-security',
-        label: 'Open Account, Passkeys, 2FA OTP, API/MCP Tokens & Users Admin',
-        category: 'Security',
-        keywords: 'login auth passkey totp otp qr recovery codes token pat roles users admin audit',
-        run: () => setSecurityOpen(true)
+        id: 'cmd-settings-providers',
+        label: 'Settings: 3D & Speech Providers (Tripo3D, GNM, Meshy, ElevenLabs)',
+        category: 'Settings',
+        keywords: 'tripo meshy elevenlabs higgsfield gnm provider api key',
+        run: () => openSettings('providers')
+      },
+      {
+        id: 'cmd-settings-ai-llms',
+        label: 'Settings: AI LLM Providers & Token Caps (Anthropic, OpenAI, OpenRouter)',
+        category: 'Settings',
+        keywords: 'ai llm anthropic claude openai copilot openrouter tokens threshold',
+        run: () => openSettings('ai_llms')
+      },
+      {
+        id: 'cmd-settings-security',
+        label: 'Settings: Security, Passkeys & 2FA TOTP Authenticator',
+        category: 'Settings',
+        keywords: 'security login auth passkey webauthn totp otp qr recovery codes password',
+        run: () => openSettings('security')
+      },
+      {
+        id: 'cmd-settings-tokens',
+        label: 'Settings: API & MCP Personal Access Tokens',
+        category: 'Settings',
+        keywords: 'token pat api key mcp bearer scopes',
+        run: () => openSettings('tokens')
+      },
+      {
+        id: 'cmd-settings-users',
+        label: 'Settings: Users & Role Administration',
+        category: 'Settings',
+        keywords: 'users roles admin creator reviewer viewer invite',
+        run: () => openSettings('users')
+      },
+      {
+        id: 'cmd-settings-notifications',
+        label: 'Settings: Alert Profiles & Push / Webhook Notifications',
+        category: 'Settings',
+        keywords: 'notifications alerts webhook slack discord email push bell',
+        run: () => openSettings('notifications')
+      },
+      {
+        id: 'cmd-settings-audit',
+        label: 'Settings: Full Security & Studio Audit Log',
+        category: 'Settings',
+        keywords: 'audit log events history security compliance',
+        run: () => openSettings('audit')
       },
       {
         id: 'cmd-male-base',
-        label: 'Load Bundled Tripo3D Male Base Human (66-Bone Mixamo Rig)',
+        label: 'Subject: Load Bundled Tripo3D Male Base Human (Unarmored)',
         category: 'Create',
         keywords: 'human male base tripo rigged briefs',
-        run: () =>
-          commitSpecChange(
-            {
-              category: 'character_humanoid',
-              name: BUNDLED_BASE_HUMANS.male.label,
-              engine: 'provider',
-              providerId: 'tripo3d',
-              externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
-              externalTaskId: 'bundled-tripo-male-base',
-              externalPrompt: BUNDLED_BASE_HUMANS.male.prompt
-            },
-            'Load Bundled Male Base Human'
-          )
+        run: () => handleQuickSubject('male')
       },
       {
         id: 'cmd-female-base',
-        label: 'Load Bundled Tripo3D Female Base Human (66-Bone Mixamo Rig)',
+        label: 'Subject: Load Bundled Tripo3D Female Base Human (Unarmored)',
         category: 'Create',
         keywords: 'human female base tripo rigged bra briefs',
-        run: () =>
-          commitSpecChange(
-            {
-              category: 'character_humanoid',
-              name: BUNDLED_BASE_HUMANS.female.label,
-              engine: 'provider',
-              providerId: 'tripo3d',
-              externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
-              externalTaskId: 'bundled-tripo-female-base',
-              externalPrompt: BUNDLED_BASE_HUMANS.female.prompt
-            },
-            'Load Bundled Female Base Human'
-          )
+        run: () => handleQuickSubject('female')
+      },
+      {
+        id: 'cmd-gnm-base',
+        label: 'Subject: Load Built-in Google GNM Body V4 (Unarmored)',
+        category: 'Create',
+        keywords: 'google gnm neural body v4 morphs apache',
+        run: () => handleQuickSubject('gnm')
+      },
+      {
+        id: 'cmd-copy-spec',
+        label: 'Copy Current AssetSpec JSON to Clipboard',
+        category: 'Export',
+        keywords: 'json copy spec schema',
+        run: () => void handleCopySpec()
       },
       {
         id: 'cmd-export-glb',
-        label: 'Export Current Model as GLB',
+        label: 'Export Current Model as GLB Binary',
         category: 'Export',
         run: () => void handleExportGLB()
       }
@@ -794,7 +1176,7 @@ export const App: React.FC = () => {
       });
     }
     return items;
-  }, [overlays.multiView, spec]);
+  }, [spec, activeStageMode]);
 
   const formatMeasure = (m: number) => (useImperial ? `${(m * 3.28084).toFixed(2)} ft` : `${m.toFixed(2)} m`);
   const cam = (preset: CameraPreset) => viewportRef.current?.setCameraPreset(preset);
@@ -1140,14 +1522,7 @@ export const App: React.FC = () => {
                 /llms.txt (Agent &amp; MCP Guide) ↗
               </Badge>
             </a>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                setSettingsSection('ai_llms');
-                setSettingsOpen(true);
-              }}
-            >
+            <Button size="xs" variant="outline" onClick={() => openSettings('ai_llms')}>
               AI Keys &amp; Caps
             </Button>
           </div>
@@ -1159,23 +1534,24 @@ export const App: React.FC = () => {
               updateSpec: (patch, reason) => commitSpecChange(patch, reason),
               setActiveTab: () => setActiveMode('create'),
               triggerImpact: (part, force) => viewportRef.current?.triggerImpact(part, force),
-              openProviderSettings: () => {
-                setSettingsSection('ai_llms');
-                setSettingsOpen(true);
-              },
+              openProviderSettings: () => openSettings('ai_llms'),
               exportGlb: handleExportGLB
             } satisfies StudioToolContext}
             metrics={metrics}
             llmProviders={llmProviders}
             thresholdPolicy={thresholdPolicy}
             ledger={globalTokenLedger}
-            onOpenAiSettings={() => {
-              setSettingsSection('ai_llms');
-              setSettingsOpen(true);
-            }}
+            onOpenAiSettings={() => openSettings('ai_llms')}
             onApplyWorkflowSpec={(nextSpec, reason) => {
               commitSpecChange(nextSpec, reason);
               setStatusBanner(`Applied AI Critique Workflow result: ${reason}`);
+              void emitClientEvent(
+                'critique_finished',
+                'AI Critique Workflow Applied',
+                reason,
+                'info',
+                { asset: nextSpec.name ?? spec.name, version: spec.version + 1 }
+              );
             }}
           />
         </div>
@@ -1197,150 +1573,270 @@ export const App: React.FC = () => {
     return <AuthGate authState={authState} onAuthenticated={refreshAuth} />;
   }
 
+  const currentStageMeta = STAGE_META.find((s) => s.id === activeStageMode) ?? STAGE_META[0];
+
   return (
     <div className="ms-shell">
-      {/* COMPACT 40PX TOP BAR (UNIFIED DESKTOP + MOBILE) */}
+      {/* HIGH-CRAFT 42PX STUDIO TOPBAR (DESKTOP 3-ZONE + MOBILE PARITY) */}
       <header className="ms-topbar">
+        {/* LEFT: Brand + Studio Title + Active Asset Pill */}
         <div className="ms-brand">
           <div className="ms-brand-badge">
             <Box size={13} color="#fff" />
           </div>
-          <span className="truncate">{authState?.studioTitle || 'ModelScaper'}</span>
-          <Badge variant="info" className="ms-desktop-only">
-            v0.1
-          </Badge>
-          <Separator orientation="vertical" className="ms-desktop-only h-3.5" />
-          <span className="ms-desktop-only truncate text-[11px] font-normal text-muted-foreground">
-            {spec.name} · v{spec.version}
+          <span className="truncate font-semibold tracking-tight text-foreground">
+            {authState?.studioTitle || 'ModelScaper'}
+          </span>
+          <span className="ms-asset-pill ms-desktop-only" title={`${spec.name} · v${spec.version}`}>
+            <span className="truncate text-zinc-200">{spec.name}</span>
+            <span className="shrink-0 font-mono text-[10px] text-zinc-400">v{spec.version}</span>
           </span>
         </div>
 
+        {/* CENTER (Desktop): Instant Quick Subject Pill + Mutually Exclusive Stage Mode Pill */}
+        <div className="ms-topbar-center" role="toolbar" aria-label="Quick Subject and Stage Mode">
+          <div className="ms-seg-pill ms-subject-pill" role="group" aria-label="Quick Base Subject">
+            {(
+              [
+                { id: 'male', label: 'Male', title: 'Bundled Tripo3D Male Base (Clean Unarmored · 66 Bones)' },
+                { id: 'female', label: 'Female', title: 'Bundled Tripo3D Female Base (Clean Unarmored · 66 Bones)' },
+                { id: 'gnm', label: 'GNM', title: 'Built-in Google GNM Body V4 (Clean Unarmored · Apache 2.0)' }
+              ] as const
+            ).map((subj) => (
+              <button
+                key={subj.id}
+                type="button"
+                title={subj.title}
+                onClick={() => handleQuickSubject(subj.id)}
+                className={cn(
+                  'ms-seg-pill-btn',
+                  activeQuickSubject === subj.id && (subj.id === 'gnm' ? 'active-emerald' : 'active-sky')
+                )}
+              >
+                {subj.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="ms-seg-pill" role="group" aria-label="Stage Mode">
+            {STAGE_META.map((stage) => {
+              const isActive = activeStageMode === stage.id;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  onClick={() => handleSelectStageMode(stage.id)}
+                  className={cn(
+                    'ms-seg-pill-btn',
+                    isActive &&
+                      (stage.id === 'studio'
+                        ? 'active'
+                        : stage.id === 'quad'
+                          ? 'active-sky'
+                          : 'active-emerald')
+                  )}
+                  title={`Switch stage to ${stage.label}`}
+                >
+                  {stage.icon}
+                  <span>{stage.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* RIGHT: Compact Utilities (Mobile Stage Toggle, ⌘K, Notification Bell, Settings, Account, Export GLB, Dock) */}
         <div className="ms-topbar-actions">
+          {/* Mobile Stage Quick Cycle Pill */}
+          <Button
+            size="xs"
+            variant={activeStageMode === 'studio' ? 'outline' : activeStageMode === 'quad' ? 'active' : 'success'}
+            className="ms-mobile-only gap-1"
+            onClick={handleCycleMobileStage}
+            title="Cycle Stage Mode (Studio / 4-View / 2D Run / Stride / Dungeon)"
+          >
+            {currentStageMeta.icon}
+            <span>{currentStageMeta.shortLabel}</span>
+          </Button>
+
+          {/* ⌘K Command Palette */}
           <Button
             size="xs"
             variant="outline"
             onClick={() => setCmdOpen(true)}
             title="Command Palette (Cmd/Ctrl+K)"
+            className="gap-1 border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:text-zinc-50"
           >
-            <Command size={12} /> <span className="ms-desktop-only">Search ⌘K</span>
+            <Command size={11.5} />
+            <span className="font-mono text-[10.5px]">⌘K</span>
           </Button>
 
+          {/* Live Notification Bell + Floating Popover */}
+          <div className="ms-notif-wrap" ref={notifRef}>
+            <Button
+              size="iconXs"
+              variant={notifOpen ? 'active' : 'outline'}
+              className="relative border-zinc-800 bg-zinc-900/80"
+              aria-label="Studio Notifications"
+              title="Live Studio Notifications & Alert Feed"
+              onClick={() => {
+                const next = !notifOpen;
+                setNotifOpen(next);
+                if (next) {
+                  markNotificationsSeen(notifItems);
+                  void fetchNotificationFeed();
+                }
+              }}
+            >
+              <Bell size={12.5} />
+              {unreadNotifCount > 0 && <span className={cn('ms-notif-dot', hasUnreadError && 'error')} />}
+            </Button>
+
+            {notifOpen && (
+              <div className="ms-notif-popover" role="dialog" aria-label="Studio Notifications">
+                <div className="flex items-center justify-between border-b border-border/80 bg-zinc-950/70 px-3 py-2">
+                  <div className="flex items-center gap-1.5">
+                    <Bell size={12} className="text-sky-400" />
+                    <span className="text-[11.5px] font-semibold text-foreground">Studio Alerts</span>
+                    {notifItems.length > 0 && (
+                      <Badge variant="secondary" className="px-1.5 py-0 text-[9.5px] tabular-nums">
+                        {notifItems.length}
+                      </Badge>
+                    )}
+                  </div>
+                  <Button
+                    size="iconXs"
+                    variant="ghost"
+                    onClick={() => void fetchNotificationFeed()}
+                    title="Refresh Feed"
+                    disabled={notifLoading}
+                  >
+                    <RefreshCw size={11.5} className={cn(notifLoading && 'animate-spin')} />
+                  </Button>
+                </div>
+
+                <div className="ms-notif-list">
+                  {!authState?.authenticated ? (
+                    <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
+                      Sign in to stream live studio alerts &amp; webhook delivery logs.
+                    </div>
+                  ) : notifItems.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
+                      No recent studio events yet. Load a character or export GLB to emit live alerts.
+                    </div>
+                  ) : (
+                    notifItems.map((item) => (
+                      <div key={String(item.id)} className="ms-notif-item">
+                        <div className="mt-0.5 shrink-0">
+                          {item.severity === 'error' ? (
+                            <AlertTriangle size={13} className="text-red-400" />
+                          ) : item.severity === 'warning' ? (
+                            <AlertTriangle size={13} className="text-amber-400" />
+                          ) : item.eventType === 'asset_exported' || item.eventType === 'character_done' ? (
+                            <CheckCircle2 size={13} className="text-emerald-400" />
+                          ) : (
+                            <Info size={13} className="text-sky-400" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[11.5px] font-medium text-foreground">{item.title}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                              {formatRelativeTime(item.createdAt)}
+                            </span>
+                          </div>
+                          {item.message && (
+                            <p className="mt-0.5 mb-0 line-clamp-2 text-[10.5px] leading-snug text-muted-foreground">
+                              {item.message}
+                            </p>
+                          )}
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <Badge
+                              variant={
+                                item.severity === 'error'
+                                  ? 'destructive'
+                                  : item.severity === 'warning'
+                                    ? 'warning'
+                                    : 'secondary'
+                              }
+                              className="px-1.5 py-0 font-mono text-[9px]"
+                            >
+                              {item.eventType}
+                            </Badge>
+                            {item.actorUsername && (
+                              <span className="truncate text-[9.5px] text-zinc-500">@{item.actorUsername}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-zinc-950/75 px-2.5 py-1.5">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="h-6 px-2 text-[10.5px] text-sky-300 hover:bg-sky-500/10 hover:text-sky-200"
+                    onClick={() => openSettings('notifications')}
+                  >
+                    <Bell size={11} /> Manage Alert Profiles
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="h-6 px-2 text-[10.5px] text-zinc-300 hover:text-zinc-100"
+                    onClick={() => openSettings('audit')}
+                  >
+                    <ScrollText size={11} /> Full Audit Log
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Unified Settings Button */}
           <Button
             size="xs"
-            variant={overlays.multiView ? 'active' : 'outline'}
-            onClick={() => setOverlays((o) => ({ ...o, multiView: !o.multiView }))}
-            title="Toggle Quad Multi-View (Orbit + Front + Side + Back)"
-          >
-            <Columns2 size={12} /> <span>4-View</span>
-          </Button>
-
-          <Button
-            size="xs"
-            variant={overlays.obstacleCourseMode !== 'off' ? 'success' : 'outline'}
-            onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'off' ? 'auto_run' : 'off')}
-            title="Send Character Through Stride 36m Obstacle Course"
-          >
-            <Footprints size={12} />{' '}
-            <span>
-              <span className="ms-desktop-only">Stride&nbsp;</span>Course
-            </span>
-          </Button>
-
-          <Button
-            size="xs"
-            variant={overlays.platformerMode !== 'off' ? 'success' : 'outline'}
-            className="ms-desktop-only"
-            onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
-            title="QuickPlay 2.5D Side-Scroller Platformer & Side-Shooter (Super Dario Style)"
-          >
-            <Gamepad2 size={12} /> 2D Run
-          </Button>
-
-          <Button
-            size="xs"
-            variant={overlays.playMode ? 'success' : 'outline'}
-            className="ms-desktop-only"
-            onClick={() => {
-              const nextPlay = !overlays.playMode;
-              setOverlays((o) => ({
-                ...o,
-                playMode: nextPlay,
-                obstacleCourseMode: 'off',
-                platformerMode: 'off',
-                showDungeonAroundChar: nextPlay
-              }));
-              setPlatformerHud(null);
-              setStatusBanner(
-                nextPlay
-                  ? '5-Room Dungeon Play Mode: WASD/D-Pad to explore, Space jump, E interact, F slash.'
-                  : 'Exited Dungeon Play Mode.'
-              );
-              if (nextPlay && spec.category !== 'character_humanoid' && !spec.externalGlbUrl) {
-                commitSpecChange({ category: 'character_humanoid' }, 'Enter Dungeon Play Mode');
-              }
-            }}
-          >
-            <Castle size={12} /> Play
-          </Button>
-
-          <Separator orientation="vertical" className="ms-desktop-only mx-0.5 h-4" />
-
-          <Button
-            size="iconXs"
             variant="outline"
-            className="ms-desktop-only"
-            onClick={handleCopySpec}
-            title="Copy AssetSpec JSON"
-          >
-            <ClipboardCopy size={12} />
-          </Button>
-
-          <Button
-            size="xs"
-            variant="default"
-            className="ms-desktop-only"
-            onClick={() => void handleExportGLB()}
-          >
-            <Download size={12} /> GLB
-          </Button>
-
-          <Button
-            size="xs"
-            variant="active"
-            className="gap-1"
-            onClick={() => setSettingsOpen(true)}
-            title="External Asset Providers, AI LLMs & Token Ledger"
+            className="gap-1.5 border-zinc-800 bg-zinc-900/80"
+            onClick={() => openSettings('general')}
+            title="Unified Settings Center (Providers, AI LLMs, Security, Tokens, Alerts & Audit)"
           >
             <Settings size={12} />
-            <span className="ms-desktop-only">Providers</span>
-            <Badge variant="info" className="px-1 py-0 text-[9.5px]">
-              {providers.length}
-            </Badge>
+            <span className="ms-desktop-only">Settings</span>
             {enabledExternalCount > 0 && (
-              <Badge variant="success" className="ms-desktop-only px-1 py-0 text-[9.5px]">
-                {enabledExternalCount}
-              </Badge>
+              <span className="ms-desktop-only h-1.5 w-1.5 rounded-full bg-emerald-400" title={`${enabledExternalCount} active external providers`} />
             )}
           </Button>
 
-          {authState && (
-            <Button
-              size="xs"
-              variant="success"
-              className="gap-1"
-              onClick={() => setSecurityOpen(true)}
-              title="Account, Passkeys, 2FA OTP, API/MCP Tokens, Roles & Audit Log"
+          {/* Compact Account Chip */}
+          {authState?.user && (
+            <button
+              type="button"
+              className="ms-account-chip ms-desktop-only"
+              onClick={() => openSettings('security')}
+              title={`Account @${authState.user.username} (${authState.user.role}) — Security, Passkeys & 2FA`}
             >
-              {authState.user ? <UserCheck size={12} /> : <KeyRound size={12} />}
-              <span className="ms-desktop-only">{authState.user ? authState.user.username : 'Security'}</span>
-              {authState.user && (
-                <Badge variant="success" className="ms-desktop-only px-1 py-0 text-[9.5px] uppercase">
-                  {authState.user.role}
-                </Badge>
-              )}
-            </Button>
+              <span className={cn('ms-role-dot', roleDotClass(authState.user.role))} />
+              <span className="max-w-[92px] truncate">@{authState.user.username}</span>
+            </button>
           )}
 
+          <Separator orientation="vertical" className="ms-desktop-only mx-0.5 h-4" />
+
+          {/* Primary Export GLB Button */}
+          <Button
+            size="xs"
+            variant="default"
+            className="ms-desktop-only font-semibold"
+            onClick={() => void handleExportGLB()}
+            title="Export active 3D asset as binary GLB"
+          >
+            <Download size={12} /> Export GLB
+          </Button>
+
+          {/* Right Dock Toggle */}
           <Button
             size="iconXs"
             variant="ghost"
@@ -1384,56 +1880,50 @@ export const App: React.FC = () => {
         {/* On desktop we order via CSS order: rail(1) -> inspector(2) -> viewport(3) -> right-dock(4) */}
         <main className="ms-viewport-wrap" style={{ order: 2 }}>
           <div className={cn('ms-hud-top', overlays.multiView && 'multiview')}>
+            {/* Translucent Dark Zinc Floating Pill Bar (Top-Left) */}
             <div className="ms-hud-group">
-              <Button
-                size="xs"
-                variant={overlays.wireframe ? 'active' : 'outline'}
-                className={cn('backdrop-blur-md', !overlays.wireframe && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90')}
-                onClick={() => setOverlays((o) => ({ ...o, wireframe: !o.wireframe }))}
-              >
-                Wire
-              </Button>
-              <Button
-                size="xs"
-                variant={overlays.skeleton ? 'active' : 'outline'}
-                className={cn('backdrop-blur-md', !overlays.skeleton && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90')}
-                onClick={() => setOverlays((o) => ({ ...o, skeleton: !o.skeleton }))}
-              >
-                Skel
-              </Button>
-              <Button
-                size="xs"
-                variant={overlays.weights ? 'active' : 'outline'}
-                className={cn(
-                  'ms-desktop-only backdrop-blur-md',
-                  !overlays.weights && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90'
-                )}
-                onClick={() => setOverlays((o) => ({ ...o, weights: !o.weights }))}
-              >
-                Weights
-              </Button>
-              <Button
-                size="xs"
-                variant={overlays.jointLimits ? 'active' : 'outline'}
-                className={cn(
-                  'ms-desktop-only backdrop-blur-md',
-                  !overlays.jointLimits && 'border-zinc-700/80 bg-card/85 hover:bg-zinc-800/90'
-                )}
-                onClick={() => setOverlays((o) => ({ ...o, jointLimits: !o.jointLimits }))}
-              >
-                Limits
-              </Button>
+              <div className="ms-hud-pill-bar" role="group" aria-label="Viewport Overlays">
+                <button
+                  type="button"
+                  className={cn('ms-hud-pill-btn', overlays.wireframe && 'active')}
+                  onClick={() => setOverlays((o) => ({ ...o, wireframe: !o.wireframe }))}
+                >
+                  Wire
+                </button>
+                <button
+                  type="button"
+                  className={cn('ms-hud-pill-btn', overlays.skeleton && 'active')}
+                  onClick={() => setOverlays((o) => ({ ...o, skeleton: !o.skeleton }))}
+                >
+                  Skel
+                </button>
+                <button
+                  type="button"
+                  className={cn('ms-hud-pill-btn ms-desktop-only', overlays.weights && 'active')}
+                  onClick={() => setOverlays((o) => ({ ...o, weights: !o.weights }))}
+                >
+                  Weights
+                </button>
+                <button
+                  type="button"
+                  className={cn('ms-hud-pill-btn ms-desktop-only', overlays.jointLimits && 'active')}
+                  onClick={() => setOverlays((o) => ({ ...o, jointLimits: !o.jointLimits }))}
+                >
+                  Limits
+                </button>
+              </div>
             </div>
 
+            {/* Top-Right Telemetry & Active Stage HUD */}
             <div className="ms-hud-group">
               {platformerHud && overlays.platformerMode !== 'off' && (
-                <Badge variant="success" className="h-6 bg-card/85 px-2.5 text-[11px] backdrop-blur-md tabular-nums">
+                <Badge variant="success" className="h-6 bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md tabular-nums">
                   <Gamepad2 size={12} /> {platformerHud.zoneLabel} · 🪙 {platformerHud.coins}/{platformerHud.totalCoins} · ⭐{' '}
                   {platformerHud.score}
                 </Badge>
               )}
               {courseZone && overlays.obstacleCourseMode === 'auto_run' && (
-                <Badge variant="success" className="h-6 bg-card/85 px-2.5 text-[11px] backdrop-blur-md">
+                <Badge variant="success" className="h-6 bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md">
                   <Footprints size={12} /> {courseZone}
                 </Badge>
               )}
@@ -1441,7 +1931,7 @@ export const App: React.FC = () => {
                 size="xs"
                 variant={qaReport.overall === 'pass' ? 'success' : qaReport.overall === 'fail' ? 'destructive' : 'outline'}
                 className={cn(
-                  'rounded-full bg-card/85 backdrop-blur-md tabular-nums',
+                  'rounded-full bg-zinc-950/82 backdrop-blur-md tabular-nums',
                   qaReport.overall === 'warn' && 'border-amber-500/45 text-amber-300 hover:bg-amber-500/15'
                 )}
                 onClick={() => {
@@ -1454,15 +1944,15 @@ export const App: React.FC = () => {
               </Button>
               <Badge
                 variant="outline"
-                className="ms-desktop-only h-6 border-zinc-700/80 bg-card/85 px-2.5 text-[11px] font-medium text-zinc-200 backdrop-blur-md tabular-nums"
+                className="ms-desktop-only h-6 border-zinc-700/75 bg-zinc-950/82 px-2.5 text-[11px] font-medium text-zinc-200 backdrop-blur-md tabular-nums"
               >
                 <Activity size={12} className="text-sky-400" /> {metrics.fps} fps · {metrics.bones} bones
               </Badge>
             </div>
           </div>
 
-          {/* 1-TAP CAMERA PRESET & ZOOM STRIP (Works identically on Desktop & Mobile!) */}
-          <div className="ms-cam-strip">
+          {/* ULTRA-COMPACT VERTICAL CAMERA STRIP (Right Edge) */}
+          <div className="ms-cam-strip" aria-label="Camera Presets">
             <button type="button" className="ms-cam-btn" onClick={() => cam('three_quarter')} title="3/4 Orbit View">
               3/4
             </button>
@@ -1475,11 +1965,12 @@ export const App: React.FC = () => {
             <button type="button" className="ms-cam-btn" onClick={() => cam('left')} title="Side View">
               SID
             </button>
+            <div className="ms-cam-sep" />
             <button type="button" className="ms-cam-btn" onClick={() => cam('zoom_in')} title="Zoom In">
-              <ZoomIn size={14} />
+              <ZoomIn size={13} />
             </button>
             <button type="button" className="ms-cam-btn" onClick={() => cam('zoom_out')} title="Zoom Out">
-              <ZoomOut size={14} />
+              <ZoomOut size={13} />
             </button>
           </div>
 
@@ -1497,7 +1988,13 @@ export const App: React.FC = () => {
             onMetricsUpdate={setMetrics}
             onCourseZoneChange={setCourseZone}
             onPlatformerHudChange={setPlatformerHud}
-            onLoadError={(msg) => setStatusBanner(msg)}
+            onLoadError={(msg) => {
+              setStatusBanner(msg);
+              void emitClientEvent('api_error', 'Viewport Model Load Error', msg, 'error', {
+                asset: spec.name,
+                url: spec.externalGlbUrl
+              });
+            }}
             onPlayInteract={(msg) => {
               setOverlays((o) => ({ ...o, doorOpen: !o.doorOpen, chestOpen: !o.chestOpen, leverPulled: !o.leverPulled }));
               setStatusBanner(msg);
@@ -1582,12 +2079,10 @@ export const App: React.FC = () => {
           )}
 
           <div className="ms-hud-bottom">
-            <Badge
-              variant="outline"
-              className="h-6 max-w-[72%] truncate border-zinc-700/80 bg-card/88 px-2.5 text-[11px] font-normal text-zinc-200 backdrop-blur-md"
-            >
-              {statusBanner}
-            </Badge>
+            <div className="ms-status-toast">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/90" />
+              <span className="truncate">{statusBanner}</span>
+            </div>
           </div>
         </main>
 
@@ -1628,10 +2123,48 @@ export const App: React.FC = () => {
               {/* MODE 1: CREATE & AI PROVIDERS */}
               {activeMode === 'create' && (
                 <>
+                  {/* Quick Bundled Base Humans Strip (Clean Unarmored 1-Click Switch) */}
+                  <Card className="border-zinc-800/90 bg-zinc-950/60">
+                    <CardHeader className="pb-1.5">
+                      <CardTitle>
+                        <span className="inline-flex items-center gap-1.5">
+                          <User size={12} className="text-sky-400" />
+                          <span>Base Subjects</span>
+                        </span>
+                        <span className="text-[9.5px] font-normal text-muted-foreground">Unarmored</span>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="pt-0">
+                      <div className="grid grid-cols-3 gap-1">
+                        <Button
+                          size="xs"
+                          variant={activeQuickSubject === 'male' ? 'active' : 'outline'}
+                          onClick={() => handleQuickSubject('male')}
+                        >
+                          Male
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant={activeQuickSubject === 'female' ? 'active' : 'outline'}
+                          onClick={() => handleQuickSubject('female')}
+                        >
+                          Female
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant={activeQuickSubject === 'gnm' ? 'success' : 'outline'}
+                          onClick={() => handleQuickSubject('gnm')}
+                        >
+                          GNM V4
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+
                   <Tabs value={createSubTab} onValueChange={(v) => setCreateSubTab(v as 'local' | 'ai')} className="w-full">
                     <TabsList className="w-full">
                       <TabsTrigger value="ai">GNM &amp; Tripo3D</TabsTrigger>
-                      <TabsTrigger value="local">Universal Studio (Free)</TabsTrigger>
+                      <TabsTrigger value="local">Universal (25)</TabsTrigger>
                     </TabsList>
                   </Tabs>
 
@@ -1655,8 +2188,20 @@ export const App: React.FC = () => {
                           setStatusBanner(
                             `Loaded ${label} (Apache 2.0) — test 13 Expressions & EN/SV Lip Sync in Rig & Face!`
                           );
+                          void emitClientEvent(
+                            'character_done',
+                            `Loaded ${label}`,
+                            `Google GNM V4 ${variant} (seed #${seed}) ready in viewport.`,
+                            'info',
+                            { providerId: 'google_gnm', variant, seed, glbUrl }
+                          );
                         }}
-                        onStatusMessage={setStatusBanner}
+                        onStatusMessage={(msg) => {
+                          setStatusBanner(msg);
+                          if (/error|failed/i.test(msg)) {
+                            void emitClientEvent('api_error', 'Google GNM Error', msg, 'error', { providerId: 'google_gnm' });
+                          }
+                        }}
                       />
                       <TripoGenerateCard
                         onModelReady={({ glbUrl, taskId, prompt, creditsConsumed, rigged, label, clearGear }) => {
@@ -1678,9 +2223,21 @@ export const App: React.FC = () => {
                           setStatusBanner(
                             `Loaded ${displayLabel} (${rigged ? 'Mixamo biped rig' : 'PBR mesh'}) — equip gear or test in Stride / 2D Run!`
                           );
+                          void emitClientEvent(
+                            'character_done',
+                            `Loaded ${displayLabel}`,
+                            `${rigged ? 'Rigged biped' : 'PBR mesh'} ready (${creditsConsumed ?? 0} credits).`,
+                            'info',
+                            { providerId: 'tripo3d', taskId, rigged, creditsConsumed }
+                          );
                         }}
-                        onStatusMessage={setStatusBanner}
-                        onOpenSettings={() => setSettingsOpen(true)}
+                        onStatusMessage={(msg) => {
+                          setStatusBanner(msg);
+                          if (/error|failed/i.test(msg)) {
+                            void emitClientEvent('api_error', 'Tripo3D Provider Error', msg, 'error', { providerId: 'tripo3d' });
+                          }
+                        }}
+                        onOpenSettings={() => openSettings('providers')}
                       />
                     </>
                   )}
@@ -1689,7 +2246,7 @@ export const App: React.FC = () => {
                     <Card>
                       <CardHeader>
                         <CardTitle>
-                          <span>Bundled Humanoid Rigs &amp; Generators</span>
+                          <span>Universal Procedural Library (25)</span>
                           <Button
                             size="xs"
                             variant="outline"
@@ -1700,51 +2257,6 @@ export const App: React.FC = () => {
                         </CardTitle>
                       </CardHeader>
                       <CardContent>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <Button
-                            size="xs"
-                            variant={spec.externalGlbUrl === BUNDLED_BASE_HUMANS.male.glbUrl ? 'success' : 'outline'}
-                            onClick={() =>
-                              commitSpecChange(
-                                {
-                                  category: 'character_humanoid',
-                                  name: BUNDLED_BASE_HUMANS.male.label,
-                                  engine: 'provider',
-                                  providerId: 'tripo3d',
-                                  externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
-                                  externalTaskId: 'bundled-tripo-male-base',
-                                  externalPrompt: BUNDLED_BASE_HUMANS.male.prompt
-                                },
-                                'Switch to Bundled Male Base Human'
-                              )
-                            }
-                          >
-                            Male Base (Rigged)
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant={spec.externalGlbUrl === BUNDLED_BASE_HUMANS.female.glbUrl ? 'success' : 'outline'}
-                            onClick={() =>
-                              commitSpecChange(
-                                {
-                                  category: 'character_humanoid',
-                                  name: BUNDLED_BASE_HUMANS.female.label,
-                                  engine: 'provider',
-                                  providerId: 'tripo3d',
-                                  externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
-                                  externalTaskId: 'bundled-tripo-female-base',
-                                  externalPrompt: BUNDLED_BASE_HUMANS.female.prompt
-                                },
-                                'Switch to Bundled Female Base Human'
-                              )
-                            }
-                          >
-                            Female Base (Rigged)
-                          </Button>
-                        </div>
-
-                        <Separator className="my-0.5" />
-
                         {(['Characters', 'Creatures & Robots', 'Nature & Cosmic', 'Architecture & Props'] as const).map(
                           (groupName) => (
                             <div key={groupName} className="flex flex-col gap-1">
@@ -1785,33 +2297,33 @@ export const App: React.FC = () => {
                     </Card>
                   )}
 
-                  {/* Quick testing shortcuts */}
+                  {/* Quick Stage & 2D Shortcuts */}
                   <Card>
                     <CardHeader>
-                      <CardTitle>Quick Inspect &amp; Test</CardTitle>
+                      <CardTitle>Quick Stage &amp; 2D Export</CardTitle>
                     </CardHeader>
                     <CardContent>
                       <div className="grid grid-cols-2 gap-1.5">
                         <Button
                           size="xs"
-                          variant={overlays.multiView ? 'active' : 'outline'}
-                          onClick={() => setOverlays((o) => ({ ...o, multiView: !o.multiView }))}
+                          variant={activeStageMode === 'quad' ? 'active' : 'outline'}
+                          onClick={() => handleSelectStageMode(activeStageMode === 'quad' ? 'studio' : 'quad')}
                         >
-                          <Columns2 size={12} /> {overlays.multiView ? 'Single View' : '4-Side Multi-View'}
+                          <Columns2 size={12} /> {activeStageMode === 'quad' ? 'Studio View' : '4-View Quad'}
                         </Button>
                         <Button
                           size="xs"
-                          variant={overlays.platformerMode !== 'off' ? 'success' : 'outline'}
-                          onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
+                          variant={activeStageMode === 'platformer' ? 'success' : 'outline'}
+                          onClick={() => handleSelectStageMode(activeStageMode === 'platformer' ? 'studio' : 'platformer')}
                         >
-                          <Gamepad2 size={12} /> 2D Side-Scroller
+                          <Gamepad2 size={12} /> 2D Run
                         </Button>
                         <Button
                           size="xs"
-                          variant={overlays.obstacleCourseMode === 'auto_run' ? 'success' : 'outline'}
-                          onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')}
+                          variant={activeStageMode === 'stride' ? 'success' : 'outline'}
+                          onClick={() => handleSelectStageMode(activeStageMode === 'stride' ? 'studio' : 'stride')}
                         >
-                          <Footprints size={12} /> Stride Course
+                          <Footprints size={12} /> Stride 36m
                         </Button>
                         <Button
                           size="xs"
@@ -2673,7 +3185,7 @@ export const App: React.FC = () => {
                             }}
                           />
                         </div>
-                        <Button size="xs" variant="outline" className="w-full" onClick={() => setSettingsOpen(true)}>
+                        <Button size="xs" variant="outline" className="w-full" onClick={() => openSettings('providers')}>
                           <Plug size={12} /> ElevenLabs.io Adapter
                         </Button>
                       </CardContent>
@@ -2715,43 +3227,52 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* ADAPTIVE DESKTOP BOTTOM TIMELINE (0px hidden on static props, slim 36px by default on animated rigs) */}
+      {/* CLEAN 30PX SLIM TIMELINE FOOTER (Expands smoothly for scrubbing) */}
       {isAnimatedAsset && (
-        <footer className="ms-timeline">
-          <div className="flex items-center justify-between gap-2.5">
+        <footer className={cn('ms-timeline', timelineExpanded && 'expanded')}>
+          <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Button
                 size="xs"
                 variant="default"
+                className="h-5.5 px-2 text-[10.5px]"
                 onClick={() => {
                   setScrubTime(null);
                   setPlaying((p) => !p);
                 }}
               >
-                {playing ? <Pause size={12} /> : <Play size={12} />} {playing ? 'Pause' : 'Play'}
+                {playing ? <Pause size={11} /> : <Play size={11} />}
+                <span>{playing ? 'Pause' : 'Play'}</span>
               </Button>
-              <span className="truncate text-xs font-semibold text-foreground">
+              <span className="truncate text-[11.5px] font-semibold text-foreground">
                 {overlays.platformerMode !== 'off'
                   ? platformerHud?.zoneLabel || '2.5D Side-Scroller'
                   : overlays.obstacleCourseMode === 'auto_run'
                     ? courseZone || 'Stride Course'
                     : activeClip.name}
               </span>
-              <Badge variant="info">{activeClip.group.replace('_', ' ')}</Badge>
-              <span className="text-[11px] text-muted-foreground tabular-nums">
+              <Badge variant="info" className="px-1.5 py-0 text-[9.5px]">
+                {activeClip.group.replace('_', ' ')}
+              </Badge>
+              <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                 {(scrubTime ?? (currentTime % activeClip.durationSec)).toFixed(2)}s / {activeClip.durationSec.toFixed(2)}s
               </span>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
               {activeClip.events.map((ev, idx) => (
-                <Badge key={idx} variant="warning">
+                <Badge key={idx} variant="warning" className="px-1.5 py-0 text-[9.5px]">
                   @{Math.round(ev.timeNorm * 100)}% {ev.label}
                 </Badge>
               ))}
-              <Button size="xs" variant="outline" onClick={() => setTimelineExpanded((v) => !v)}>
-                {timelineExpanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-                {timelineExpanded ? 'Slim' : 'Scrub'}
+              <Button
+                size="xs"
+                variant="outline"
+                className="h-5.5 px-2 text-[10.5px]"
+                onClick={() => setTimelineExpanded((v) => !v)}
+              >
+                {timelineExpanded ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
+                <span>{timelineExpanded ? 'Slim' : 'Scrub'}</span>
               </Button>
             </div>
           </div>
@@ -2797,43 +3318,37 @@ export const App: React.FC = () => {
       {/* GLOBAL COMMAND PALETTE (Cmd/Ctrl+K) */}
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={commandItems} />
 
-      {/* EXTERNAL PROVIDERS, AI LLMS & TOKEN LEDGER MODAL (Responsive on Desktop + Mobile) */}
-      <ProviderSettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        initialSection={settingsSection}
-        registry={registry}
-        providers={providers}
-        onChangeProviders={(next) => {
-          setProviders(next);
-          void saveKv('providers', next);
-        }}
-        budgetPolicy={budgetPolicy}
-        onChangeBudgetPolicy={(next) => {
-          setBudgetPolicy(next);
-          void saveKv('budget_policy', next);
-        }}
-        llmProviders={llmProviders}
-        onChangeLlmProviders={(next) => {
-          setLlmProviders(next);
-          void saveKv('llm_providers', next);
-        }}
-        thresholdPolicy={thresholdPolicy}
-        onChangeThresholdPolicy={(next) => {
-          setThresholdPolicy(next);
-          void saveKv('token_threshold_policy', next);
-        }}
-        tokenLedger={globalTokenLedger}
-      />
-
-      {/* ACCOUNT, PASSKEYS, 2FA OTP, API/MCP TOKENS, USERS & ROLES MODAL */}
+      {/* UNIFIED SETTINGS CENTER MODAL (Providers, AI LLMs, Budgets, Security, Tokens, Users, Notifications, Audit & SDK) */}
       {authState && (
-        <SecurityAdminModal
-          open={securityOpen}
-          onClose={() => setSecurityOpen(false)}
+        <SettingsCenterModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          initialSection={settingsSection}
           authState={authState}
           onAuthRefresh={refreshAuth}
           onLogout={handleLogout}
+          registry={registry}
+          providers={providers}
+          onChangeProviders={(next: ProviderInstanceConfig[]) => {
+            setProviders(next);
+            void saveKv('providers', next);
+          }}
+          budgetPolicy={budgetPolicy}
+          onChangeBudgetPolicy={(next: BudgetPolicy) => {
+            setBudgetPolicy(next);
+            void saveKv('budget_policy', next);
+          }}
+          llmProviders={llmProviders}
+          onChangeLlmProviders={(next: LlmProviderKeyConfig[]) => {
+            setLlmProviders(next);
+            void saveKv('llm_providers', next);
+          }}
+          thresholdPolicy={thresholdPolicy}
+          onChangeThresholdPolicy={(next: ThresholdPolicy) => {
+            setThresholdPolicy(next);
+            void saveKv('token_threshold_policy', next);
+          }}
+          tokenLedger={globalTokenLedger}
         />
       )}
     </div>

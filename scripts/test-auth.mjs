@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAuthService } from '../apps/artifact/auth/routes.mjs';
 import { computeTotp, createAuthDb, verifyPassword } from '../apps/artifact/auth/db.mjs';
+import { AVAILABLE_NOTIFICATION_EVENTS, redactPayload } from '../apps/artifact/auth/telemetry.mjs';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'modelscaper-auth-test-'));
 const dbPath = path.join(tmpDir, 'test-auth.db');
@@ -646,6 +647,275 @@ async function runTests() {
         delete process.env.BOOTSTRAP_ADMIN_PASSWORD;
       }
     });
+
+    // 10. Email-as-username setup, redacted event audit log, notification profiles CRUD, test dispatch, and feed
+    await step(
+      'Email-as-username setup, redacted event audit log, notification profiles CRUD, live webhook test, and feed',
+      async () => {
+        // 10a. Verify redactPayload directly (deep keys + >16KB truncation cap)
+        const hugeStr = 'X'.repeat(30_000);
+        const redactedDirect = redactPayload({
+          username: 'me@andreaswiren.se',
+          password: 'SuperSecretPassword!1',
+          nested: {
+            apiKey: 'sk-live-1234567890',
+            api_key: 'sk-alt-987654321',
+            Authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig',
+            totpSecret: 'JBSWY3DPEHPK3PXP',
+            recoveryCodes: ['AAAA-BBBB-CCCC'],
+            safeField: 'visible'
+          },
+          longPayload: hugeStr
+        });
+        assert.equal(redactedDirect.username, 'me@andreaswiren.se');
+        assert.equal(redactedDirect.password, '[REDACTED]');
+        assert.equal(redactedDirect.nested.apiKey, '[REDACTED]');
+        assert.equal(redactedDirect.nested.api_key, '[REDACTED]');
+        assert.equal(redactedDirect.nested.Authorization, '[REDACTED]');
+        assert.equal(redactedDirect.nested.totpSecret, '[REDACTED]');
+        assert.equal(redactedDirect.nested.recoveryCodes, '[REDACTED]');
+        assert.equal(redactedDirect.nested.safeField, 'visible');
+        assert.ok(Buffer.byteLength(JSON.stringify(redactedDirect), 'utf8') <= 16 * 1024);
+
+        // 10b. Verify fresh setup with email as username (me@andreaswiren.se) succeeds
+        const emailDbPath = path.join(tmpDir, 'email-username.db');
+        const emailAuth = createAuthService({
+          dbPath: emailDbPath,
+          publicUrl: 'https://modelscaper.example.com'
+        });
+        const emailServer = http.createServer(async (req, res) => {
+          const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+          const handled = await emailAuth.handleAuthRequest(req, res, { urlObj });
+          if (!handled) {
+            res.statusCode = 404;
+            res.end(JSON.stringify({ error: 'NOT_FOUND' }));
+          }
+        });
+
+        // Local webhook receiver to test real HTTP alert dispatch
+        const receivedWebhooks = [];
+        const webhookServer = http.createServer((req, res) => {
+          const chunks = [];
+          req.on('data', (c) => chunks.push(c));
+          req.on('end', () => {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            let parsed = null;
+            try {
+              parsed = JSON.parse(raw);
+            } catch {
+              parsed = raw;
+            }
+            receivedWebhooks.push({
+              method: req.method,
+              url: req.url,
+              headers: req.headers,
+              body: parsed
+            });
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ received: true }));
+          });
+        });
+
+        await new Promise((resolve) => emailServer.listen(0, '127.0.0.1', resolve));
+        await new Promise((resolve) => webhookServer.listen(0, '127.0.0.1', resolve));
+
+        const emailBaseUrl = `http://127.0.0.1:${emailServer.address().port}`;
+        const webhookUrl = `http://127.0.0.1:${webhookServer.address().port}/hook`;
+
+        const reqEmail = async (pathname, { method = 'GET', body, cookie } = {}) => {
+          const headers = {};
+          if (cookie) headers.Cookie = cookie;
+          if (body !== undefined) headers['Content-Type'] = 'application/json';
+          const res = await fetch(`${emailBaseUrl}${pathname}`, {
+            method,
+            headers,
+            body: body !== undefined ? JSON.stringify(body) : undefined
+          });
+          const text = await res.text();
+          const json = text ? JSON.parse(text) : null;
+          const setCookie = res.headers.getSetCookie ? res.headers.getSetCookie() : res.headers.get('set-cookie');
+          return { status: res.status, ok: res.ok, json, setCookie };
+        };
+
+        try {
+          const setupEmail = await reqEmail('/api/auth/setup', {
+            method: 'POST',
+            body: {
+              username: 'me@andreaswiren.se',
+              email: 'me@andreaswiren.se',
+              displayName: 'Andreas',
+              password: 'EmailAdminPassword!2026'
+            }
+          });
+          assert.equal(setupEmail.status, 201);
+          assert.equal(setupEmail.json.ok, true);
+          assert.equal(setupEmail.json.user.username, 'me@andreaswiren.se');
+          assert.equal(setupEmail.json.user.email, 'me@andreaswiren.se');
+          assert.equal(setupEmail.json.user.role, 'admin');
+          const emailCookie = extractCookie(setupEmail.setCookie).cookiePair;
+          assert.ok(emailCookie);
+
+          // Verify setup password was redacted in event_audit_log
+          const setupAudit = await reqEmail('/api/admin/audit-events?eventType=auth_login', { cookie: emailCookie });
+          assert.equal(setupAudit.status, 200);
+          assert.ok(setupAudit.json.events.length >= 1);
+          assert.equal(setupAudit.json.events[0].requestPayload.password, '[REDACTED]');
+
+          // 10c. POST /api/events for character_done and api_error with sensitive fields
+          const evChar = await reqEmail('/api/events', {
+            method: 'POST',
+            cookie: emailCookie,
+            body: {
+              eventType: 'character_done',
+              category: 'studio',
+              severity: 'info',
+              title: 'Hero Ready',
+              message: 'Generated hero rig',
+              requestPayload: {
+                prompt: 'cyberpunk ranger',
+                password: 'must-not-leak-password',
+                apiKey: 'sk-must-not-leak-key'
+              },
+              responsePayload: {
+                glbUrl: '/local-assets/hero.glb',
+                token: 'ms_pat_should_be_redacted'
+              }
+            }
+          });
+          assert.equal(evChar.status, 201);
+          assert.equal(evChar.json.ok, true);
+          assert.ok(evChar.json.id > 0);
+
+          const evErr = await reqEmail('/api/events', {
+            method: 'POST',
+            cookie: emailCookie,
+            body: {
+              eventType: 'api_error',
+              category: 'provider',
+              severity: 'error',
+              title: 'Tripo3D Upstream Timeout',
+              message: 'Upstream returned 504',
+              requestPayload: {
+                provider: 'tripo3d',
+                authorization: 'Bearer secret-provider-token'
+              },
+              responsePayload: {
+                error: 'Gateway timeout',
+                secret: 'internal-signing-secret'
+              }
+            }
+          });
+          assert.equal(evErr.status, 201);
+          assert.equal(evErr.json.ok, true);
+
+          // Verify audit events recorded with full redaction & filter queries
+          const auditAll = await reqEmail('/api/admin/audit-events?limit=20', { cookie: emailCookie });
+          assert.equal(auditAll.status, 200);
+          assert.ok(auditAll.json.stats.total >= 3);
+          assert.ok(auditAll.json.stats.bySeverity.error >= 1);
+
+          const charEvent = auditAll.json.events.find((e) => e.eventType === 'character_done');
+          assert.ok(charEvent, 'Expected character_done in audit-events');
+          assert.equal(charEvent.requestPayload.prompt, 'cyberpunk ranger');
+          assert.equal(charEvent.requestPayload.password, '[REDACTED]');
+          assert.equal(charEvent.requestPayload.apiKey, '[REDACTED]');
+          assert.equal(charEvent.responsePayload.glbUrl, '/local-assets/hero.glb');
+          assert.equal(charEvent.responsePayload.token, '[REDACTED]');
+
+          const errQuery = await reqEmail('/api/admin/audit-events?severity=error&category=provider&q=tripo3d', {
+            cookie: emailCookie
+          });
+          assert.equal(errQuery.status, 200);
+          assert.equal(errQuery.json.events.length, 1);
+          assert.equal(errQuery.json.events[0].eventType, 'api_error');
+          assert.equal(errQuery.json.events[0].requestPayload.authorization, '[REDACTED]');
+          assert.equal(errQuery.json.events[0].responsePayload.secret, '[REDACTED]');
+
+          // 10d. Notification feed has deliveries from default seeded Studio In-App Alerts
+          const feed = await reqEmail('/api/notifications/feed', { cookie: emailCookie });
+          assert.equal(feed.status, 200);
+          assert.ok(Array.isArray(feed.json.items));
+          assert.ok(feed.json.items.length >= 2, 'Expected seeded in-app profile deliveries for character_done & api_error');
+          assert.equal(feed.json.unreadCount, feed.json.items.length);
+          assert.ok(feed.json.items.some((i) => i.eventType === 'character_done' && i.status === 'logged'));
+          assert.ok(feed.json.items.some((i) => i.eventType === 'api_error' && i.severity === 'error'));
+
+          // 10e. Notification profile CRUD + live test dispatch
+          const listNotif = await reqEmail('/api/admin/notifications', { cookie: emailCookie });
+          assert.equal(listNotif.status, 200);
+          assert.equal(listNotif.json.profiles.length, 1);
+          assert.equal(listNotif.json.profiles[0].name, 'Studio In-App Alerts');
+          assert.equal(listNotif.json.profiles[0].channel, 'in_app');
+          assert.equal(listNotif.json.availableEvents.length, AVAILABLE_NOTIFICATION_EVENTS.length);
+
+          // Create webhook profile
+          const createdProf = await reqEmail('/api/admin/notifications', {
+            method: 'POST',
+            cookie: emailCookie,
+            body: {
+              name: 'Ops Webhook',
+              channel: 'webhook',
+              enabled: true,
+              endpointUrl: webhookUrl,
+              headers: { 'X-Studio-Test': 'ok-123' },
+              events: ['api_error', 'character_done'],
+              minSeverity: 'warning',
+              cooldownSec: 0
+            }
+          });
+          assert.equal(createdProf.status, 201);
+          assert.equal(createdProf.json.ok, true);
+          const profileId = createdProf.json.profile.id;
+          assert.equal(createdProf.json.profile.channel, 'webhook');
+          assert.equal(createdProf.json.profile.minSeverity, 'warning');
+
+          // Update webhook profile
+          const patchedProf = await reqEmail(`/api/admin/notifications/${profileId}`, {
+            method: 'PATCH',
+            cookie: emailCookie,
+            body: { name: 'Ops Webhook Updated', minSeverity: 'info' }
+          });
+          assert.equal(patchedProf.status, 200);
+          assert.equal(patchedProf.json.profile.name, 'Ops Webhook Updated');
+          assert.equal(patchedProf.json.profile.minSeverity, 'info');
+
+          // Test webhook profile dispatch
+          const testDispatch = await reqEmail(`/api/admin/notifications/${profileId}/test`, {
+            method: 'POST',
+            cookie: emailCookie
+          });
+          assert.equal(testDispatch.status, 200);
+          assert.equal(testDispatch.json.ok, true);
+          assert.equal(testDispatch.json.delivery.status, 'sent');
+          assert.equal(testDispatch.json.delivery.httpStatus, 200);
+          assert.equal(testDispatch.json.delivery.eventType, 'system_test');
+          assert.equal(receivedWebhooks.length, 1);
+          assert.equal(receivedWebhooks[0].headers['x-studio-test'], 'ok-123');
+          assert.equal(receivedWebhooks[0].body.eventType, 'system_test');
+
+          // Verify feed includes the test delivery too
+          const feedAfter = await reqEmail('/api/notifications/feed', { cookie: emailCookie });
+          assert.equal(feedAfter.status, 200);
+          assert.ok(feedAfter.json.items.some((i) => i.eventType === 'system_test' && i.status === 'sent'));
+
+          // Delete webhook profile
+          const delProf = await reqEmail(`/api/admin/notifications/${profileId}`, {
+            method: 'DELETE',
+            cookie: emailCookie
+          });
+          assert.equal(delProf.status, 200);
+          assert.equal(delProf.json.ok, true);
+
+          const afterDel = await reqEmail('/api/admin/notifications', { cookie: emailCookie });
+          assert.equal(afterDel.json.profiles.length, 1);
+        } finally {
+          await new Promise((resolve) => emailServer.close(resolve));
+          await new Promise((resolve) => webhookServer.close(resolve));
+          emailAuth.db.close();
+        }
+      }
+    );
 
     console.log(`\nAll ${passed} auth E2E test suites passed!`);
   } finally {

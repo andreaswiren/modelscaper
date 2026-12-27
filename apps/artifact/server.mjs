@@ -115,11 +115,92 @@ function serveGeneratedFile(req, res, rawName) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-async function proxyToMcp(req, res, pathname, search) {
+function getClientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim().slice(0, 128);
+  }
+  return String(req.socket?.remoteAddress || 'unknown').slice(0, 128);
+}
+
+function parseJsonOrPreview(text) {
+  if (!text) return null;
+  const trimmed = String(text).trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return { raw: trimmed.slice(0, 2000) };
+  }
+}
+
+function recordProxyTelemetry({
+  req,
+  auth,
+  pathname,
+  category,
+  successEventType,
+  triggerNotificationsOnSuccess = false,
+  statusCode,
+  startedAt,
+  requestPayload = null,
+  responsePayload = null,
+  title = '',
+  message = ''
+}) {
+  const method = (req.method || 'GET').toUpperCase();
+  const isError = Number(statusCode) >= 400;
+  const eventType = isError ? 'api_error' : successEventType;
+  const severity = isError ? 'error' : 'info';
+  const durationMs = Date.now() - startedAt;
+  const actorUserId = auth?.user?.id || null;
+  const actorUsername = auth?.user?.username || 'anonymous';
+  const ip = getClientIp(req);
+  const errorDetail =
+    isError && responsePayload && typeof responsePayload === 'object'
+      ? responsePayload.error || responsePayload.message || `HTTP ${statusCode}`
+      : '';
+  const resolvedTitle = isError
+    ? `API / Provider Error (${method} ${pathname})`
+    : title || `${method} ${pathname}`;
+  const resolvedMessage = isError
+    ? `${method} ${pathname} returned HTTP ${statusCode}${errorDetail ? `: ${errorDetail}` : ''}`
+    : message || `${method} ${pathname} completed (${statusCode}) in ${durationMs}ms`;
+
+  const event = {
+    eventType,
+    category,
+    severity,
+    title: resolvedTitle,
+    message: resolvedMessage,
+    actorUserId,
+    actorUsername,
+    method,
+    path: pathname,
+    statusCode,
+    durationMs,
+    requestPayload,
+    responsePayload,
+    ip
+  };
+
+  if (isError || triggerNotificationsOnSuccess) {
+    authService.telemetry.emitStudioEvent(event);
+  } else {
+    authService.telemetry.recordAuditEvent(event);
+  }
+}
+
+async function proxyToMcp(req, res, pathname, search, auth) {
+  const startedAt = Date.now();
+  let reqPayload = null;
   try {
     const targetPath = pathname === '/mcp' || pathname === '/mcp/' ? '/mcp' : pathname.replace(/^\/mcp/, '') || '/mcp';
     const targetUrl = `${MCP_UPSTREAM_URL}${targetPath}${search}`;
     const bodyBuf = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBodyBuffer(req);
+    if (bodyBuf && bodyBuf.length > 0) {
+      reqPayload = parseJsonOrPreview(bodyBuf.toString('utf8'));
+    }
     const upstream = await fetch(targetUrl, {
       method: req.method,
       headers: {
@@ -129,12 +210,36 @@ async function proxyToMcp(req, res, pathname, search) {
       body: bodyBuf && bodyBuf.length > 0 ? bodyBuf : undefined
     });
     const outBuf = Buffer.from(await upstream.arrayBuffer());
+    const respPayload = parseJsonOrPreview(outBuf.toString('utf8'));
+    recordProxyTelemetry({
+      req,
+      auth,
+      pathname,
+      category: 'mcp',
+      successEventType: 'mcp_call',
+      statusCode: upstream.status,
+      startedAt,
+      requestPayload: reqPayload,
+      responsePayload: respPayload
+    });
     res.statusCode = upstream.status;
     res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.end(outBuf);
   } catch (err) {
-    sendJson(res, 502, { error: `MCP upstream unavailable: ${err.message}` });
+    const errBody = { error: `MCP upstream unavailable: ${err.message}` };
+    recordProxyTelemetry({
+      req,
+      auth,
+      pathname,
+      category: 'mcp',
+      successEventType: 'mcp_call',
+      statusCode: 502,
+      startedAt,
+      requestPayload: reqPayload,
+      responsePayload: errBody
+    });
+    sendJson(res, 502, errBody);
   }
 }
 
@@ -164,8 +269,15 @@ async function handleRequest(req, res) {
     });
   }
 
-  // Auth, Passkeys, TOTP 2FA, PAT Tokens, Roles, Settings & Audit routes
-  if (pathname.startsWith('/api/auth/') || pathname === '/api/auth' || pathname.startsWith('/api/admin/') || pathname === '/api/admin') {
+  // Auth, Passkeys, TOTP 2FA, PAT Tokens, Roles, Settings, Telemetry Audit & Notification routes
+  if (
+    pathname.startsWith('/api/auth/') ||
+    pathname === '/api/auth' ||
+    pathname.startsWith('/api/admin/') ||
+    pathname === '/api/admin' ||
+    pathname === '/api/events' ||
+    pathname === '/api/notifications/feed'
+  ) {
     const handled = await authService.handleAuthRequest(req, res, { readJsonBody, sendJson, urlObj });
     if (handled) return;
   }
@@ -182,7 +294,7 @@ async function handleRequest(req, res) {
     }
     const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'mcp:call' });
     if (!auth) return;
-    return proxyToMcp(req, res, pathname, urlObj.search);
+    return proxyToMcp(req, res, pathname, urlObj.search, auth);
   }
 
   // Local generated GLB / JSON assets (protected by session or Bearer PAT)
@@ -194,6 +306,7 @@ async function handleRequest(req, res) {
 
   // Built-in Google GNM local parametric generator (no external API key required)
   if (pathname.startsWith('/api/providers/gnm')) {
+    const startedAt = Date.now();
     const subPath = pathname.replace('/api/providers/gnm', '');
     const isMutation = req.method === 'POST';
     const auth = authService.requireAuth(req, res, {
@@ -202,6 +315,7 @@ async function handleRequest(req, res) {
     });
     if (!auth) return;
 
+    let reqBody = null;
     try {
       if (req.method === 'GET' && subPath === '/status') {
         const bodyCached = fs.existsSync(path.join(GENERATED_DIR, 'gnm-body-v4.glb'));
@@ -216,16 +330,50 @@ async function handleRequest(req, res) {
             meta = null;
           }
         }
-        return sendJson(res, 200, { available, bodyCached, headCached, meta });
+        const respBody = { available, bodyCached, headCached, meta };
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'provider_status',
+          statusCode: 200,
+          startedAt,
+          responsePayload: respBody
+        });
+        return sendJson(res, 200, respBody);
       }
       if ((req.method === 'GET' || req.method === 'HEAD') && subPath.startsWith('/asset/')) {
-        return serveGeneratedFile(req, res, subPath.slice('/asset/'.length));
+        const assetName = subPath.slice('/asset/'.length);
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_download',
+          statusCode: 200,
+          startedAt,
+          requestPayload: { assetName }
+        });
+        return serveGeneratedFile(req, res, assetName);
       }
       if (req.method === 'POST' && subPath === '/generate') {
         if (!fs.existsSync(GNM_PYTHON) || !fs.existsSync(GNM_SCRIPT)) {
-          return sendJson(res, 503, { error: 'Built-in Google GNM Python environment is not installed in this container.' });
+          const errBody = { error: 'Built-in Google GNM Python environment is not installed in this container.' };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'asset_generated',
+            statusCode: 503,
+            startedAt,
+            responsePayload: errBody
+          });
+          return sendJson(res, 503, errBody);
         }
         const body = await readJsonBody(req);
+        reqBody = body;
         const variant = body.variant === 'head' ? 'head' : 'body';
         const seed = Math.max(0, Math.min(999999, Math.round(Number(body.seed ?? 42))));
         const heightScale = Math.max(0.7, Math.min(1.35, Number(body.heightScale ?? 1.0)));
@@ -249,23 +397,76 @@ async function handleRequest(req, res) {
         } catch {
           parsed = {};
         }
-        return sendJson(res, 200, { ...parsed, variant, seed, heightScale, expression, elapsedMs, glbUrl: `/local-assets/${outName}` });
+        const respBody = { ...parsed, variant, seed, heightScale, expression, elapsedMs, glbUrl: `/local-assets/${outName}` };
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_generated',
+          triggerNotificationsOnSuccess: true,
+          statusCode: 200,
+          startedAt,
+          requestPayload: reqBody,
+          responsePayload: respBody,
+          title: `GNM ${variant} Generated`,
+          message: `Generated GNM ${variant} (seed ${seed}, ${expression}) in ${elapsedMs}ms`
+        });
+        return sendJson(res, 200, respBody);
       }
-      return sendJson(res, 404, { error: 'Unknown GNM route' });
+      const errBody = { error: 'Unknown GNM route' };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'provider_request',
+        statusCode: 404,
+        startedAt,
+        responsePayload: errBody
+      });
+      return sendJson(res, 404, errBody);
     } catch (err) {
-      return sendJson(res, 500, { error: err.message });
+      const errBody = { error: err.message };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'asset_generated',
+        statusCode: 500,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: errBody
+      });
+      return sendJson(res, 500, errBody);
     }
   }
 
   // Server-side CORS proxy for LLM AI Providers
   if (pathname === '/api/ai/chat' && req.method === 'POST') {
+    const startedAt = Date.now();
     const auth = authService.requireAuth(req, res, { minRole: 'reviewer', scope: 'studio:write' });
     if (!auth) return;
+    let reqBody = null;
     try {
       const body = await readJsonBody(req);
+      reqBody = body;
       const targetUrl = String(body.url || '');
       if (!targetUrl.startsWith('https://')) {
-        return sendJson(res, 400, { error: 'Only https:// LLM endpoints are permitted.' });
+        const errBody = { error: 'Only https:// LLM endpoints are permitted.' };
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'ai',
+          successEventType: 'ai_chat',
+          statusCode: 400,
+          startedAt,
+          requestPayload: reqBody,
+          responsePayload: errBody
+        });
+        return sendJson(res, 400, errBody);
       }
       const headers = body.headers && typeof body.headers === 'object' ? body.headers : {};
       const upstream = await fetch(targetUrl, {
@@ -274,17 +475,41 @@ async function handleRequest(req, res) {
         body: JSON.stringify(body.payload ?? {})
       });
       const text = await upstream.text();
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'ai_chat',
+        statusCode: upstream.status,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: parseJsonOrPreview(text)
+      });
       res.statusCode = upstream.status;
       res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
       res.end(text);
       return;
     } catch (err) {
-      return sendJson(res, 502, { error: `AI proxy error: ${err.message}` });
+      const errBody = { error: `AI proxy error: ${err.message}` };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'ai_chat',
+        statusCode: 502,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: errBody
+      });
+      return sendJson(res, 502, errBody);
     }
   }
 
   // Tripo3D v3 proxy
   if (pathname.startsWith('/api/providers/tripo3d')) {
+    const startedAt = Date.now();
     const isMutation = req.method === 'POST';
     const auth = authService.requireAuth(req, res, {
       minRole: isMutation ? 'creator' : 'viewer',
@@ -295,11 +520,23 @@ async function handleRequest(req, res) {
     const apiKey = process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '';
     const baseUrl = (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
     const subPath = pathname.replace('/api/providers/tripo3d', '');
+    let reqBody = null;
 
     try {
       if (req.method === 'GET' && subPath === '/status') {
         if (!apiKey) {
-          return sendJson(res, 200, { configured: false, baseUrl, balance: null });
+          const respBody = { configured: false, baseUrl, balance: null };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'provider_status',
+            statusCode: 200,
+            startedAt,
+            responsePayload: respBody
+          });
+          return sendJson(res, 200, respBody);
         }
         let balance = null;
         try {
@@ -310,24 +547,84 @@ async function handleRequest(req, res) {
         } catch {
           // ignore transient account balance lookup error
         }
-        return sendJson(res, 200, { configured: true, baseUrl, balance });
+        const respBody = { configured: true, baseUrl, balance };
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'provider_status',
+          statusCode: 200,
+          startedAt,
+          responsePayload: respBody
+        });
+        return sendJson(res, 200, respBody);
       }
 
       if ((req.method === 'GET' || req.method === 'HEAD') && subPath.startsWith('/asset/')) {
-        return serveGeneratedFile(req, res, subPath.slice('/asset/'.length));
+        const assetName = subPath.slice('/asset/'.length);
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_download',
+          statusCode: 200,
+          startedAt,
+          requestPayload: { assetName }
+        });
+        return serveGeneratedFile(req, res, assetName);
       }
 
       if (!apiKey) {
-        return sendJson(res, 401, { error: 'TRIPO3D_API_KEY is not configured on the server yet.' });
+        const errBody = { error: 'TRIPO3D_API_KEY is not configured on the server yet.' };
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'provider_request',
+          statusCode: 401,
+          startedAt,
+          responsePayload: errBody
+        });
+        return sendJson(res, 401, errBody);
       }
 
       if (req.method === 'POST' && subPath === '/generate') {
         const body = await readJsonBody(req);
+        reqBody = body;
         if (body.approved !== true) {
-          return sendJson(res, 403, { error: 'APPROVAL_REQUIRED: Paid Tripo3D generation requires explicit user approval.' });
+          const errBody = { error: 'APPROVAL_REQUIRED: Paid Tripo3D generation requires explicit user approval.' };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'asset_generated',
+            statusCode: 403,
+            startedAt,
+            requestPayload: reqBody,
+            responsePayload: errBody
+          });
+          return sendJson(res, 403, errBody);
         }
         const prompt = String(body.prompt || '').trim();
-        if (!prompt) return sendJson(res, 400, { error: 'Prompt is required.' });
+        if (!prompt) {
+          const errBody = { error: 'Prompt is required.' };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'asset_generated',
+            statusCode: 400,
+            startedAt,
+            requestPayload: reqBody,
+            responsePayload: errBody
+          });
+          return sendJson(res, 400, errBody);
+        }
         const payload = {
           prompt,
           model: String(body.model || 'v3.1-20260211'),
@@ -340,23 +637,64 @@ async function handleRequest(req, res) {
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify(payload)
         });
-        return sendJson(res, upstream.status, await upstream.json());
+        const respJson = await upstream.json();
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_generated',
+          triggerNotificationsOnSuccess: true,
+          statusCode: upstream.status,
+          startedAt,
+          requestPayload: payload,
+          responsePayload: respJson,
+          title: 'Tripo3D Generation Submitted',
+          message: `Submitted Tripo3D generation (${payload.model}) for "${prompt.slice(0, 80)}"`
+        });
+        return sendJson(res, upstream.status, respJson);
       }
 
       if (req.method === 'POST' && subPath === '/rig-check') {
         const body = await readJsonBody(req);
+        reqBody = body;
         const upstream = await fetch(`${baseUrl}/animations/rig-check`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify({ input: body.taskId })
         });
-        return sendJson(res, upstream.status, await upstream.json());
+        const respJson = await upstream.json();
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'provider_request',
+          statusCode: upstream.status,
+          startedAt,
+          requestPayload: reqBody,
+          responsePayload: respJson
+        });
+        return sendJson(res, upstream.status, respJson);
       }
 
       if (req.method === 'POST' && subPath === '/rig') {
         const body = await readJsonBody(req);
+        reqBody = body;
         if (body.approved !== true) {
-          return sendJson(res, 403, { error: 'APPROVAL_REQUIRED: Paid Tripo3D rigging requires explicit approval.' });
+          const errBody = { error: 'APPROVAL_REQUIRED: Paid Tripo3D rigging requires explicit approval.' };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'rig_done',
+            statusCode: 403,
+            startedAt,
+            requestPayload: reqBody,
+            responsePayload: errBody
+          });
+          return sendJson(res, 403, errBody);
         }
         const upstream = await fetch(`${baseUrl}/animations/rig`, {
           method: 'POST',
@@ -368,7 +706,22 @@ async function handleRequest(req, res) {
             spec: body.spec || 'mixamo'
           })
         });
-        return sendJson(res, upstream.status, await upstream.json());
+        const respJson = await upstream.json();
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'rig_done',
+          triggerNotificationsOnSuccess: true,
+          statusCode: upstream.status,
+          startedAt,
+          requestPayload: reqBody,
+          responsePayload: respJson,
+          title: 'Tripo3D Auto-Rig Submitted',
+          message: `Submitted Tripo3D auto-rig (${body.rigType || 'biped'}) for task ${body.taskId || 'unknown'}`
+        });
+        return sendJson(res, upstream.status, respJson);
       }
 
       if (req.method === 'GET' && subPath.startsWith('/tasks/')) {
@@ -387,12 +740,51 @@ async function handleRequest(req, res) {
           }
           if (fs.existsSync(outFile)) localGlbUrl = `/local-assets/${taskId}.glb`;
         }
-        return sendJson(res, upstream.status, { ...json, localGlbUrl });
+        const respBody = { ...json, localGlbUrl };
+        const isDone = json.data?.status === 'success';
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: isDone ? 'asset_generated' : 'provider_task_poll',
+          triggerNotificationsOnSuccess: isDone,
+          statusCode: upstream.status,
+          startedAt,
+          requestPayload: { taskId },
+          responsePayload: respBody,
+          title: isDone ? 'Tripo3D Asset Ready' : '',
+          message: isDone ? `Tripo3D task ${taskId} completed (${localGlbUrl || 'remote'})` : ''
+        });
+        return sendJson(res, upstream.status, respBody);
       }
 
-      return sendJson(res, 404, { error: 'Unknown Tripo3D proxy route' });
+      const errBody = { error: 'Unknown Tripo3D proxy route' };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'provider_request',
+        statusCode: 404,
+        startedAt,
+        responsePayload: errBody
+      });
+      return sendJson(res, 404, errBody);
     } catch (err) {
-      return sendJson(res, 500, { error: err.message });
+      const errBody = { error: err.message };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'provider_request',
+        statusCode: 500,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: errBody
+      });
+      return sendJson(res, 500, errBody);
     }
   }
 

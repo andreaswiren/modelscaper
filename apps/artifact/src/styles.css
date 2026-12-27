@@ -87,6 +87,18 @@
   ::-webkit-scrollbar-thumb:hover {
     background: #3f3f46;
   }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: #fafafa;
+    -webkit-box-shadow: 0 0 0 1000px #09090b inset;
+    box-shadow: 0 0 0 1000px #09090b inset;
+    caret-color: #fafafa;
+    transition: background-color 9999s ease-in-out 0s;
+  }
 }
 
 /* ===== PRO STUDIO SHELL (COMPACT SHADCN ZINC LAYOUT) ===== */
@@ -99,18 +111,20 @@
   overflow: hidden;
 }
 
-/* Compact 40px top header bar */
+/* High-Craft 42px Studio Topbar */
 .ms-topbar {
-  height: 40px;
+  height: 42px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   padding: 0 10px;
-  background: rgba(17, 17, 20, 0.96);
-  border-bottom: 1px solid var(--border);
-  z-index: 30;
+  background: rgba(13, 13, 16, 0.96);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(39, 39, 42, 0.9);
+  z-index: 45;
+  position: relative;
 }
 
 .ms-brand {
@@ -118,26 +132,204 @@
   align-items: center;
   gap: 7px;
   font-weight: 600;
-  font-size: 13px;
+  font-size: 12.5px;
   letter-spacing: -0.02em;
   min-width: 0;
+  flex-shrink: 1;
 }
 
 .ms-brand-badge {
-  width: 22px;
-  height: 22px;
+  width: 23px;
+  height: 23px;
   border-radius: 6px;
   flex-shrink: 0;
-  background: linear-gradient(135deg, #38bdf8, #6366f1);
+  background: linear-gradient(135deg, #38bdf8 0%, #6366f1 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset, 0 2px 8px rgba(56, 189, 248, 0.22);
   display: grid;
   place-items: center;
+}
+
+.ms-asset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 190px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(24, 24, 27, 0.9);
+  border: 1px solid rgba(63, 63, 70, 0.65);
+  font-size: 11px;
+  font-weight: 500;
+  color: #d4d4d8;
+}
+
+/* Center Quick Subject & Stage Mode Bar */
+.ms-topbar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.ms-seg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  height: 28px;
+  border-radius: 7px;
+  background: rgba(9, 9, 11, 0.88);
+  border: 1px solid rgba(63, 63, 70, 0.68);
+}
+
+.ms-seg-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ms-seg-pill-btn:hover {
+  color: #fafafa;
+  background: rgba(39, 39, 42, 0.65);
+}
+
+.ms-seg-pill-btn.active {
+  background: #1f1f24;
+  border-color: rgba(82, 82, 91, 0.85);
+  color: #fafafa;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.ms-seg-pill-btn.active-sky {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+.ms-seg-pill-btn.active-emerald {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
 }
 
 .ms-topbar-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
+}
+
+/* Account Chip & Role Dot */
+.ms-account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(63, 63, 70, 0.75);
+  background: rgba(24, 24, 27, 0.8);
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.ms-account-chip:hover {
+  background: #27272a;
+  border-color: #52525b;
+}
+
+.ms-role-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+/* Live Notification Bell & Floating Popover */
+.ms-notif-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ms-notif-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  background: #38bdf8;
+  box-shadow: 0 0 0 1.5px #111114, 0 0 8px rgba(56, 189, 248, 0.75);
+  pointer-events: none;
+}
+
+.ms-notif-dot.error {
+  background: #f87171;
+  box-shadow: 0 0 0 1.5px #111114, 0 0 8px rgba(248, 113, 113, 0.75);
+}
+
+.ms-notif-popover {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  width: 332px;
+  max-width: calc(100vw - 16px);
+  background: rgba(17, 17, 20, 0.97);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(63, 63, 70, 0.85);
+  border-radius: 10px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  overflow: hidden;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+}
+
+.ms-notif-list {
+  max-height: 292px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.ms-notif-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(39, 39, 42, 0.7);
+  transition: background 0.1s ease;
+}
+
+.ms-notif-item:last-child {
+  border-bottom: none;
+}
+
+.ms-notif-item:hover {
+  background: rgba(39, 39, 42, 0.45);
+}
+
+.ms-mobile-only {
+  display: none !important;
 }
 
 /* Main Adaptive Workspace */
@@ -149,46 +341,61 @@
   overflow: hidden;
 }
 
-/* Slim 46px Left Activity Rail */
+/* Slim 48px Left Activity Rail with Left-Edge Accent Indicator Bar */
 .ms-rail {
-  width: 46px;
+  width: 48px;
   flex-shrink: 0;
-  background: #0c0c0f;
+  background: #0b0b0e;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 6px 3px;
+  padding: 6px 4px;
   gap: 3px;
   z-index: 20;
 }
 
 .ms-rail-btn {
-  width: 38px;
-  padding: 5px 2px;
+  position: relative;
+  width: 40px;
+  padding: 6px 2px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--muted-foreground);
+  color: #8b8b96;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 2.5px;
   font-size: 9px;
   font-weight: 500;
+  letter-spacing: -0.01em;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
 .ms-rail-btn:hover {
-  color: var(--foreground);
-  background: var(--secondary);
+  color: #fafafa;
+  background: rgba(39, 39, 42, 0.65);
 }
 
 .ms-rail-btn.active {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.12);
-  border-color: rgba(56, 189, 248, 0.32);
+  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.11);
+  border-color: rgba(56, 189, 248, 0.24);
+}
+
+.ms-rail-btn.active::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.5px;
+  height: 20px;
+  border-radius: 0 3px 3px 0;
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
 }
 
 /* Compact 266px Left Inspector & 258px Right Dock */
@@ -273,9 +480,46 @@
 .ms-hud-group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   pointer-events: auto;
   flex-wrap: wrap;
+}
+
+/* Translucent Dark Zinc Floating Pill Bar */
+.ms-hud-pill-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(14, 14, 17, 0.82);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(63, 63, 70, 0.72);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+.ms-hud-pill-btn {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ms-hud-pill-btn:hover {
+  color: #fafafa;
+  background: rgba(39, 39, 42, 0.7);
+}
+
+.ms-hud-pill-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
 }
 
 .ms-hud-bottom {
@@ -285,7 +529,7 @@
   right: 8px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 6px;
   pointer-events: none;
   z-index: 10;
@@ -295,36 +539,73 @@
   pointer-events: auto;
 }
 
+.ms-status-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(560px, 76%);
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(14, 14, 17, 0.78);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(63, 63, 70, 0.62);
+  color: #d4d4d8;
+  font-size: 10.5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+}
+
 .ms-cam-strip {
   position: absolute;
   right: 8px;
   top: 44px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(14, 14, 17, 0.82);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(63, 63, 70, 0.7);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
   z-index: 12;
   pointer-events: auto;
 }
 
+.ms-cam-sep {
+  height: 1px;
+  margin: 2px 3px;
+  background: rgba(63, 63, 70, 0.75);
+}
+
 .ms-cam-btn {
-  width: 30px;
-  height: 26px;
+  width: 28px;
+  height: 24px;
   border-radius: 5px;
-  border: 1px solid rgba(63, 63, 70, 0.8);
-  background: rgba(17, 17, 20, 0.86);
-  backdrop-filter: blur(8px);
-  color: #e4e4e7;
-  font-size: 9.5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #d4d4d8;
+  font-size: 9px;
   font-weight: 600;
+  letter-spacing: 0.02em;
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .ms-cam-btn:hover {
-  border-color: #38bdf8;
-  background: rgba(39, 39, 42, 0.95);
+  color: #fafafa;
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.ms-touch-dpad .ms-cam-btn {
+  width: 34px;
+  height: 34px;
+  background: rgba(17, 17, 20, 0.86);
+  border: 1px solid rgba(63, 63, 70, 0.8);
+  backdrop-filter: blur(8px);
 }
 
 .ms-mv-label {
@@ -367,15 +648,22 @@
   color: #fca5a5;
 }
 
-/* Compact 36px Timeline Footer */
+/* Clean 30px Slim Timeline Footer (smooth scrub expand) */
 .ms-timeline {
   flex-shrink: 0;
-  background: #111114;
+  min-height: 30px;
+  background: #0e0e11;
   border-top: 1px solid var(--border);
-  padding: 5px 10px;
+  padding: 3px 10px;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 5px;
+  transition: padding 0.16s ease;
+}
+
+.ms-timeline.expanded {
+  padding: 6px 10px 7px;
 }
 
 /* ===== COMPACT SHADCN-COMPATIBLE UTILITY CLASSES ===== */
@@ -841,6 +1129,12 @@
 }
 
 /* ===== RESPONSIVE ADAPTATIONS ===== */
+@media (max-width: 1260px) {
+  .ms-asset-pill {
+    display: none;
+  }
+}
+
 @media (max-width: 1180px) {
   .ms-right-dock {
     display: none;
@@ -850,13 +1144,24 @@
   }
 }
 
+@media (max-width: 1040px) {
+  .ms-topbar-center .ms-subject-pill {
+    display: none;
+  }
+}
+
 @media (max-width: 860px) {
   .ms-topbar {
     height: 44px;
     padding: 0 8px;
+    gap: 6px;
   }
-  .ms-desktop-only {
+  .ms-desktop-only,
+  .ms-topbar-center {
     display: none !important;
+  }
+  .ms-mobile-only {
+    display: inline-flex !important;
   }
   .ms-rail,
   .ms-right-dock,
@@ -877,11 +1182,21 @@
     right: 8px;
   }
 
+  .ms-notif-popover {
+    position: fixed;
+    top: 48px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-width: none;
+  }
+
   .ms-inspector {
     width: 100%;
     border-right: none;
-    border-top: 1px solid var(--border);
-    border-radius: 12px 12px 0 0;
+    border-top: 1px solid rgba(63, 63, 70, 0.8);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
     transition: height 0.2s ease, max-height 0.2s ease;
     z-index: 25;
   }
@@ -905,10 +1220,11 @@
   }
 
   .ms-mobile-sheet-bar {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 10px;
+    padding: 10px 10px 6px;
     border-bottom: 1px solid var(--border);
     background: #111114;
     font-size: 11px;
@@ -919,21 +1235,34 @@
     flex-shrink: 0;
   }
 
+  .ms-mobile-sheet-bar::before {
+    content: '';
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 32px;
+    height: 3px;
+    border-radius: 999px;
+    background: #3f3f46;
+  }
+
   .ms-mobile-nav {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
     height: calc(52px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
-    background: #111114;
+    background: #0e0e11;
     border-top: 1px solid var(--border);
     flex-shrink: 0;
     z-index: 40;
   }
 
   .ms-mobile-nav-btn {
+    position: relative;
     border: none;
     background: transparent;
-    color: var(--muted-foreground);
+    color: #8b8b96;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -943,11 +1272,23 @@
     font-weight: 500;
     cursor: pointer;
     padding: 4px 2px;
+    transition: color 0.12s ease, background 0.12s ease;
   }
 
   .ms-mobile-nav-btn.active {
     color: #38bdf8;
     background: rgba(56, 189, 248, 0.08);
+  }
+
+  .ms-mobile-nav-btn.active::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 20%;
+    right: 20%;
+    height: 2px;
+    border-radius: 0 0 3px 3px;
+    background: #38bdf8;
   }
 
   .ms-provider-grid {

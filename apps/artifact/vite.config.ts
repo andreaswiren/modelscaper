@@ -58,32 +58,137 @@ function serveGeneratedFile(
   res.end(fs.readFileSync(filePath));
 }
 
+function readBodyBuffer(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function getClientIp(req: IncomingMessage): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim().slice(0, 128);
+  }
+  return String(req.socket?.remoteAddress || 'unknown').slice(0, 128);
+}
+
+function parseJsonOrPreview(text: string): unknown {
+  if (!text) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return { raw: trimmed.slice(0, 2000) };
+  }
+}
+
+interface AuthResult {
+  authenticated?: boolean;
+  user?: { id?: string; username?: string } | null;
+}
+
+interface TelemetryServiceLike {
+  recordAuditEvent: (event: Record<string, unknown>) => number;
+  emitStudioEvent: (event: Record<string, unknown>) => { id: number; matchedProfiles: number };
+}
+
+interface AuthServiceLike {
+  telemetry: TelemetryServiceLike;
+  handleAuthRequest: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    helpers: { readJsonBody: typeof readJsonBody; sendJson: typeof sendJson; urlObj: URL }
+  ) => Promise<boolean>;
+  requireAuth: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    opts?: { minRole?: string; scope?: string | null }
+  ) => AuthResult | null;
+}
+
+function recordProxyTelemetry(
+  authService: AuthServiceLike,
+  opts: {
+    req: IncomingMessage;
+    auth: AuthResult | null;
+    pathname: string;
+    category: string;
+    successEventType: string;
+    triggerNotificationsOnSuccess?: boolean;
+    statusCode: number;
+    startedAt: number;
+    requestPayload?: unknown;
+    responsePayload?: unknown;
+    title?: string;
+    message?: string;
+  }
+): void {
+  const method = (opts.req.method || 'GET').toUpperCase();
+  const isError = Number(opts.statusCode) >= 400;
+  const eventType = isError ? 'api_error' : opts.successEventType;
+  const severity = isError ? 'error' : 'info';
+  const durationMs = Date.now() - opts.startedAt;
+  const actorUserId = opts.auth?.user?.id || null;
+  const actorUsername = opts.auth?.user?.username || 'anonymous';
+  const ip = getClientIp(opts.req);
+  const respObj =
+    opts.responsePayload && typeof opts.responsePayload === 'object'
+      ? (opts.responsePayload as Record<string, unknown>)
+      : null;
+  const errorDetail = isError
+    ? String(respObj?.error || respObj?.message || `HTTP ${opts.statusCode}`)
+    : '';
+  const resolvedTitle = isError
+    ? `API / Provider Error (${method} ${opts.pathname})`
+    : opts.title || `${method} ${opts.pathname}`;
+  const resolvedMessage = isError
+    ? `${method} ${opts.pathname} returned HTTP ${opts.statusCode}${errorDetail ? `: ${errorDetail}` : ''}`
+    : opts.message || `${method} ${opts.pathname} completed (${opts.statusCode}) in ${durationMs}ms`;
+
+  const event = {
+    eventType,
+    category: opts.category,
+    severity,
+    title: resolvedTitle,
+    message: resolvedMessage,
+    actorUserId,
+    actorUsername,
+    method,
+    path: opts.pathname,
+    statusCode: opts.statusCode,
+    durationMs,
+    requestPayload: opts.requestPayload ?? null,
+    responsePayload: opts.responsePayload ?? null,
+    ip
+  };
+
+  if (isError || opts.triggerNotificationsOnSuccess) {
+    authService.telemetry.emitStudioEvent(event);
+  } else {
+    authService.telemetry.recordAuditEvent(event);
+  }
+}
+
 function modelscaperServerPlugin(): Plugin {
   const repoRoot = path.resolve(import.meta.dirname, '../..');
   const generatedDir = path.resolve(import.meta.dirname, 'public/generated');
   const gnmPython = path.join(repoRoot, '.venv-gnm/bin/python');
   const gnmScript = path.join(repoRoot, 'workers/gnm/gnm_service.py');
-  let authServicePromise: Promise<{
-    handleAuthRequest: (
-      req: IncomingMessage,
-      res: ServerResponse,
-      helpers: { readJsonBody: typeof readJsonBody; sendJson: typeof sendJson; urlObj: URL }
-    ) => Promise<boolean>;
-    requireAuth: (
-      req: IncomingMessage,
-      res: ServerResponse,
-      opts?: { minRole?: string; scope?: string | null }
-    ) => unknown;
-  }> | null = null;
+  const mcpUpstreamUrl = (process.env.MCP_UPSTREAM_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
+  let authServicePromise: Promise<AuthServiceLike> | null = null;
 
-  const getAuthService = () => {
+  const getAuthService = (): Promise<AuthServiceLike> => {
     if (!authServicePromise) {
       // @ts-expect-error ESM .mjs runtime module loaded directly in Vite dev server
       authServicePromise = import('./auth/routes.mjs').then((mod: { createAuthService: (o: unknown) => unknown }) =>
         mod.createAuthService({ publicUrl: 'http://localhost:5173', repoRoot })
-      ) as typeof authServicePromise;
+      ) as Promise<AuthServiceLike>;
     }
-    return authServicePromise!;
+    return authServicePromise;
   };
 
   return {
@@ -94,43 +199,110 @@ function modelscaperServerPlugin(): Plugin {
         const urlObj = new URL(req.url, 'http://localhost:5173');
         const pathname = urlObj.pathname;
 
-        // 0. Authentication, Passkeys, TOTP 2FA, PAT Tokens & Admin RBAC routes
+        // 0. Authentication, Passkeys, TOTP 2FA, PAT Tokens, Telemetry Audit & Notification routes
         if (
           pathname.startsWith('/api/auth/') ||
           pathname === '/api/auth' ||
           pathname.startsWith('/api/admin/') ||
-          pathname === '/api/admin'
+          pathname === '/api/admin' ||
+          pathname === '/api/events' ||
+          pathname === '/api/notifications/feed'
         ) {
           try {
-            const auth = await getAuthService();
-            const handled = await auth.handleAuthRequest(req, res, { readJsonBody, sendJson, urlObj });
+            const authService = await getAuthService();
+            const handled = await authService.handleAuthRequest(req, res, { readJsonBody, sendJson, urlObj });
             if (handled) return;
           } catch (err) {
             return sendJson(res, 500, { error: (err as Error).message });
           }
         }
 
+        // 0.5 Proxy /mcp to MCP HTTP service (protected by session or Bearer PAT with mcp:call scope)
+        if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+            res.end();
+            return;
+          }
+          const startedAt = Date.now();
+          const authService = await getAuthService();
+          const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'mcp:call' });
+          if (!auth) return;
+          let reqPayload: unknown = null;
+          try {
+            const targetPath =
+              pathname === '/mcp' || pathname === '/mcp/' ? '/mcp' : pathname.replace(/^\/mcp/, '') || '/mcp';
+            const targetUrl = `${mcpUpstreamUrl}${targetPath}${urlObj.search}`;
+            const bodyBuf = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBodyBuffer(req);
+            if (bodyBuf && bodyBuf.length > 0) {
+              reqPayload = parseJsonOrPreview(bodyBuf.toString('utf8'));
+            }
+            const upstream = await fetch(targetUrl, {
+              method: req.method,
+              headers: {
+                ...(req.headers['content-type'] ? { 'Content-Type': String(req.headers['content-type']) } : {}),
+                ...(req.headers.authorization ? { Authorization: String(req.headers.authorization) } : {})
+              },
+              body: bodyBuf && bodyBuf.length > 0 ? new Uint8Array(bodyBuf) : undefined
+            });
+            const outBuf = Buffer.from(await upstream.arrayBuffer());
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'mcp',
+              successEventType: 'mcp_call',
+              statusCode: upstream.status,
+              startedAt,
+              requestPayload: reqPayload,
+              responsePayload: parseJsonOrPreview(outBuf.toString('utf8'))
+            });
+            res.statusCode = upstream.status;
+            res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json; charset=utf-8');
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.end(outBuf);
+            return;
+          } catch (err) {
+            const errBody = { error: `MCP upstream unavailable: ${(err as Error).message}` };
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'mcp',
+              successEventType: 'mcp_call',
+              statusCode: 502,
+              startedAt,
+              requestPayload: reqPayload,
+              responsePayload: errBody
+            });
+            return sendJson(res, 502, errBody);
+          }
+        }
+
         // 1. Neutral local generated GLB / JSON asset server (supports GET & HEAD)
         if (pathname.startsWith('/local-assets/') && (req.method === 'GET' || req.method === 'HEAD')) {
-          const auth = await getAuthService();
-          if (!auth.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' })) return;
+          const authService = await getAuthService();
+          if (!authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' })) return;
           serveGeneratedFile(req, res, generatedDir, pathname.slice('/local-assets/'.length));
           return;
         }
 
         // 2. Google GNM local parametric generator proxy (Apache 2.0, CPU NumPy)
         if (pathname.startsWith('/api/providers/gnm')) {
-          const auth = await getAuthService();
+          const startedAt = Date.now();
+          const authService = await getAuthService();
           const isMutation = req.method === 'POST';
-          if (
-            !auth.requireAuth(req, res, {
-              minRole: isMutation ? 'creator' : 'viewer',
-              scope: isMutation ? 'studio:write' : 'studio:read'
-            })
-          ) {
-            return;
-          }
+          const auth = authService.requireAuth(req, res, {
+            minRole: isMutation ? 'creator' : 'viewer',
+            scope: isMutation ? 'studio:write' : 'studio:read'
+          });
+          if (!auth) return;
+
           const subPath = pathname.replace('/api/providers/gnm', '');
+          let reqBody: Record<string, unknown> | null = null;
           try {
             if (req.method === 'GET' && subPath === '/status') {
               const bodyCached = fs.existsSync(path.join(generatedDir, 'gnm-body-v4.glb'));
@@ -145,19 +317,53 @@ function modelscaperServerPlugin(): Plugin {
                   meta = null;
                 }
               }
-              return sendJson(res, 200, { available, bodyCached, headCached, meta });
+              const respBody = { available, bodyCached, headCached, meta };
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'provider',
+                successEventType: 'provider_status',
+                statusCode: 200,
+                startedAt,
+                responsePayload: respBody
+              });
+              return sendJson(res, 200, respBody);
             }
 
             if ((req.method === 'GET' || req.method === 'HEAD') && subPath.startsWith('/asset/')) {
-              serveGeneratedFile(req, res, generatedDir, subPath.slice('/asset/'.length));
+              const assetName = subPath.slice('/asset/'.length);
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'provider',
+                successEventType: 'asset_download',
+                statusCode: 200,
+                startedAt,
+                requestPayload: { assetName }
+              });
+              serveGeneratedFile(req, res, generatedDir, assetName);
               return;
             }
 
             if (req.method === 'POST' && subPath === '/generate') {
               if (!fs.existsSync(gnmPython) || !fs.existsSync(gnmScript)) {
-                return sendJson(res, 503, { error: 'Local Google GNM Python environment is not installed.' });
+                const errBody = { error: 'Local Google GNM Python environment is not installed.' };
+                recordProxyTelemetry(authService, {
+                  req,
+                  auth,
+                  pathname,
+                  category: 'provider',
+                  successEventType: 'asset_generated',
+                  statusCode: 503,
+                  startedAt,
+                  responsePayload: errBody
+                });
+                return sendJson(res, 503, errBody);
               }
               const body = await readJsonBody(req);
+              reqBody = body;
               const variant = body.variant === 'head' ? 'head' : 'body';
               const seed = Math.max(0, Math.min(999999, Math.round(Number(body.seed ?? 42))));
               const heightScale = Math.max(0.7, Math.min(1.35, Number(body.heightScale ?? 1.0)));
@@ -195,7 +401,7 @@ function modelscaperServerPlugin(): Plugin {
               } catch {
                 parsed = {};
               }
-              return sendJson(res, 200, {
+              const respBody = {
                 ...parsed,
                 variant,
                 seed,
@@ -203,24 +409,78 @@ function modelscaperServerPlugin(): Plugin {
                 expression,
                 elapsedMs,
                 glbUrl: `/local-assets/${outName}`
+              };
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'provider',
+                successEventType: 'asset_generated',
+                triggerNotificationsOnSuccess: true,
+                statusCode: 200,
+                startedAt,
+                requestPayload: reqBody,
+                responsePayload: respBody,
+                title: `GNM ${variant} Generated`,
+                message: `Generated GNM ${variant} (seed ${seed}, ${expression}) in ${elapsedMs}ms`
               });
+              return sendJson(res, 200, respBody);
             }
 
-            return sendJson(res, 404, { error: 'Unknown GNM route' });
+            const errBody = { error: 'Unknown GNM route' };
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'provider_request',
+              statusCode: 404,
+              startedAt,
+              responsePayload: errBody
+            });
+            return sendJson(res, 404, errBody);
           } catch (err) {
-            return sendJson(res, 500, { error: (err as Error).message });
+            const errBody = { error: (err as Error).message };
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'asset_generated',
+              statusCode: 500,
+              startedAt,
+              requestPayload: reqBody,
+              responsePayload: errBody
+            });
+            return sendJson(res, 500, errBody);
           }
         }
 
         // 3. Server-side CORS proxy for LLM AI Providers (Anthropic, OpenAI, GitHub Copilot, OpenRouter)
         if (pathname === '/api/ai/chat' && req.method === 'POST') {
-          const auth = await getAuthService();
-          if (!auth.requireAuth(req, res, { minRole: 'reviewer', scope: 'studio:write' })) return;
+          const startedAt = Date.now();
+          const authService = await getAuthService();
+          const auth = authService.requireAuth(req, res, { minRole: 'reviewer', scope: 'studio:write' });
+          if (!auth) return;
+          let reqBody: Record<string, unknown> | null = null;
           try {
             const body = await readJsonBody(req);
+            reqBody = body;
             const targetUrl = String(body.url || '');
             if (!targetUrl.startsWith('https://')) {
-              return sendJson(res, 400, { error: 'Only https:// LLM endpoints are permitted.' });
+              const errBody = { error: 'Only https:// LLM endpoints are permitted.' };
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'ai',
+                successEventType: 'ai_chat',
+                statusCode: 400,
+                startedAt,
+                requestPayload: reqBody,
+                responsePayload: errBody
+              });
+              return sendJson(res, 400, errBody);
             }
             const headers = (body.headers && typeof body.headers === 'object'
               ? body.headers
@@ -234,12 +494,35 @@ function modelscaperServerPlugin(): Plugin {
               body: JSON.stringify(body.payload ?? {})
             });
             const text = await upstream.text();
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'ai',
+              successEventType: 'ai_chat',
+              statusCode: upstream.status,
+              startedAt,
+              requestPayload: reqBody,
+              responsePayload: parseJsonOrPreview(text)
+            });
             res.statusCode = upstream.status;
             res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
             res.end(text);
             return;
           } catch (err) {
-            return sendJson(res, 502, { error: `AI proxy error: ${(err as Error).message}` });
+            const errBody = { error: `AI proxy error: ${(err as Error).message}` };
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'ai',
+              successEventType: 'ai_chat',
+              statusCode: 502,
+              startedAt,
+              requestPayload: reqBody,
+              responsePayload: errBody
+            });
+            return sendJson(res, 502, errBody);
           }
         }
 
@@ -247,27 +530,35 @@ function modelscaperServerPlugin(): Plugin {
         if (!pathname.startsWith('/api/providers/tripo3d')) {
           return next();
         }
-        {
-          const auth = await getAuthService();
-          const isMutation = req.method === 'POST';
-          if (
-            !auth.requireAuth(req, res, {
-              minRole: isMutation ? 'creator' : 'viewer',
-              scope: isMutation ? 'studio:write' : 'studio:read'
-            })
-          ) {
-            return;
-          }
-        }
+        const tripoStartedAt = Date.now();
+        const authService = await getAuthService();
+        const isMutation = req.method === 'POST';
+        const auth = authService.requireAuth(req, res, {
+          minRole: isMutation ? 'creator' : 'viewer',
+          scope: isMutation ? 'studio:write' : 'studio:read'
+        });
+        if (!auth) return;
 
         const apiKey = process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '';
         const baseUrl = (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
         const subPath = pathname.replace('/api/providers/tripo3d', '');
+        let reqBody: Record<string, unknown> | null = null;
 
         try {
           if (req.method === 'GET' && subPath === '/status') {
             if (!apiKey) {
-              return sendJson(res, 200, { configured: false, baseUrl, balance: null });
+              const respBody = { configured: false, baseUrl, balance: null };
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'provider',
+                successEventType: 'provider_status',
+                statusCode: 200,
+                startedAt: tripoStartedAt,
+                responsePayload: respBody
+              });
+              return sendJson(res, 200, respBody);
             }
             let balance: unknown = null;
             try {
@@ -280,30 +571,84 @@ function modelscaperServerPlugin(): Plugin {
             } catch {
               // ignore transient account balance lookup error
             }
-            return sendJson(res, 200, { configured: true, baseUrl, balance });
+            const respBody = { configured: true, baseUrl, balance };
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'provider_status',
+              statusCode: 200,
+              startedAt: tripoStartedAt,
+              responsePayload: respBody
+            });
+            return sendJson(res, 200, respBody);
           }
 
           if ((req.method === 'GET' || req.method === 'HEAD') && subPath.startsWith('/asset/')) {
-            serveGeneratedFile(req, res, generatedDir, subPath.slice('/asset/'.length));
+            const assetName = subPath.slice('/asset/'.length);
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'asset_download',
+              statusCode: 200,
+              startedAt: tripoStartedAt,
+              requestPayload: { assetName }
+            });
+            serveGeneratedFile(req, res, generatedDir, assetName);
             return;
           }
 
           if (!apiKey) {
-            return sendJson(res, 401, {
-              error: 'TRIPO3D_API_KEY is not configured on the server yet.'
+            const errBody = { error: 'TRIPO3D_API_KEY is not configured on the server yet.' };
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'provider_request',
+              statusCode: 401,
+              startedAt: tripoStartedAt,
+              responsePayload: errBody
             });
+            return sendJson(res, 401, errBody);
           }
 
           if (req.method === 'POST' && subPath === '/generate') {
             const body = await readJsonBody(req);
+            reqBody = body;
             if (body.approved !== true) {
-              return sendJson(res, 403, {
-                error: 'APPROVAL_REQUIRED: Paid Tripo3D generation requires explicit user approval.'
+              const errBody = { error: 'APPROVAL_REQUIRED: Paid Tripo3D generation requires explicit user approval.' };
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'provider',
+                successEventType: 'asset_generated',
+                statusCode: 403,
+                startedAt: tripoStartedAt,
+                requestPayload: reqBody,
+                responsePayload: errBody
               });
+              return sendJson(res, 403, errBody);
             }
             const prompt = String(body.prompt || '').trim();
             if (!prompt) {
-              return sendJson(res, 400, { error: 'Prompt is required.' });
+              const errBody = { error: 'Prompt is required.' };
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'provider',
+                successEventType: 'asset_generated',
+                statusCode: 400,
+                startedAt: tripoStartedAt,
+                requestPayload: reqBody,
+                responsePayload: errBody
+              });
+              return sendJson(res, 400, errBody);
             }
             const model = String(body.model || 'v3.1-20260211');
             const payload: Record<string, unknown> = {
@@ -323,11 +668,26 @@ function modelscaperServerPlugin(): Plugin {
               body: JSON.stringify(payload)
             });
             const json = await upstream.json();
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'asset_generated',
+              triggerNotificationsOnSuccess: true,
+              statusCode: upstream.status,
+              startedAt: tripoStartedAt,
+              requestPayload: payload,
+              responsePayload: json,
+              title: 'Tripo3D Generation Submitted',
+              message: `Submitted Tripo3D generation (${model}) for "${prompt.slice(0, 80)}"`
+            });
             return sendJson(res, upstream.status, json);
           }
 
           if (req.method === 'POST' && subPath === '/rig-check') {
             const body = await readJsonBody(req);
+            reqBody = body;
             const upstream = await fetch(`${baseUrl}/animations/rig-check`, {
               method: 'POST',
               headers: {
@@ -336,13 +696,38 @@ function modelscaperServerPlugin(): Plugin {
               },
               body: JSON.stringify({ input: body.taskId })
             });
-            return sendJson(res, upstream.status, await upstream.json());
+            const json = await upstream.json();
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'provider_request',
+              statusCode: upstream.status,
+              startedAt: tripoStartedAt,
+              requestPayload: reqBody,
+              responsePayload: json
+            });
+            return sendJson(res, upstream.status, json);
           }
 
           if (req.method === 'POST' && subPath === '/rig') {
             const body = await readJsonBody(req);
+            reqBody = body;
             if (body.approved !== true) {
-              return sendJson(res, 403, { error: 'APPROVAL_REQUIRED: Paid Tripo3D rigging requires explicit approval.' });
+              const errBody = { error: 'APPROVAL_REQUIRED: Paid Tripo3D rigging requires explicit approval.' };
+              recordProxyTelemetry(authService, {
+                req,
+                auth,
+                pathname,
+                category: 'provider',
+                successEventType: 'rig_done',
+                statusCode: 403,
+                startedAt: tripoStartedAt,
+                requestPayload: reqBody,
+                responsePayload: errBody
+              });
+              return sendJson(res, 403, errBody);
             }
             const upstream = await fetch(`${baseUrl}/animations/rig`, {
               method: 'POST',
@@ -357,7 +742,22 @@ function modelscaperServerPlugin(): Plugin {
                 spec: body.spec || 'mixamo'
               })
             });
-            return sendJson(res, upstream.status, await upstream.json());
+            const json = await upstream.json();
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: 'rig_done',
+              triggerNotificationsOnSuccess: true,
+              statusCode: upstream.status,
+              startedAt: tripoStartedAt,
+              requestPayload: reqBody,
+              responsePayload: json,
+              title: 'Tripo3D Auto-Rig Submitted',
+              message: `Submitted Tripo3D auto-rig (${String(body.rigType || 'biped')}) for task ${String(body.taskId || 'unknown')}`
+            });
+            return sendJson(res, upstream.status, json);
           }
 
           if (req.method === 'GET' && subPath.startsWith('/tasks/')) {
@@ -391,15 +791,54 @@ function modelscaperServerPlugin(): Plugin {
               }
             }
 
-            return sendJson(res, upstream.status, {
+            const respBody = {
               ...json,
               localGlbUrl
+            };
+            const isDone = json.data?.status === 'success';
+            recordProxyTelemetry(authService, {
+              req,
+              auth,
+              pathname,
+              category: 'provider',
+              successEventType: isDone ? 'asset_generated' : 'provider_task_poll',
+              triggerNotificationsOnSuccess: isDone,
+              statusCode: upstream.status,
+              startedAt: tripoStartedAt,
+              requestPayload: { taskId },
+              responsePayload: respBody,
+              title: isDone ? 'Tripo3D Asset Ready' : '',
+              message: isDone ? `Tripo3D task ${taskId} completed (${localGlbUrl || 'remote'})` : ''
             });
+            return sendJson(res, upstream.status, respBody);
           }
 
-          return sendJson(res, 404, { error: 'Unknown Tripo3D proxy route' });
+          const errBody = { error: 'Unknown Tripo3D proxy route' };
+          recordProxyTelemetry(authService, {
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'provider_request',
+            statusCode: 404,
+            startedAt: tripoStartedAt,
+            responsePayload: errBody
+          });
+          return sendJson(res, 404, errBody);
         } catch (err) {
-          return sendJson(res, 500, { error: (err as Error).message });
+          const errBody = { error: (err as Error).message };
+          recordProxyTelemetry(authService, {
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'provider_request',
+            statusCode: 500,
+            startedAt: tripoStartedAt,
+            requestPayload: reqBody,
+            responsePayload: errBody
+          });
+          return sendJson(res, 500, errBody);
         }
       });
     }

@@ -460,12 +460,12 @@ export function createDefaultAssetSpec(overrides: Partial<AssetSpec> = {}): Asse
             head: 'none' as const,
             shoulders: 'none' as const,
             torso: 'none' as const,
-            back: 'backpack' as const,
-            gloves: 'leather_gloves' as const,
-            belt: 'utility_belt' as const,
+            back: 'none' as const,
+            gloves: 'none' as const,
+            belt: 'none' as const,
             legs: 'trousers' as const,
-            footwear: 'boots' as const,
-            mainHand: 'sword' as const,
+            footwear: 'barefoot' as const,
+            mainHand: 'none' as const,
             offHand: 'none' as const
           }
         : {};

@@ -23,8 +23,9 @@ import {
   verifyPassword,
   verifyTotp
 } from './db.mjs';
+import { AVAILABLE_NOTIFICATION_EVENTS, VALID_SEVERITIES, createTelemetryService } from './telemetry.mjs';
 
-export { ROLE_LEVELS, hasMinRole, hasScope, allScopesForRole };
+export { ROLE_LEVELS, hasMinRole, hasScope, allScopesForRole, AVAILABLE_NOTIFICATION_EVENTS };
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_EPHEMERAL_ENTRIES = 5000;
@@ -218,11 +219,11 @@ function deriveWebAuthnContext(req, publicUrl) {
 
 function validateUsername(value) {
   const username = String(value || '').trim();
-  if (username.length < 2 || username.length > 64) {
-    return { error: 'Username must be between 2 and 64 characters' };
+  if (username.length < 2 || username.length > 128) {
+    return { error: 'Username must be between 2 and 128 characters' };
   }
-  if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
-    return { error: 'Username may only contain letters, numbers, dots, underscores, and hyphens' };
+  if (!/^[a-zA-Z0-9._@+-]+$/.test(username)) {
+    return { error: 'Username may only contain letters, numbers, dots, underscores, hyphens, plus, or @' };
   }
   return { value: username };
 }
@@ -263,6 +264,7 @@ function isUniqueConstraintError(err) {
 
 export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
   const db = createAuthDb({ dbPath, repoRoot });
+  const telemetry = createTelemetryService(db.sqlite);
   const resolvedPublicUrl = (
     publicUrl !== undefined ? String(publicUrl || '') : String(process.env.PUBLIC_URL || '')
   ).replace(/\/$/, '');
@@ -364,6 +366,7 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
       if (!roleOk || !scopeOk) {
         sendJson(res, 403, {
           error: 'FORBIDDEN',
+          message: 'Insufficient role or token scope for this operation',
           requiredRole: minRole,
           requiredScope: scope
         });
@@ -420,12 +423,15 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
     const pathname = urlObj.pathname;
     const method = (req.method || 'GET').toUpperCase();
 
-    if (!pathname.startsWith('/api/auth/') && !pathname.startsWith('/api/admin/')) {
+    const isAuthOrAdmin = pathname.startsWith('/api/auth/') || pathname.startsWith('/api/admin/');
+    const isTelemetryRoute = pathname === '/api/events' || pathname === '/api/notifications/feed';
+    if (!isAuthOrAdmin && !isTelemetryRoute) {
       return false;
     }
 
     res.setHeader('Cache-Control', 'no-store');
     const ip = getClientIp(req);
+    const reqStartMs = Date.now();
 
     function requireSessionAuth() {
       const auth = requireAuth(req, res, { minRole: 'viewer', allowWhenLoginDisabled: false, sendJson });
@@ -505,6 +511,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           detail: 'Initial administrator account created',
           ip
         });
+        telemetry.emitStudioEvent({
+          eventType: 'auth_login',
+          category: 'auth',
+          severity: 'info',
+          title: 'Initial Admin Setup',
+          message: `Administrator account ${user.username} created and signed in`,
+          actorUserId: user.id,
+          actorUsername: user.username,
+          method,
+          path: pathname,
+          statusCode: 201,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body,
+          responsePayload: { ok: true, user },
+          ip
+        });
         sendJson(res, 201, { ok: true, user });
         return true;
       }
@@ -529,6 +551,21 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
             detail: 'Unknown identifier',
             ip
           });
+          telemetry.emitStudioEvent({
+            eventType: 'auth_failed',
+            category: 'auth',
+            severity: 'warning',
+            title: 'Failed Login Attempt',
+            message: `Unknown account identifier "${identifier}" from ${ip}`,
+            actorUsername: identifier,
+            method,
+            path: pathname,
+            statusCode: 401,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: body,
+            responsePayload: { error: 'INVALID_CREDENTIALS' },
+            ip
+          });
           sendJson(res, 401, { error: 'INVALID_CREDENTIALS', message: 'Invalid username, email, or password' });
           return true;
         }
@@ -543,6 +580,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
             detail: 'Invalid password',
             ip
           });
+          telemetry.emitStudioEvent({
+            eventType: 'auth_failed',
+            category: 'auth',
+            severity: 'warning',
+            title: 'Failed Login Attempt',
+            message: `Invalid password for ${userRow.username} from ${ip}`,
+            actorUserId: userRow.id,
+            actorUsername: userRow.username,
+            method,
+            path: pathname,
+            statusCode: 401,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: body,
+            responsePayload: { error: 'INVALID_CREDENTIALS' },
+            ip
+          });
           sendJson(res, 401, { error: 'INVALID_CREDENTIALS', message: 'Invalid username, email, or password' });
           return true;
         }
@@ -554,6 +607,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
             action: 'auth.login_blocked',
             target: userRow.id,
             detail: 'Account disabled',
+            ip
+          });
+          telemetry.emitStudioEvent({
+            eventType: 'auth_failed',
+            category: 'auth',
+            severity: 'warning',
+            title: 'Blocked Login Attempt',
+            message: `Disabled account ${userRow.username} attempted login from ${ip}`,
+            actorUserId: userRow.id,
+            actorUsername: userRow.username,
+            method,
+            path: pathname,
+            statusCode: 403,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: body,
+            responsePayload: { error: 'ACCOUNT_DISABLED' },
             ip
           });
           sendJson(res, 403, { error: 'ACCOUNT_DISABLED', message: 'This account has been disabled' });
@@ -579,6 +648,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           action: 'auth.login',
           target: user.id,
           detail: 'Password login succeeded',
+          ip
+        });
+        telemetry.emitStudioEvent({
+          eventType: 'auth_login',
+          category: 'auth',
+          severity: 'info',
+          title: 'User Sign-In',
+          message: `${user.username} signed in with password from ${ip}`,
+          actorUserId: user.id,
+          actorUsername: user.username,
+          method,
+          path: pathname,
+          statusCode: 200,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body,
+          responsePayload: { ok: true, user },
           ip
         });
         sendJson(res, 200, { ok: true, user });
@@ -639,6 +724,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
             detail: `Invalid MFA code (attempt ${pending.attempts}/${MAX_MFA_ATTEMPTS})`,
             ip
           });
+          telemetry.emitStudioEvent({
+            eventType: 'auth_failed',
+            category: 'auth',
+            severity: 'warning',
+            title: 'Failed MFA Attempt',
+            message: `Invalid MFA code for ${userRow.username} (attempt ${pending.attempts}/${MAX_MFA_ATTEMPTS})`,
+            actorUserId: userRow.id,
+            actorUsername: userRow.username,
+            method,
+            path: pathname,
+            statusCode: 401,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: { mfaToken: '[REDACTED]', code: '[REDACTED]' },
+            responsePayload: { error: 'INVALID_MFA_CODE' },
+            ip
+          });
           sendJson(res, 401, { error: 'INVALID_MFA_CODE', message: 'Invalid authenticator or recovery code' });
           return true;
         }
@@ -653,6 +754,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           detail: usedRecoveryCode
             ? `Recovery code consumed (${recoveryCodesRemaining} remaining)`
             : 'TOTP verification succeeded',
+          ip
+        });
+        telemetry.emitStudioEvent({
+          eventType: 'auth_login',
+          category: 'auth',
+          severity: 'info',
+          title: usedRecoveryCode ? 'User Sign-In (Recovery Code)' : 'User Sign-In (MFA)',
+          message: `${user.username} completed MFA sign-in from ${ip}`,
+          actorUserId: user.id,
+          actorUsername: user.username,
+          method,
+          path: pathname,
+          statusCode: 200,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: { mfaToken: '[REDACTED]', code: '[REDACTED]' },
+          responsePayload: { ok: true, user, usedRecoveryCode, recoveryCodesRemaining },
           ip
         });
         sendJson(res, 200, {
@@ -719,6 +836,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           action: 'auth.register',
           target: user.id,
           detail: `Self-registered with role ${assignedRole}`,
+          ip
+        });
+        telemetry.emitStudioEvent({
+          eventType: 'user_changed',
+          category: 'auth',
+          severity: 'info',
+          title: 'User Self-Registered',
+          message: `${user.username} self-registered with role ${assignedRole}`,
+          actorUserId: user.id,
+          actorUsername: user.username,
+          method,
+          path: pathname,
+          statusCode: 201,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body,
+          responsePayload: { ok: true, user },
           ip
         });
         sendJson(res, 201, { ok: true, user });
@@ -1166,11 +1299,43 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
             detail: err.message || 'Verification failed',
             ip
           });
+          telemetry.emitStudioEvent({
+            eventType: 'auth_failed',
+            category: 'auth',
+            severity: 'warning',
+            title: 'Failed Passkey Sign-In',
+            message: `Passkey assertion failed for ${userRow.username}: ${err.message || 'Verification failed'}`,
+            actorUserId: userRow.id,
+            actorUsername: userRow.username,
+            method,
+            path: pathname,
+            statusCode: 401,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: { challengeId },
+            responsePayload: { error: 'PASSKEY_AUTH_FAILED' },
+            ip
+          });
           sendJson(res, 401, { error: 'PASSKEY_AUTH_FAILED', message: err.message || 'Passkey authentication failed' });
           return true;
         }
 
         if (!verification.verified) {
+          telemetry.emitStudioEvent({
+            eventType: 'auth_failed',
+            category: 'auth',
+            severity: 'warning',
+            title: 'Failed Passkey Sign-In',
+            message: `Passkey assertion unverified for ${userRow.username}`,
+            actorUserId: userRow.id,
+            actorUsername: userRow.username,
+            method,
+            path: pathname,
+            statusCode: 401,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: { challengeId },
+            responsePayload: { error: 'PASSKEY_AUTH_FAILED' },
+            ip
+          });
           sendJson(res, 401, { error: 'PASSKEY_AUTH_FAILED', message: 'Passkey assertion could not be verified' });
           return true;
         }
@@ -1188,6 +1353,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           action: 'auth.login_passkey',
           target: passkeyRow.id,
           detail: passkeyRow.device_name,
+          ip
+        });
+        telemetry.emitStudioEvent({
+          eventType: 'auth_login',
+          category: 'auth',
+          severity: 'info',
+          title: 'User Sign-In (Passkey)',
+          message: `${user.username} signed in with passkey "${passkeyRow.device_name}"`,
+          actorUserId: user.id,
+          actorUsername: user.username,
+          method,
+          path: pathname,
+          statusCode: 200,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: { challengeId },
+          responsePayload: { ok: true, user },
           ip
         });
         sendJson(res, 200, { ok: true, user });
@@ -1270,6 +1451,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           detail: `${name} [${requestedScopes.join(', ')}]`,
           ip
         });
+        telemetry.emitStudioEvent({
+          eventType: 'token_created',
+          category: 'auth',
+          severity: 'info',
+          title: 'API / MCP Token Created',
+          message: `${auth.user.username} minted PAT "${name}" [${requestedScopes.join(', ')}]`,
+          actorUserId: auth.user.id,
+          actorUsername: auth.user.username,
+          method,
+          path: pathname,
+          statusCode: 201,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body,
+          responsePayload: { ok: true, tokenId: created.token.id, name: created.token.name, scopes: requestedScopes },
+          ip
+        });
         sendJson(res, 201, { ok: true, token: created.token, rawToken: created.rawToken });
         return true;
       }
@@ -1291,6 +1488,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           actorUsername: auth.user.username,
           action: 'auth.token_revoked',
           target: tokenId,
+          ip
+        });
+        telemetry.emitStudioEvent({
+          eventType: 'token_created',
+          category: 'auth',
+          severity: 'info',
+          title: 'API / MCP Token Revoked',
+          message: `${auth.user.username} revoked PAT ${tokenId}`,
+          actorUserId: auth.user.id,
+          actorUsername: auth.user.username,
+          method,
+          path: pathname,
+          statusCode: 200,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: { tokenId },
+          responsePayload: { ok: true },
           ip
         });
         sendJson(res, 200, { ok: true });
@@ -1373,6 +1586,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           action: 'admin.user_created',
           target: user.id,
           detail: `${user.username} (${user.role})`,
+          ip
+        });
+        telemetry.emitStudioEvent({
+          eventType: 'user_changed',
+          category: 'admin',
+          severity: 'info',
+          title: 'User Account Created',
+          message: `${auth.user.username} created user ${user.username} (${user.role})`,
+          actorUserId: auth.user.id,
+          actorUsername: auth.user.username,
+          method,
+          path: pathname,
+          statusCode: 201,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body,
+          responsePayload: { ok: true, user },
           ip
         });
         sendJson(res, 201, { ok: true, user });
@@ -1465,6 +1694,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
             }),
             ip
           });
+          telemetry.emitStudioEvent({
+            eventType: 'user_changed',
+            category: 'admin',
+            severity: 'info',
+            title: 'User Account Updated',
+            message: `${auth.user.username} updated user ${updated.username}`,
+            actorUserId: auth.user.id,
+            actorUsername: auth.user.username,
+            method,
+            path: pathname,
+            statusCode: 200,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: body,
+            responsePayload: { ok: true, user: updated },
+            ip
+          });
           sendJson(res, 200, { ok: true, user: updated });
           return true;
         }
@@ -1489,6 +1734,22 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
             action: 'admin.user_deleted',
             target: targetId,
             detail: target.username,
+            ip
+          });
+          telemetry.emitStudioEvent({
+            eventType: 'user_changed',
+            category: 'admin',
+            severity: 'info',
+            title: 'User Account Deleted',
+            message: `${auth.user.username} deleted user ${target.username}`,
+            actorUserId: auth.user.id,
+            actorUsername: auth.user.username,
+            method,
+            path: pathname,
+            statusCode: 200,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: { targetId, username: target.username },
+            responsePayload: { ok: true },
             ip
           });
           sendJson(res, 200, { ok: true });
@@ -1570,11 +1831,27 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           detail: JSON.stringify(patch),
           ip
         });
+        telemetry.emitStudioEvent({
+          eventType: 'user_changed',
+          category: 'admin',
+          severity: 'info',
+          title: 'Studio Settings Updated',
+          message: `${auth.user.username} updated studio settings (${Object.keys(patch).join(', ') || 'no changes'})`,
+          actorUserId: auth.user.id,
+          actorUsername: auth.user.username,
+          method,
+          path: pathname,
+          statusCode: 200,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body,
+          responsePayload: { ok: true, settings },
+          ip
+        });
         sendJson(res, 200, { ok: true, settings });
         return true;
       }
 
-      // GET /api/admin/audit (admin)
+      // GET /api/admin/audit (admin - legacy compact audit log)
       if (method === 'GET' && pathname === '/api/admin/audit') {
         const auth = requireAuth(req, res, {
           minRole: 'admin',
@@ -1588,6 +1865,271 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
         const entries = db.listAuditLog(limitParam ? Number(limitParam) : 100);
         sendJson(res, 200, { entries });
         return true;
+      }
+
+      // =========================================================================
+      // TELEMETRY AUDIT LOG, STUDIO EVENTS & NOTIFICATION PROFILES
+      // =========================================================================
+
+      // GET /api/admin/audit-events (admin)
+      if (method === 'GET' && pathname === '/api/admin/audit-events') {
+        const auth = requireAuth(req, res, {
+          minRole: 'admin',
+          scope: 'admin:users',
+          allowWhenLoginDisabled: false,
+          sendJson
+        });
+        if (!auth) return true;
+
+        const category = urlObj.searchParams.get('category') || undefined;
+        const severity = urlObj.searchParams.get('severity') || undefined;
+        const eventType = urlObj.searchParams.get('eventType') || undefined;
+        const q = urlObj.searchParams.get('q') || undefined;
+        const limitParam = urlObj.searchParams.get('limit');
+        const limit = limitParam ? Number(limitParam) : 100;
+
+        const events = telemetry.listAuditEvents({ category, severity, eventType, q, limit });
+        const stats = telemetry.getAuditStats();
+        sendJson(res, 200, { events, stats });
+        return true;
+      }
+
+      // POST /api/events (authenticated viewer+)
+      if (method === 'POST' && pathname === '/api/events') {
+        const auth = requireAuth(req, res, {
+          minRole: 'viewer',
+          scope: 'studio:read',
+          allowWhenLoginDisabled: true,
+          sendJson
+        });
+        if (!auth) return true;
+
+        const body = await readJsonBody(req);
+        const eventType = String(body.eventType || '').trim();
+        if (!eventType || eventType.length > 80 || !/^[a-zA-Z0-9._-]+$/.test(eventType)) {
+          sendJson(res, 400, {
+            error: 'INVALID_INPUT',
+            message: 'eventType is required and may only contain letters, numbers, dots, underscores, or hyphens'
+          });
+          return true;
+        }
+
+        const category = String(body.category || 'studio').trim().slice(0, 40) || 'studio';
+        const severity = String(body.severity || 'info').trim().toLowerCase();
+        if (!VALID_SEVERITIES.includes(severity)) {
+          sendJson(res, 400, {
+            error: 'INVALID_INPUT',
+            message: `Invalid severity. Must be one of: ${VALID_SEVERITIES.join(', ')}`
+          });
+          return true;
+        }
+
+        const title = body.title !== undefined ? String(body.title).trim().slice(0, 200) : '';
+        const message = body.message !== undefined ? String(body.message).trim().slice(0, 1500) : '';
+
+        const emitted = telemetry.emitStudioEvent({
+          eventType,
+          category,
+          severity,
+          title,
+          message,
+          actorUserId: auth.user?.id || null,
+          actorUsername: auth.user?.username || 'anonymous',
+          method,
+          path: pathname,
+          statusCode: 201,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body.requestPayload !== undefined ? body.requestPayload : body,
+          responsePayload: body.responsePayload !== undefined ? body.responsePayload : { ok: true, eventType },
+          ip
+        });
+
+        sendJson(res, 201, { ok: true, id: emitted.id });
+        return true;
+      }
+
+      // GET /api/notifications/feed (authenticated viewer+)
+      if (method === 'GET' && pathname === '/api/notifications/feed') {
+        const auth = requireAuth(req, res, {
+          minRole: 'viewer',
+          scope: 'studio:read',
+          allowWhenLoginDisabled: true,
+          sendJson
+        });
+        if (!auth) return true;
+
+        const limitParam = urlObj.searchParams.get('limit');
+        const since = urlObj.searchParams.get('since') || '';
+        const items = telemetry.listNotificationDeliveries(limitParam ? Number(limitParam) : 50);
+        const unreadCount = since ? items.filter((item) => item.createdAt > since).length : items.length;
+        sendJson(res, 200, { items, unreadCount });
+        return true;
+      }
+
+      // GET /api/admin/notifications (admin)
+      if (method === 'GET' && pathname === '/api/admin/notifications') {
+        const auth = requireAuth(req, res, {
+          minRole: 'admin',
+          scope: 'admin:users',
+          allowWhenLoginDisabled: false,
+          sendJson
+        });
+        if (!auth) return true;
+
+        const limitParam = urlObj.searchParams.get('limit');
+        const profiles = telemetry.listNotificationProfiles();
+        const deliveries = telemetry.listNotificationDeliveries(limitParam ? Number(limitParam) : 100);
+        sendJson(res, 200, {
+          profiles,
+          deliveries,
+          availableEvents: AVAILABLE_NOTIFICATION_EVENTS
+        });
+        return true;
+      }
+
+      // POST /api/admin/notifications (admin)
+      if (method === 'POST' && pathname === '/api/admin/notifications') {
+        const auth = requireAuth(req, res, {
+          minRole: 'admin',
+          scope: 'admin:users',
+          allowWhenLoginDisabled: false,
+          sendJson
+        });
+        if (!auth) return true;
+
+        const body = await readJsonBody(req);
+        const profile = telemetry.createNotificationProfile(body);
+        db.logAudit({
+          actorUserId: auth.user.id,
+          actorUsername: auth.user.username,
+          action: 'admin.notification_profile_created',
+          target: profile.id,
+          detail: `${profile.name} (${profile.channel})`,
+          ip
+        });
+        telemetry.emitStudioEvent({
+          eventType: 'user_changed',
+          category: 'admin',
+          severity: 'info',
+          title: 'Notification Profile Created',
+          message: `${auth.user.username} created ${profile.channel} profile "${profile.name}"`,
+          actorUserId: auth.user.id,
+          actorUsername: auth.user.username,
+          method,
+          path: pathname,
+          statusCode: 201,
+          durationMs: Date.now() - reqStartMs,
+          requestPayload: body,
+          responsePayload: { ok: true, profile },
+          ip
+        });
+        sendJson(res, 201, { ok: true, profile });
+        return true;
+      }
+
+      // POST /api/admin/notifications/:id/test (admin)
+      const notifTestMatch = pathname.match(/^\/api\/admin\/notifications\/([^/]+)\/test$/);
+      if (method === 'POST' && notifTestMatch) {
+        const auth = requireAuth(req, res, {
+          minRole: 'admin',
+          scope: 'admin:users',
+          allowWhenLoginDisabled: false,
+          sendJson
+        });
+        if (!auth) return true;
+
+        const profileId = decodeURIComponent(notifTestMatch[1]);
+        const delivery = await telemetry.testNotificationProfile(profileId, auth.user);
+        if (!delivery) {
+          sendJson(res, 404, { error: 'NOT_FOUND', message: 'Notification profile not found' });
+          return true;
+        }
+        sendJson(res, 200, { ok: true, delivery });
+        return true;
+      }
+
+      // PATCH /api/admin/notifications/:id & DELETE /api/admin/notifications/:id (admin)
+      const notifProfileMatch = pathname.match(/^\/api\/admin\/notifications\/([^/]+)$/);
+      if (notifProfileMatch && (method === 'PATCH' || method === 'DELETE')) {
+        const auth = requireAuth(req, res, {
+          minRole: 'admin',
+          scope: 'admin:users',
+          allowWhenLoginDisabled: false,
+          sendJson
+        });
+        if (!auth) return true;
+
+        const profileId = decodeURIComponent(notifProfileMatch[1]);
+
+        if (method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const profile = telemetry.updateNotificationProfile(profileId, body);
+          if (!profile) {
+            sendJson(res, 404, { error: 'NOT_FOUND', message: 'Notification profile not found' });
+            return true;
+          }
+          db.logAudit({
+            actorUserId: auth.user.id,
+            actorUsername: auth.user.username,
+            action: 'admin.notification_profile_updated',
+            target: profile.id,
+            detail: `${profile.name} (${profile.channel})`,
+            ip
+          });
+          telemetry.emitStudioEvent({
+            eventType: 'user_changed',
+            category: 'admin',
+            severity: 'info',
+            title: 'Notification Profile Updated',
+            message: `${auth.user.username} updated notification profile "${profile.name}"`,
+            actorUserId: auth.user.id,
+            actorUsername: auth.user.username,
+            method,
+            path: pathname,
+            statusCode: 200,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: body,
+            responsePayload: { ok: true, profile },
+            ip
+          });
+          sendJson(res, 200, { ok: true, profile });
+          return true;
+        }
+
+        if (method === 'DELETE') {
+          const existing = telemetry.getNotificationProfile(profileId);
+          const deleted = telemetry.deleteNotificationProfile(profileId);
+          if (!deleted) {
+            sendJson(res, 404, { error: 'NOT_FOUND', message: 'Notification profile not found' });
+            return true;
+          }
+          db.logAudit({
+            actorUserId: auth.user.id,
+            actorUsername: auth.user.username,
+            action: 'admin.notification_profile_deleted',
+            target: profileId,
+            detail: existing?.name || profileId,
+            ip
+          });
+          telemetry.emitStudioEvent({
+            eventType: 'user_changed',
+            category: 'admin',
+            severity: 'info',
+            title: 'Notification Profile Deleted',
+            message: `${auth.user.username} deleted notification profile "${existing?.name || profileId}"`,
+            actorUserId: auth.user.id,
+            actorUsername: auth.user.username,
+            method,
+            path: pathname,
+            statusCode: 200,
+            durationMs: Date.now() - reqStartMs,
+            requestPayload: { profileId },
+            responsePayload: { ok: true },
+            ip
+          });
+          sendJson(res, 200, { ok: true });
+          return true;
+        }
       }
 
       // Unmatched /api/auth/* or /api/admin/* route
@@ -1605,6 +2147,7 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
 
   return {
     db,
+    telemetry,
     authenticateRequest,
     handleAuthRequest,
     requireAuth,
