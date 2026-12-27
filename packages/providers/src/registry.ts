@@ -9,6 +9,7 @@ import { Tripo3DAdapter } from './adapters/tripo3d';
 import { MeshyAdapter } from './adapters/meshy';
 import { ElevenLabsAdapter } from './adapters/elevenlabs';
 import { HiggsfieldAdapter } from './adapters/higgsfield';
+import { GoogleGnmAdapter } from './adapters/googleGnm';
 import { CustomRestProviderAdapter } from './adapters/custom';
 
 export class ProviderRegistry {
@@ -60,7 +61,7 @@ export class ProviderRegistry {
       id: `${adapterId}-${Math.random().toString(36).slice(2, 7)}`,
       adapterId,
       displayName: displayNameOverride ?? adapter.meta.name,
-      enabled: adapterId === 'local_procedural',
+      enabled: adapterId === 'local_procedural' || adapterId === 'google_gnm',
       baseUrl: adapter.meta.defaultBaseUrl,
       settings,
       secrets: {},
@@ -74,6 +75,7 @@ export class ProviderRegistry {
 export function createDefaultProviderRegistry(): ProviderRegistry {
   return new ProviderRegistry([
     new LocalProceduralAdapter(),
+    new GoogleGnmAdapter(),
     new Tripo3DAdapter(),
     new MeshyAdapter(),
     new ElevenLabsAdapter(),
@@ -85,6 +87,7 @@ export function createDefaultProviderRegistry(): ProviderRegistry {
 export function createInitialProviderConfigs(registry: ProviderRegistry): ProviderInstanceConfig[] {
   return [
     registry.createDefaultInstance('local_procedural', 'Local Procedural Engine'),
+    registry.createDefaultInstance('google_gnm', 'Google GNM (Body & Face · Apache 2.0)'),
     registry.createDefaultInstance('tripo3d', 'Tripo3D (REST v3)'),
     registry.createDefaultInstance('meshy', 'Meshy.ai (REST v2)'),
     registry.createDefaultInstance('elevenlabs', 'ElevenLabs.io (TTS & SFX)'),

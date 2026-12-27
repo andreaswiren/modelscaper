@@ -1,0 +1,23 @@
+{
+  "name": "@modelscaper/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ModelScaper MCP Server (stdio & HTTP JSON-RPC) with Multi-Agent Critique Loops, Token Ledger, and llms.txt",
+  "bin": {
+    "modelscaper-mcp": "./src/server.ts"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types src/server.ts",
+    "start:http": "node --experimental-strip-types src/server.ts --http --port 8787",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelscaper/assistant": "workspace:*",
+    "@modelscaper/schema": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.2"
+  }
+}

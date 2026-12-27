@@ -50,14 +50,14 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
       setServerStatus({ configured: false, baseUrl: 'https://openapi.tripo3d.ai/v3', balance: null });
     }
     try {
-      const mRes = await fetch('/api/providers/tripo3d/asset/tripo-human-meta.json');
+      const mRes = await fetch('/local-assets/tripo-human-meta.json');
       if (mRes.ok) {
         const meta = (await mRes.json()) as CachedTripoMeta;
         if (meta.riggedGlbUrl || meta.meshGlbUrl) {
           setCachedHuman({
             ...meta,
-            riggedGlbUrl: meta.riggedGlbUrl ? '/api/providers/tripo3d/asset/tripo-human-rigged.glb' : null,
-            meshGlbUrl: meta.meshGlbUrl ? '/api/providers/tripo3d/asset/tripo-human-mesh.glb' : null
+            riggedGlbUrl: meta.riggedGlbUrl ? '/local-assets/tripo-human-rigged.glb' : null,
+            meshGlbUrl: meta.meshGlbUrl ? '/local-assets/tripo-human-mesh.glb' : null
           });
         }
       }

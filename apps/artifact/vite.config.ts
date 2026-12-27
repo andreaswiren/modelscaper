@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const execFileAsync = promisify(execFile);
 
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -26,21 +30,174 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-function tripoProxyPlugin(): Plugin {
+function serveGeneratedFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  generatedDir: string,
+  rawName: string
+): void {
+  const safeName = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '');
+  const filePath = path.join(generatedDir, safeName);
+  if (!safeName || !fs.existsSync(filePath)) {
+    sendJson(res, 404, { error: 'Generated asset not found' });
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  res.statusCode = 200;
+  res.setHeader(
+    'Content-Type',
+    safeName.endsWith('.json') ? 'application/json' : 'application/octet-stream'
+  );
+  res.setHeader('Content-Length', String(stat.size));
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(fs.readFileSync(filePath));
+}
+
+function modelscaperServerPlugin(): Plugin {
+  const repoRoot = path.resolve(__dirname, '../..');
   const generatedDir = path.resolve(__dirname, 'public/generated');
+  const gnmPython = path.join(repoRoot, '.venv-gnm/bin/python');
+  const gnmScript = path.join(repoRoot, 'workers/gnm/gnm_service.py');
 
   return {
-    name: 'modelscaper-tripo3d-proxy',
+    name: 'modelscaper-server-proxy',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (!req.url?.startsWith('/api/providers/tripo3d')) {
+        if (!req.url) return next();
+        const urlObj = new URL(req.url, 'http://localhost:5173');
+        const pathname = urlObj.pathname;
+
+        // 1. Neutral local generated GLB / JSON asset server (supports GET & HEAD)
+        if (pathname.startsWith('/local-assets/') && (req.method === 'GET' || req.method === 'HEAD')) {
+          serveGeneratedFile(req, res, generatedDir, pathname.slice('/local-assets/'.length));
+          return;
+        }
+
+        // 2. Google GNM local parametric generator proxy (Apache 2.0, CPU NumPy)
+        if (pathname.startsWith('/api/providers/gnm')) {
+          const subPath = pathname.replace('/api/providers/gnm', '');
+          try {
+            if (req.method === 'GET' && subPath === '/status') {
+              const bodyCached = fs.existsSync(path.join(generatedDir, 'gnm-body-v4.glb'));
+              const headCached = fs.existsSync(path.join(generatedDir, 'gnm-head-v4.glb'));
+              const available = fs.existsSync(gnmPython) && fs.existsSync(gnmScript);
+              let meta: unknown = null;
+              const metaPath = path.join(generatedDir, 'gnm-meta.json');
+              if (fs.existsSync(metaPath)) {
+                try {
+                  meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+                } catch {
+                  meta = null;
+                }
+              }
+              return sendJson(res, 200, { available, bodyCached, headCached, meta });
+            }
+
+            if ((req.method === 'GET' || req.method === 'HEAD') && subPath.startsWith('/asset/')) {
+              serveGeneratedFile(req, res, generatedDir, subPath.slice('/asset/'.length));
+              return;
+            }
+
+            if (req.method === 'POST' && subPath === '/generate') {
+              if (!fs.existsSync(gnmPython) || !fs.existsSync(gnmScript)) {
+                return sendJson(res, 503, { error: 'Local Google GNM Python environment is not installed.' });
+              }
+              const body = await readJsonBody(req);
+              const variant = body.variant === 'head' ? 'head' : 'body';
+              const seed = Math.max(0, Math.min(999999, Math.round(Number(body.seed ?? 42))));
+              const heightScale = Math.max(0.7, Math.min(1.35, Number(body.heightScale ?? 1.0)));
+              const validExpressions = new Set(['neutral', 'happy', 'sad', 'angry', 'surprised', 'jawOpen', 'blink']);
+              const expression = validExpressions.has(String(body.expression ?? 'neutral'))
+                ? String(body.expression)
+                : 'neutral';
+
+              fs.mkdirSync(generatedDir, { recursive: true });
+              const outName = `gnm-${variant}-s${seed}-${expression}.glb`;
+              const outPath = path.join(generatedDir, outName);
+
+              const t0 = Date.now();
+              const { stdout } = await execFileAsync(
+                gnmPython,
+                [
+                  gnmScript,
+                  '--variant',
+                  variant,
+                  '--seed',
+                  String(seed),
+                  '--heightScale',
+                  heightScale.toFixed(3),
+                  '--expression',
+                  expression,
+                  '--out',
+                  outPath
+                ],
+                { cwd: repoRoot, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 }
+              );
+              const elapsedMs = Date.now() - t0;
+              let parsed: Record<string, unknown> = {};
+              try {
+                parsed = JSON.parse(stdout.trim()) as Record<string, unknown>;
+              } catch {
+                parsed = {};
+              }
+              return sendJson(res, 200, {
+                ...parsed,
+                variant,
+                seed,
+                heightScale,
+                expression,
+                elapsedMs,
+                glbUrl: `/local-assets/${outName}`
+              });
+            }
+
+            return sendJson(res, 404, { error: 'Unknown GNM route' });
+          } catch (err) {
+            return sendJson(res, 500, { error: (err as Error).message });
+          }
+        }
+
+        // 3. Server-side CORS proxy for LLM AI Providers (Anthropic, OpenAI, GitHub Copilot, OpenRouter)
+        if (pathname === '/api/ai/chat' && req.method === 'POST') {
+          try {
+            const body = await readJsonBody(req);
+            const targetUrl = String(body.url || '');
+            if (!targetUrl.startsWith('https://')) {
+              return sendJson(res, 400, { error: 'Only https:// LLM endpoints are permitted.' });
+            }
+            const headers = (body.headers && typeof body.headers === 'object'
+              ? body.headers
+              : {}) as Record<string, string>;
+            const upstream = await fetch(targetUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...headers
+              },
+              body: JSON.stringify(body.payload ?? {})
+            });
+            const text = await upstream.text();
+            res.statusCode = upstream.status;
+            res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+            res.end(text);
+            return;
+          } catch (err) {
+            return sendJson(res, 502, { error: `AI proxy error: ${(err as Error).message}` });
+          }
+        }
+
+        // 4. Tripo3D v3 Proxy
+        if (!pathname.startsWith('/api/providers/tripo3d')) {
           return next();
         }
 
         const apiKey = process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '';
         const baseUrl = (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
-        const urlObj = new URL(req.url, 'http://localhost:5173');
-        const subPath = urlObj.pathname.replace('/api/providers/tripo3d', '');
+        const subPath = pathname.replace('/api/providers/tripo3d', '');
 
         try {
           if (req.method === 'GET' && subPath === '/status') {
@@ -61,18 +218,8 @@ function tripoProxyPlugin(): Plugin {
             return sendJson(res, 200, { configured: true, baseUrl, balance });
           }
 
-          if (req.method === 'GET' && subPath.startsWith('/asset/')) {
-            const safeName = path.basename(subPath.slice('/asset/'.length)).replace(/[^a-zA-Z0-9._-]/g, '');
-            const filePath = path.join(generatedDir, safeName);
-            if (!safeName || !fs.existsSync(filePath)) {
-              return sendJson(res, 404, { error: 'Generated asset not found' });
-            }
-            const buf = fs.readFileSync(filePath);
-            res.statusCode = 200;
-            res.setHeader('Content-Type', safeName.endsWith('.json') ? 'application/json' : 'application/octet-stream');
-            res.setHeader('Content-Length', String(buf.length));
-            res.setHeader('Cache-Control', 'no-store');
-            res.end(buf);
+          if ((req.method === 'GET' || req.method === 'HEAD') && subPath.startsWith('/asset/')) {
+            serveGeneratedFile(req, res, generatedDir, subPath.slice('/asset/'.length));
             return;
           }
 
@@ -175,7 +322,7 @@ function tripoProxyPlugin(): Plugin {
                 }
               }
               if (fs.existsSync(outFile)) {
-                localGlbUrl = `/api/providers/tripo3d/asset/${taskId}.glb`;
+                localGlbUrl = `/local-assets/${taskId}.glb`;
               }
             }
 
@@ -183,21 +330,6 @@ function tripoProxyPlugin(): Plugin {
               ...json,
               localGlbUrl
             });
-          }
-
-          if (req.method === 'GET' && subPath.startsWith('/asset/')) {
-            const safeName = path.basename(subPath.slice('/asset/'.length)).replace(/[^a-zA-Z0-9._-]/g, '');
-            const filePath = path.join(generatedDir, safeName);
-            if (!safeName || !fs.existsSync(filePath)) {
-              return sendJson(res, 404, { error: 'Generated asset not found' });
-            }
-            const buf = fs.readFileSync(filePath);
-            res.statusCode = 200;
-            res.setHeader('Content-Type', safeName.endsWith('.json') ? 'application/json' : 'application/octet-stream');
-            res.setHeader('Content-Length', String(buf.length));
-            res.setHeader('Cache-Control', 'no-store');
-            res.end(buf);
-            return;
           }
 
           return sendJson(res, 404, { error: 'Unknown Tripo3D proxy route' });
@@ -210,7 +342,7 @@ function tripoProxyPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tripoProxyPlugin()],
+  plugins: [react(), modelscaperServerPlugin()],
   server: {
     port: 5173,
     host: '0.0.0.0',

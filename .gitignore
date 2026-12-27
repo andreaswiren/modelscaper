@@ -9,6 +9,7 @@ build
 .env.local
 .env.*.local
 vendor
+.venv-gnm
 coverage
 .DS_Store
 apps/artifact/public/generated/

@@ -43,14 +43,28 @@ export type RigFamily = z.infer<typeof RigFamilySchema>;
 export const AssetCategorySchema = z.enum([
   'character_humanoid',
   'character_quadruped',
+  'creature_bird',
+  'creature_dragon',
+  'creature_spider',
+  'creature_fish',
+  'creature_horse',
+  'creature_robot',
   'weapon',
   'door',
   'house',
+  'building',
   'wall',
   'stone',
+  'cave',
   'cart',
+  'vehicle',
   'tree',
+  'bush',
   'grass_field',
+  'cloud',
+  'planet',
+  'furniture',
+  'chest',
   'dungeon'
 ]);
 export type AssetCategory = z.infer<typeof AssetCategorySchema>;

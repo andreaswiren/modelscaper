@@ -757,6 +757,10 @@ textarea:focus-visible {
   display: inline-flex;
 }
 
+.ms-hud-top.multiview {
+  right: calc(34% + 10px);
+}
+
 /* ================= UNIFIED RESPONSIVE MOBILE MODE (<= 860px) ================= */
 @media (max-width: 860px) {
   .ms-desktop-only {
@@ -767,6 +771,17 @@ textarea:focus-visible {
     padding: 0 8px;
     padding-top: env(safe-area-inset-top, 0px);
     height: calc(46px + env(safe-area-inset-top, 0px));
+    gap: 4px;
+  }
+
+  .ms-brand {
+    font-size: 13px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .ms-topbar-actions {
+    gap: 4px;
   }
 
   .ms-rail,
@@ -792,6 +807,10 @@ textarea:focus-visible {
 
   .ms-hud-top {
     right: 60px;
+  }
+
+  .ms-hud-top.multiview {
+    right: calc(34% + 8px);
   }
 
   /* Same Inspector seamlessly becomes a 3-Detent Mobile Bottom Sheet! */

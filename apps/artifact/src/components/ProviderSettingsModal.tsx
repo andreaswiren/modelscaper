@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Bot,
   CheckCircle2,
   Code2,
   Coins,
@@ -20,15 +21,27 @@ import {
   type ProviderInstanceConfig,
   type ProviderRegistry
 } from '@modelscaper/providers';
+import {
+  type LlmProviderKeyConfig,
+  type ThresholdPolicy,
+  type TokenUsageLedger
+} from '@modelscaper/assistant';
+import { AiProvidersSettingsTab } from './AiProvidersSettingsTab';
 
 interface ProviderSettingsModalProps {
   open: boolean;
   onClose: () => void;
+  initialSection?: 'providers' | 'ai_llms' | 'add' | 'budgets' | 'sdk';
   registry: ProviderRegistry;
   providers: ProviderInstanceConfig[];
   onChangeProviders: (next: ProviderInstanceConfig[]) => void;
   budgetPolicy: BudgetPolicy;
   onChangeBudgetPolicy: (next: BudgetPolicy) => void;
+  llmProviders?: LlmProviderKeyConfig[];
+  onChangeLlmProviders?: (next: LlmProviderKeyConfig[]) => void;
+  thresholdPolicy?: ThresholdPolicy;
+  onChangeThresholdPolicy?: (next: ThresholdPolicy) => void;
+  tokenLedger?: TokenUsageLedger;
 }
 
 const QUICK_CUSTOM_TEMPLATES = [
@@ -96,13 +109,28 @@ const ALL_CAPABILITIES: ProviderCapability[] = [
 export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
   open,
   onClose,
+  initialSection,
   registry,
   providers,
   onChangeProviders,
   budgetPolicy,
-  onChangeBudgetPolicy
+  onChangeBudgetPolicy,
+  llmProviders,
+  onChangeLlmProviders,
+  thresholdPolicy,
+  onChangeThresholdPolicy,
+  tokenLedger
 }) => {
-  const [section, setSection] = useState<'providers' | 'add' | 'budgets' | 'sdk'>('providers');
+  const [section, setSection] = useState<'providers' | 'ai_llms' | 'add' | 'budgets' | 'sdk'>(
+    initialSection ?? 'providers'
+  );
+
+  useEffect(() => {
+    if (open && initialSection) {
+      setSection(initialSection);
+    }
+  }, [open, initialSection]);
+
   const [selectedId, setSelectedId] = useState<string>(providers[0]?.id ?? '');
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
   const [testResults, setTestResults] = useState<Record<string, ProviderConnectionTestResult>>({});
@@ -217,13 +245,18 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
 
         <div className="ms-tabs" style={{ padding: '8px 18px' }}>
           <button className={`ms-tab ${section === 'providers' ? 'active' : ''}`} onClick={() => setSection('providers')}>
-            <Plug size={13} /> Configured Providers ({providers.length})
+            <Plug size={13} /> 3D &amp; Audio Providers ({providers.length})
           </button>
+          {llmProviders && onChangeLlmProviders && thresholdPolicy && onChangeThresholdPolicy && (
+            <button className={`ms-tab ${section === 'ai_llms' ? 'active' : ''}`} onClick={() => setSection('ai_llms')}>
+              <Bot size={13} /> AI LLMs &amp; Token Ledger ({llmProviders.length})
+            </button>
+          )}
           <button className={`ms-tab ${section === 'add' ? 'active' : ''}`} onClick={() => setSection('add')}>
             <Plus size={13} /> Add External Provider
           </button>
           <button className={`ms-tab ${section === 'budgets' ? 'active' : ''}`} onClick={() => setSection('budgets')}>
-            <Coins size={13} /> Cost Comparison & Budgets
+            <Coins size={13} /> Cost Comparison &amp; Budgets
           </button>
           <button className={`ms-tab ${section === 'sdk' ? 'active' : ''}`} onClick={() => setSection('sdk')}>
             <Code2 size={13} /> Adapter Architecture
@@ -231,6 +264,16 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
         </div>
 
         <div className="ms-modal-body">
+          {section === 'ai_llms' && llmProviders && onChangeLlmProviders && thresholdPolicy && onChangeThresholdPolicy && (
+            <AiProvidersSettingsTab
+              providers={llmProviders}
+              onChangeProviders={onChangeLlmProviders}
+              thresholdPolicy={thresholdPolicy}
+              onChangeThresholdPolicy={onChangeThresholdPolicy}
+              ledger={tokenLedger}
+            />
+          )}
+
           {section === 'providers' && (
             <div className="ms-provider-grid">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

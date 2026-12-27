@@ -59,8 +59,13 @@ export const MCP_TOOL_CATALOG = [
   'get_job',
   'cancel_job',
   'inspect_asset',
-  'export_package'
+  'export_package',
+  'run_critique_workflow',
+  'get_token_usage',
+  'get_llms_guide'
 ] as const;
+
+export type McpToolName = (typeof MCP_TOOL_CATALOG)[number];
 
 /**
  * Deterministic studio command & tool runner using the exact same tool schema
@@ -234,3 +239,7 @@ export async function executeStudioCommand(
     reply: `Executed ${toolCalls.length} studio tool call(s) and saved a new version snapshot.`
   };
 }
+
+export * from './llmProviders';
+export * from './tokenLedger';
+export * from './critiqueLoop';

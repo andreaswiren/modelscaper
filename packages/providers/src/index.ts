@@ -6,4 +6,11 @@ export { Tripo3DAdapter } from './adapters/tripo3d';
 export { MeshyAdapter } from './adapters/meshy';
 export { ElevenLabsAdapter } from './adapters/elevenlabs';
 export { HiggsfieldAdapter } from './adapters/higgsfield';
+export {
+  GoogleGnmAdapter,
+  GNM_MORPH_TARGETS,
+  type GnmVariant,
+  type GnmMorphTargetName,
+  type GnmExpressionName
+} from './adapters/googleGnm';
 export { CustomRestProviderAdapter } from './adapters/custom';

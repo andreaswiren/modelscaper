@@ -174,3 +174,6 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+
+export * from './pixelConverter';
+

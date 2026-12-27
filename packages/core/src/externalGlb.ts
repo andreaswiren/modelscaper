@@ -10,9 +10,12 @@ export interface ExternalGlbCharacterHandle {
   mixer: THREE.AnimationMixer | null;
   clips: THREE.AnimationClip[];
   bones: Record<string, THREE.Object3D>;
+  morphTargetNames: string[];
+  isHeadOnly: boolean;
   anchors: GearAnchorSet;
   syncAnchorsToBones: () => void;
   applyProceduralMixamoPose: (clipId: string, timeSec: number) => void;
+  applyFacialExpression: (expression: string, blinkAmount: number, jawOpen: number) => void;
   rebuildGear: (spec: AssetSpec) => void;
   setWireframe: (enabled: boolean) => void;
 }
@@ -84,10 +87,18 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   root.name = `external_glb_${spec.id}`;
 
   const modelRoot = gltf.scene;
+  const morphMeshes: THREE.Mesh[] = [];
+  const morphNameSet = new Set<string>();
   modelRoot.traverse((node) => {
     if (node instanceof THREE.Mesh) {
       node.castShadow = true;
       node.receiveShadow = true;
+      if (node.morphTargetDictionary && node.morphTargetInfluences) {
+        morphMeshes.push(node);
+        for (const name of Object.keys(node.morphTargetDictionary)) {
+          morphNameSet.add(name);
+        }
+      }
     }
   });
 
@@ -99,10 +110,16 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   box.getSize(size);
   box.getCenter(center);
 
-  const targetH = spec.measurements.heightM || 1.75;
+  const isHeadOnly = /gnm[-_]head/i.test(url) || (size.y > 0.05 && size.y < 0.6 && morphMeshes.length > 0);
+  const targetH = isHeadOnly ? 0.64 : (spec.measurements.heightM || 1.75);
   const scaleFactor = size.y > 0.001 ? targetH / size.y : 1.0;
   modelRoot.scale.multiplyScalar(scaleFactor);
-  modelRoot.position.set(-center.x * scaleFactor, -box.min.y * scaleFactor, -center.z * scaleFactor);
+  if (isHeadOnly) {
+    // Frame GNM Head cleanly at eye level (~1.05m) on a subtle studio plinth
+    modelRoot.position.set(-center.x * scaleFactor, 0.72 - box.min.y * scaleFactor, -center.z * scaleFactor);
+  } else {
+    modelRoot.position.set(-center.x * scaleFactor, -box.min.y * scaleFactor, -center.z * scaleFactor);
+  }
   root.add(modelRoot);
   root.updateMatrixWorld(true);
 
@@ -270,11 +287,87 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       grp.parent?.remove(grp);
     }
     mountedGearGroups = [];
+    if (isHeadOnly) return;
     const built = attachFullGearLoadout(anchors, currentSpec.gear, currentSpec.style, s, true);
     mountedGearGroups = built.groups;
     syncAnchorsToBones();
   };
   rebuildGear(spec);
+
+  const applyFacialExpression = (expression: string, blinkAmount: number, jawOpen: number) => {
+    if (morphMeshes.length === 0) return;
+    const weights: Record<string, number> = {
+      happy: 0,
+      sad: 0,
+      angry: 0,
+      surprised: 0,
+      jawOpen: Math.max(0, Math.min(1, jawOpen)),
+      blink: Math.max(0, Math.min(1, blinkAmount))
+    };
+
+    switch (expression) {
+      case 'happy':
+        weights.happy = 0.92;
+        break;
+      case 'sad':
+        weights.sad = 0.9;
+        break;
+      case 'angry':
+        weights.angry = 0.92;
+        break;
+      case 'surprised':
+        weights.surprised = 0.95;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.45);
+        break;
+      case 'scared':
+        weights.surprised = 0.72;
+        weights.sad = 0.42;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.35);
+        break;
+      case 'disgusted':
+        weights.angry = 0.58;
+        weights.sad = 0.35;
+        break;
+      case 'confused':
+        weights.surprised = 0.35;
+        weights.angry = 0.3;
+        break;
+      case 'smirk':
+        weights.happy = 0.48;
+        break;
+      case 'pain':
+        weights.angry = 0.65;
+        weights.sad = 0.5;
+        weights.blink = Math.max(weights.blink, 0.65);
+        weights.jawOpen = Math.max(weights.jawOpen, 0.32);
+        break;
+      case 'asleep':
+        weights.blink = 1.0;
+        break;
+      case 'tired':
+        weights.blink = Math.max(weights.blink, 0.52);
+        weights.sad = 0.35;
+        break;
+      case 'talking':
+        weights.happy = 0.15;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.25);
+        break;
+      default:
+        break;
+    }
+
+    for (const mesh of morphMeshes) {
+      const dict = mesh.morphTargetDictionary;
+      const infl = mesh.morphTargetInfluences;
+      if (!dict || !infl) continue;
+      for (const [key, val] of Object.entries(weights)) {
+        const idx = dict[key];
+        if (idx !== undefined && idx < infl.length) {
+          infl[idx] = val;
+        }
+      }
+    }
+  };
 
   let mixer: THREE.AnimationMixer | null = null;
   if (gltf.animations && gltf.animations.length > 0) {
@@ -289,9 +382,12 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     mixer,
     clips: gltf.animations ?? [],
     bones,
+    morphTargetNames: Array.from(morphNameSet),
+    isHeadOnly,
     anchors,
     syncAnchorsToBones,
     applyProceduralMixamoPose,
+    applyFacialExpression,
     rebuildGear,
     setWireframe(enabled: boolean) {
       root.traverse((node) => {

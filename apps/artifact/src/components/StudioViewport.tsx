@@ -7,18 +7,36 @@ import {
   buildHumanoidCharacter,
   buildProceduralAsset,
   buildQuadrupedWolf,
+  buildSideScrollerLevel,
   buildStrideObstacleCourse,
+  buildUniversalCreature,
+  buildUniversalWorldProp,
+  createSideScrollerState,
   loadAndFitExternalGlb,
   measureSceneMetrics,
   PHASE1_THEMES,
+  resetSideScrollerState,
   solveTwoBoneIK,
+  stepSideScrollerPhysics,
+  type CreatureClipMode,
+  type CreatureRigHandle,
   type DungeonInteractiveRefs,
   type ExternalGlbCharacterHandle,
   type ObstacleCourseHandle,
   type ProceduralAssetHandle,
   type QuadrupedRigHandle,
-  type RiggedCharacterHandle
+  type RiggedCharacterHandle,
+  type SideScrollerLevelHandle,
+  type SideScrollerPlayerState,
+  type UniversalCreatureKind,
+  type UniversalPropKind,
+  type WorldPropHandle
 } from '@modelscaper/core';
+import {
+  convertObject3DToPixelSpriteSheet,
+  type PixelConversionResult,
+  type PixelConverterConfig
+} from '@modelscaper/export';
 import {
   evaluateHumanoidPose,
   evaluateQuadrupedPose,
@@ -33,6 +51,16 @@ export interface IkOverrides {
   leftHandTarget: [number, number, number];
 }
 
+export interface PlatformerHudState {
+  coins: number;
+  totalCoins: number;
+  enemiesDefeated: number;
+  totalEnemies: number;
+  score: number;
+  zoneLabel: string;
+  goalReached: boolean;
+}
+
 export interface ViewportOverlayState {
   wireframe: boolean;
   skeleton: boolean;
@@ -41,6 +69,7 @@ export interface ViewportOverlayState {
   multiView: boolean;
   playMode: boolean;
   obstacleCourseMode: 'off' | 'auto_run' | 'manual';
+  platformerMode: 'off' | 'auto_demo' | 'manual';
   showDungeonAroundChar: boolean;
   stressTestCount: number;
   eyeTarget: [number, number, number];
@@ -59,8 +88,9 @@ export interface StudioViewportHandle {
   getActiveBones: () => Record<string, THREE.Object3D> | undefined;
   captureThumbnail: (width?: number, height?: number) => string;
   captureEightDirectionSpriteSheet: (frameSize?: number) => { dataUrl: string; metadata: object } | null;
+  capturePixelSprites: (config: PixelConverterConfig) => PixelConversionResult | null;
   triggerImpact: (part: 'shoulder' | 'chest' | 'legs' | 'full_fall', force?: number) => void;
-  sendPlayInput: (action: 'jump' | 'slash' | 'interact' | 'crouch' | 'reset') => void;
+  sendPlayInput: (action: 'jump' | 'slash' | 'shoot' | 'interact' | 'crouch' | 'reset') => void;
   setPlayMoveKey: (key: string, pressed: boolean) => void;
   setCameraPreset: (preset: CameraPreset) => void;
 }
@@ -78,7 +108,29 @@ interface StudioViewportProps {
   onMetricsUpdate: (metrics: PerformanceMetrics) => void;
   onPlayInteract?: (msg: string) => void;
   onCourseZoneChange?: (zoneLabel: string) => void;
+  onPlatformerHudChange?: (hud: PlatformerHudState | null) => void;
+  onLoadError?: (msg: string) => void;
 }
+
+const CREATURE_CATEGORY_MAP: Partial<Record<AssetSpec['category'], UniversalCreatureKind>> = {
+  creature_bird: 'bird',
+  creature_dragon: 'dragon',
+  creature_spider: 'spider',
+  creature_fish: 'fish',
+  creature_horse: 'horse',
+  creature_robot: 'robot'
+};
+
+const WORLD_PROP_CATEGORY_MAP: Partial<Record<AssetSpec['category'], UniversalPropKind>> = {
+  bush: 'bush',
+  cloud: 'cloud',
+  planet: 'planet',
+  cave: 'cave',
+  building: 'building',
+  vehicle: 'vehicle',
+  furniture: 'furniture',
+  chest: 'chest'
+};
 
 export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportProps>(function StudioViewport(
   {
@@ -93,7 +145,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     onTimeUpdate,
     onMetricsUpdate,
     onPlayInteract,
-    onCourseZoneChange
+    onCourseZoneChange,
+    onPlatformerHudChange,
+    onLoadError
   },
   ref
 ) {
@@ -102,15 +156,22 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const studioStageRefs = useRef<THREE.Object3D[]>([]);
 
   const activeGroupRef = useRef<THREE.Group | null>(null);
   const charRef = useRef<RiggedCharacterHandle | null>(null);
   const externalGlbRef = useRef<ExternalGlbCharacterHandle | null>(null);
   const quadRef = useRef<QuadrupedRigHandle | null>(null);
+  const creatureRef = useRef<CreatureRigHandle | null>(null);
+  const worldPropRef = useRef<WorldPropHandle | null>(null);
   const procRef = useRef<ProceduralAssetHandle | null>(null);
   const dungeonRef = useRef<DungeonInteractiveRefs | null>(null);
   const courseRef = useRef<ObstacleCourseHandle | null>(null);
+  const platformerRef = useRef<SideScrollerLevelHandle | null>(null);
+  const platformerStateRef = useRef<SideScrollerPlayerState>(createSideScrollerState());
+  const platformerPulseRef = useRef({ jumpQueued: false, shootQueued: false });
   const lastCourseZoneRef = useRef<string>('');
+  const lastPlatformerHudKeyRef = useRef<string>('');
   const skeletonGroupRef = useRef<THREE.Group | null>(null);
   const limitsGroupRef = useRef<THREE.Group | null>(null);
   const stressClonesRef = useRef<THREE.Group[]>([]);
@@ -153,7 +214,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
   useImperativeHandle(ref, () => ({
     getActiveExportObject: () => activeGroupRef.current,
-    getActiveBones: () => charRef.current?.bones ?? externalGlbRef.current?.bones ?? quadRef.current?.bones,
+    getActiveBones: () =>
+      charRef.current?.bones ??
+      externalGlbRef.current?.bones ??
+      quadRef.current?.bones ??
+      creatureRef.current?.bones,
     captureThumbnail(width = 360, height = 240) {
       const renderer = rendererRef.current;
       const scene = sceneRef.current;
@@ -213,6 +278,69 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         }
       };
     },
+    capturePixelSprites(config: PixelConverterConfig) {
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const targetObj = activeGroupRef.current;
+      if (!renderer || !scene || !targetObj) return null;
+
+      // Temporarily hide studio floor/grid/levels/overlays so only the clean 3D model is captured
+      const hiddenRecords: { obj: THREE.Object3D; vis: boolean }[] = [];
+      const hideIfPresent = (obj: THREE.Object3D | null | undefined) => {
+        if (!obj) return;
+        hiddenRecords.push({ obj, vis: obj.visible });
+        obj.visible = false;
+      };
+      studioStageRefs.current.forEach(hideIfPresent);
+      hideIfPresent(dungeonRef.current?.group);
+      hideIfPresent(courseRef.current?.group);
+      hideIfPresent(platformerRef.current?.group);
+      hideIfPresent(skeletonGroupRef.current);
+      hideIfPresent(limitsGroupRef.current);
+      stressClonesRef.current.forEach(hideIfPresent);
+
+      const savedPos = targetObj.position.clone();
+      const savedRot = targetObj.rotation.clone();
+      targetObj.position.set(0, 0, 0);
+      targetObj.rotation.set(0, 0, 0);
+
+      const st = stateRef.current;
+      try {
+        return convertObject3DToPixelSpriteSheet(renderer, scene, targetObj, config, (ctx) => {
+          const clipId = ctx.clipId || st.spec.activeClipId || 'idle';
+          const sampleTime = ctx.normalizedTime * 1.1;
+          if (charRef.current) {
+            const baseHipY =
+              (st.spec.style.proportions === 'chibi' ? 0.48 : 0.86) *
+                ((st.spec.measurements.heightM || 1.75) / 1.75) +
+              0.06;
+            evaluateHumanoidPose(charRef.current, clipId, sampleTime, st.clipVariant, impactRef.current, baseHipY);
+          } else if (externalGlbRef.current) {
+            externalGlbRef.current.applyProceduralMixamoPose(clipId, sampleTime);
+            externalGlbRef.current.syncAnchorsToBones();
+          } else if (quadRef.current) {
+            evaluateQuadrupedPose(quadRef.current, st.spec.activeClipId, sampleTime, 1);
+          } else if (creatureRef.current) {
+            const mode: CreatureClipMode =
+              clipId.includes('attack') || clipId.includes('sword') || clipId.includes('fire')
+                ? 'attack'
+                : clipId === 'idle'
+                  ? 'idle'
+                  : 'move';
+            creatureRef.current.update(sampleTime, mode);
+          } else if (worldPropRef.current?.update) {
+            worldPropRef.current.update(sampleTime);
+          }
+          targetObj.updateMatrixWorld(true);
+        });
+      } finally {
+        targetObj.position.copy(savedPos);
+        targetObj.rotation.copy(savedRot);
+        for (const rec of hiddenRecords) {
+          rec.obj.visible = rec.vis;
+        }
+      }
+    },
     triggerImpact(part, force = 1.1) {
       impactRef.current = {
         active: true,
@@ -225,10 +353,21 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       };
     },
     sendPlayInput(action) {
+      const st = stateRef.current;
+      if (st.overlays.platformerMode !== 'off') {
+        if (action === 'jump') platformerPulseRef.current.jumpQueued = true;
+        if (action === 'shoot' || action === 'slash') platformerPulseRef.current.shootQueued = true;
+        if (action === 'crouch') playStateRef.current.crouching = !playStateRef.current.crouching;
+        if (action === 'reset') {
+          resetSideScrollerState(platformerStateRef.current);
+          platformerRef.current?.syncVisuals(platformerStateRef.current);
+        }
+        return;
+      }
       const ps = playStateRef.current;
       if (action === 'jump' && ps.y <= 0.01) ps.vy = 5.4;
       if (action === 'crouch') ps.crouching = !ps.crouching;
-      if (action === 'slash') ps.slashTimer = 0.65;
+      if (action === 'slash' || action === 'shoot') ps.slashTimer = 0.65;
       if (action === 'reset') {
         ps.x = 0;
         ps.y = 0;
@@ -351,6 +490,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     stage.rotation.x = -Math.PI / 2;
     stage.receiveShadow = true;
     scene.add(stage);
+    studioStageRefs.current = [grid, stage];
 
     const onResize = () => {
       if (!container) return;
@@ -364,13 +504,33 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(container);
 
-    // Keyboard listeners for Play Mode
+    // Keyboard listeners for Play Mode, Stride Course Manual, & 2.5D Side-Scroller Platformer
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!stateRef.current.overlays.playMode) return;
+      const ov = stateRef.current.overlays;
+      if (!ov.playMode && ov.obstacleCourseMode !== 'manual' && ov.platformerMode !== 'manual') return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const k = e.key.toLowerCase();
+      if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        e.preventDefault();
+      }
       playStateRef.current.keys.add(k);
+      if (ov.platformerMode === 'manual') {
+        if (k === ' ' || k === 'w' || k === 'arrowup') {
+          platformerPulseRef.current.jumpQueued = true;
+        }
+        if (k === 'f' || k === 'j') {
+          platformerPulseRef.current.shootQueued = true;
+        }
+        if (k === 'c') {
+          playStateRef.current.crouching = !playStateRef.current.crouching;
+        }
+        if (k === 'r') {
+          resetSideScrollerState(platformerStateRef.current);
+          platformerRef.current?.syncVisuals(platformerStateRef.current);
+        }
+        return;
+      }
       if (k === ' ' && playStateRef.current.y <= 0.01) {
         playStateRef.current.vy = 5.4;
       }
@@ -424,11 +584,84 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         if (impactRef.current.timeRemaining <= 0) impactRef.current.active = false;
       }
 
-      // Stride Obstacle Course Auto-Run OR Play Mode character locomotion
+      // QuickPlay: 2.5D Side-Scroller Platformer, Stride Obstacle Course, OR Dungeon Play Mode
       let effectiveClip = st.spec.activeClipId;
       const activeCharRoot = charRef.current?.root ?? externalGlbRef.current?.root;
 
-      if (st.overlays.obstacleCourseMode === 'auto_run' && courseRef.current && activeCharRoot) {
+      if (st.overlays.platformerMode !== 'off' && platformerRef.current && activeCharRoot) {
+        const lvl = platformerRef.current;
+        const [camOx, camOy, camOz] = lvl.recommendedCameraOffset;
+        if (st.overlays.platformerMode === 'auto_demo') {
+          const demo = lvl.sampleAutoDemo(evalTime);
+          effectiveClip = demo.clipId;
+          activeCharRoot.position.set(demo.x, demo.y, 0);
+          activeCharRoot.rotation.y = demo.yaw;
+          lvl.updateAmbient(evalTime, demo);
+          controls.target.lerp(new THREE.Vector3(demo.x + 1.4, demo.y + 1.35, 0), 0.14);
+          camera.position.lerp(new THREE.Vector3(demo.x + camOx, demo.y + camOy, camOz), 0.12);
+          if (lastCourseZoneRef.current !== demo.zoneLabel) {
+            lastCourseZoneRef.current = demo.zoneLabel;
+            onCourseZoneChange?.(demo.zoneLabel);
+          }
+          const hudKey = `demo:${demo.zoneLabel}`;
+          if (lastPlatformerHudKeyRef.current !== hudKey) {
+            lastPlatformerHudKeyRef.current = hudKey;
+            onPlatformerHudChange?.({
+              coins: Math.round(demo.progressNorm * 19),
+              totalCoins: 19,
+              enemiesDefeated: demo.progressNorm > 0.55 ? 2 : demo.progressNorm > 0.25 ? 1 : 0,
+              totalEnemies: 3,
+              score: Math.round(demo.progressNorm * 2400),
+              zoneLabel: demo.zoneLabel,
+              goalReached: demo.progressNorm > 0.94
+            });
+          }
+        } else {
+          const keys = playStateRef.current.keys;
+          const jumpHeld = keys.has(' ') || keys.has('w') || keys.has('arrowup');
+          const shootHeld = keys.has('f') || keys.has('j') || platformerPulseRef.current.shootQueued;
+          const nextState = stepSideScrollerPhysics(
+            platformerStateRef.current,
+            {
+              left: keys.has('a') || keys.has('arrowleft'),
+              right: keys.has('d') || keys.has('arrowright'),
+              jump: jumpHeld || platformerPulseRef.current.jumpQueued,
+              jumpPressed: platformerPulseRef.current.jumpQueued,
+              slide: keys.has('s') || keys.has('arrowdown') || keys.has('c') || playStateRef.current.crouching,
+              shoot: shootHeld,
+              sprint: keys.has('shift')
+            },
+            dt
+          );
+          platformerPulseRef.current.jumpQueued = false;
+          platformerPulseRef.current.shootQueued = false;
+          platformerStateRef.current = nextState;
+          lvl.syncVisuals(nextState);
+          lvl.updateAmbient(evalTime);
+          effectiveClip = nextState.activeClipId;
+          activeCharRoot.position.set(nextState.x, nextState.y, 0);
+          activeCharRoot.rotation.y = nextState.yaw;
+          controls.target.lerp(new THREE.Vector3(nextState.x + nextState.facing * 1.1, nextState.y + 1.35, 0), 0.14);
+          camera.position.lerp(
+            new THREE.Vector3(nextState.x + nextState.facing * 1.2, nextState.y + camOy, camOz),
+            0.12
+          );
+          const hudKey = `${nextState.coinsCollected}:${nextState.enemiesDefeated}:${nextState.score}:${nextState.zoneLabel}:${nextState.goalReached}`;
+          if (lastPlatformerHudKeyRef.current !== hudKey) {
+            lastPlatformerHudKeyRef.current = hudKey;
+            onCourseZoneChange?.(nextState.zoneLabel);
+            onPlatformerHudChange?.({
+              coins: nextState.coinsCollected,
+              totalCoins: nextState.totalCoins,
+              enemiesDefeated: nextState.enemiesDefeated,
+              totalEnemies: nextState.totalEnemies,
+              score: nextState.score,
+              zoneLabel: nextState.zoneLabel,
+              goalReached: nextState.goalReached
+            });
+          }
+        }
+      } else if (st.overlays.obstacleCourseMode === 'auto_run' && courseRef.current && activeCharRoot) {
         const sample = courseRef.current.sampleAutoRun(evalTime);
         effectiveClip = sample.clipId;
         activeCharRoot.position.set(0, sample.y, sample.z);
@@ -533,11 +766,34 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         } else {
           externalGlbRef.current.applyProceduralMixamoPose(effectiveClip, evalTime);
         }
+        const autoBlink = Math.sin(timeRef.current * 0.9) > 0.985 ? 1 : 0;
+        const blink = Math.max(st.overlays.blinkAmount, autoBlink);
+        let jawOpen = 0;
+        if (st.lipSyncPlaying && st.lipSyncTrack) {
+          lipTimeRef.current = (lipTimeRef.current + dt) % Math.max(0.2, st.lipSyncTrack.durationSec);
+          jawOpen = sampleLipSyncAt(st.lipSyncTrack, lipTimeRef.current).jawOpen;
+        }
+        externalGlbRef.current.applyFacialExpression(st.spec.expression, blink, jawOpen);
         externalGlbRef.current.syncAnchorsToBones();
       }
 
       if (quadRef.current) {
         evaluateQuadrupedPose(quadRef.current, st.spec.activeClipId, evalTime, st.clipVariant.speed ?? 1);
+      }
+
+      if (creatureRef.current) {
+        const clip = st.spec.activeClipId || 'idle';
+        const mode: CreatureClipMode =
+          clip.includes('sword') || clip.includes('attack') || clip.includes('fire') || clip.includes('cast') || clip.includes('punch')
+            ? 'attack'
+            : clip === 'idle' || clip === 'idle_look' || clip === 'crouch_idle'
+              ? 'idle'
+              : 'move';
+        creatureRef.current.update(evalTime * (st.clipVariant.speed ?? 1), mode);
+      }
+
+      if (worldPropRef.current?.update) {
+        worldPropRef.current.update(evalTime);
       }
 
       if (procRef.current?.update) {
@@ -555,7 +811,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       // Sync Skeleton overlay nodes
       if (skeletonGroupRef.current && skeletonGroupRef.current.visible) {
-        const bones = charRef.current?.bones ?? externalGlbRef.current?.bones ?? quadRef.current?.bones;
+        const bones =
+          charRef.current?.bones ??
+          externalGlbRef.current?.bones ??
+          quadRef.current?.bones ??
+          creatureRef.current?.bones;
         if (bones) {
           const pts = Object.values(bones);
           const markers = skeletonGroupRef.current.children;
@@ -641,7 +901,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
               ? Object.keys(externalGlbRef.current.bones).length
               : quadRef.current
                 ? Object.keys(quadRef.current.bones).length
-                : 0;
+                : creatureRef.current
+                  ? Object.keys(creatureRef.current.bones).length
+                  : 0;
           const metrics = measureSceneMetrics(
             activeObj,
             st.spec,
@@ -669,7 +931,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     };
   }, []);
 
-  // Rebuild 3D asset / dungeon / overlays whenever spec or structural toggles change
+  // Rebuild 3D asset / dungeon / courses / overlays whenever spec or structural toggles change
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -683,6 +945,32 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       const builtCourse = buildStrideObstacleCourse(spec.style);
       courseRef.current = builtCourse;
       scene.add(builtCourse.group);
+    }
+
+    // Mount/unmount 2.5D Side-Scroller Platformer Level independently without reloading external GLB
+    if (platformerRef.current) {
+      scene.remove(platformerRef.current.group);
+      platformerRef.current = null;
+    }
+    if (overlays.platformerMode !== 'off') {
+      const builtPlatformer = buildSideScrollerLevel(spec.style);
+      platformerRef.current = builtPlatformer;
+      platformerStateRef.current = builtPlatformer.createInitialState();
+      builtPlatformer.syncVisuals(platformerStateRef.current);
+      scene.add(builtPlatformer.group);
+      studioStageRefs.current.forEach((o) => {
+        o.visible = false;
+      });
+      scene.background = new THREE.Color('#38bdf8');
+      scene.fog = new THREE.FogExp2('#7dd3fc', 0.008);
+    } else {
+      studioStageRefs.current.forEach((o) => {
+        o.visible = true;
+      });
+      if (lastPlatformerHudKeyRef.current !== '') {
+        lastPlatformerHudKeyRef.current = '';
+        onPlatformerHudChange?.(null);
+      }
     }
 
     // Fast path: if the same external GLB is already loaded, only rebuild gear & wireframe in <2ms!
@@ -717,10 +1005,13 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     stressClonesRef.current = [];
     charRef.current = null;
     quadRef.current = null;
+    creatureRef.current = null;
+    worldPropRef.current = null;
     procRef.current = null;
 
     const showDungeon =
       overlays.obstacleCourseMode === 'off' &&
+      overlays.platformerMode === 'off' &&
       (spec.category === 'dungeon' || overlays.playMode || overlays.showDungeonAroundChar);
     if (showDungeon) {
       const themeSpec = PHASE1_THEMES[spec.dungeonTheme] ?? PHASE1_THEMES.true_to_life;
@@ -729,7 +1020,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       const builtDungeon = buildFiveRoomDungeon(spec.dungeonTheme, spec.goreLevel, spec.style);
       dungeonRef.current = builtDungeon;
       scene.add(builtDungeon.group);
-    } else {
+    } else if (overlays.platformerMode === 'off') {
       const bgHex = spec.style.look === 'manga' ? '#e4e4e7' : spec.style.look === 'soft' ? '#1e2436' : '#0c1222';
       scene.background = new THREE.Color(bgHex);
       scene.fog = new THREE.FogExp2(bgHex, 0.012);
@@ -739,6 +1030,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     externalGlbRef.current = null;
 
     const holder = new THREE.Group();
+    const creatureKind = CREATURE_CATEGORY_MAP[spec.category];
+    const worldPropKind = WORLD_PROP_CATEGORY_MAP[spec.category];
+
     if (spec.externalGlbUrl && spec.category !== 'dungeon') {
       scene.add(holder);
       activeGroupRef.current = holder;
@@ -751,8 +1045,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         })
         .catch((err) => {
           console.error('Failed to load external GLB:', err);
+          if (!cancelled) {
+            onLoadError?.(`Failed to load GLB (${(err as Error).message})`);
+          }
         });
-    } else if (spec.category === 'character_humanoid' || overlays.playMode || overlays.obstacleCourseMode !== 'off') {
+    } else if (
+      spec.category === 'character_humanoid' ||
+      overlays.playMode ||
+      overlays.obstacleCourseMode !== 'off' ||
+      overlays.platformerMode !== 'off'
+    ) {
       const char = buildHumanoidCharacter(spec);
       char.setWireframe(overlays.wireframe);
       char.setWeightView(overlays.weights);
@@ -764,6 +1066,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       quad.setWeightView(overlays.weights);
       quadRef.current = quad;
       holder.add(quad.root);
+    } else if (creatureKind) {
+      const creature = buildUniversalCreature(creatureKind, spec.style);
+      creature.setWireframe(overlays.wireframe);
+      creatureRef.current = creature;
+      holder.add(creature.root);
+    } else if (worldPropKind) {
+      const prop = buildUniversalWorldProp(worldPropKind, spec.seed, spec.style);
+      prop.setWireframe(overlays.wireframe);
+      worldPropRef.current = prop;
+      holder.add(prop.root);
     } else if (spec.category === 'dungeon') {
       if (dungeonRef.current) {
         activeGroupRef.current = dungeonRef.current.group;
@@ -781,7 +1093,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     }
 
     // Skeleton joint overlay markers
-    const bones = charRef.current?.bones ?? quadRef.current?.bones;
+    const bones = charRef.current?.bones ?? quadRef.current?.bones ?? creatureRef.current?.bones;
     if (bones) {
       const skelGroup = new THREE.Group();
       skelGroup.visible = overlays.skeleton;
@@ -842,6 +1154,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     spec.handPoseRight,
     overlays.playMode,
     overlays.obstacleCourseMode,
+    overlays.platformerMode,
     overlays.showDungeonAroundChar,
     overlays.stressTestCount,
     overlays.wireframe,

@@ -1,0 +1,237 @@
+# ModelScaper Studio
+
+> ModelScaper is a browser-first and MCP-connected 3D game asset creation, rigging, animation, QA, multi-agent critique, and multi-engine export studio (Three.js, Unity URP/HDRP, Unreal Engine 5, Godot 4, Babylon.js).
+
+## Quick Discovery for AI Coding Agents
+
+- **Studio Web UI**: `http://localhost:5173` (run via `pnpm dev`)
+- **This Guide**: `http://localhost:5173/llms.txt` (or `GET http://localhost:8787/llms.txt` when MCP HTTP server is running)
+- **MCP Server (stdio)**: `node --experimental-strip-types apps/mcp/src/server.ts`
+- **MCP Server (HTTP JSON-RPC)**: `node --experimental-strip-types apps/mcp/src/server.ts --http --port 8787`
+- **Core Packages**:
+  - `@modelscaper/schema` — Zod schemas (`AssetSpecSchema`, `QAReportSchema`, `ENGINE_PROFILES`)
+  - `@modelscaper/assistant` — LLM providers, `TokenUsageLedger`, `ThresholdPolicy`, `runCritiqueImprovementLoop`, `executeStudioCommand`, `MCP_TOOL_CATALOG`
+  - `@modelscaper/core` — Procedural humanoid, quadruped, dungeon, vegetation, gear, styles, joint limits, automatic QA
+  - `@modelscaper/motion` — Procedural animation clips & lip-sync viseme solver
+  - `@modelscaper/providers` — External 3D/TTS provider registry (Tripo3D, Meshy, ElevenLabs, Higgsfield, Custom REST)
+  - `@modelscaper/export` — GLB / STL / engine package manifest exporter
+
+## Connecting ModelScaper MCP Server
+
+### Claude Code / Claude Desktop (stdio)
+
+```json
+{
+  "mcpServers": {
+    "modelscaper": {
+      "command": "node",
+      "args": ["--experimental-strip-types", "apps/mcp/src/server.ts"],
+      "cwd": "/path/to/modelscaper",
+      "env": {
+        "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}",
+        "OPENAI_API_KEY": "${OPENAI_API_KEY}",
+        "OPENROUTER_API_KEY": "${OPENROUTER_API_KEY}",
+        "GITHUB_TOKEN": "${GITHUB_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+### HTTP JSON-RPC Mode
+
+Start with `pnpm --filter @modelscaper/mcp start:http` (default port `8787`):
+- `POST /mcp` — JSON-RPC 2.0 MCP endpoint (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `ping`)
+- `GET /health` — Server status, active asset summary, and token spend summary
+- `GET /tools` — Machine-readable list of all registered MCP tools and JSON schemas
+- `GET /llms.txt` — Returns this agent orientation document
+
+## REST API (Studio Dev Server Proxy)
+
+Mounted under `http://localhost:5173/api/providers/tripo3d`:
+
+- `GET /api/providers/tripo3d/status` — Check server-side `TRIPO3D_API_KEY` status and credit balance
+- `POST /api/providers/tripo3d/generate` — Submit text-to-3D generation. **Requires `"approved": true`** (returns `403 APPROVAL_REQUIRED` otherwise)
+  - Body: `{ "prompt": "...", "model": "v3.1-20260211", "texture": true, "pbr": true, "face_limit": 12000, "approved": true }`
+- `POST /api/providers/tripo3d/rig-check` — Check if a Tripo task output is riggable (`{ "taskId": "..." }`)
+- `POST /api/providers/tripo3d/rig` — Auto-rig a generated mesh. **Requires `"approved": true`** (`{ "taskId": "...", "rigType": "biped", "spec": "mixamo", "approved": true }`)
+- `GET /api/providers/tripo3d/tasks/:taskId` — Poll job status; automatically caches finished GLB to `public/generated/:taskId.glb` and returns `localGlbUrl`
+- `GET /api/providers/tripo3d/asset/:filename` — Download cached `.glb` or `.json` artifact
+
+## MCP Tool Catalog (33 Tools)
+
+### Multi-Agent Critique & Governance (Start Here)
+- `get_llms_guide` — Returns this `llms.txt` specification for instant agent onboarding.
+- `run_critique_workflow` — Executes a 1–4 round **Generate → Critique → Refine** loop with independent secondary-opinion critic personas (`Topology & QA Critic`, `Art Direction Critic`, `Game Rigging Critic`).
+  - Args: `{ "prompt": string, "maxRounds"?: 1..4, "minApprovalScore"?: number, "critics"?: Array<{ id, specialty, providerId?, model?, enabled? }>, "generator"?: { providerId?, model? }, "engineProfile"?: EngineProfileId }`
+  - Works with live LLM API keys (Anthropic, OpenAI, GitHub Copilot, OpenRouter, Custom OpenAI-compatible) AND automatically falls back to deterministic offline QA critics when no API keys are configured.
+- `get_token_usage` — Returns full token & cost telemetry (`tokensIn`, `tokensOut`, `cacheReadTokens`, `cacheWriteTokens`, `estimatedCostUsd`, breakdowns by provider/API key/model/role, active threshold policy, and recent call log).
+
+### Asset Synthesis & Versioning
+- `create_asset` — Create or switch the active `AssetSpec` (`category`, `name`, `seed`, `engineProfile`, `look`).
+- `modify_asset` — Patch `AssetSpec` fields (`style`, `measurements`, `triangleTarget`, `engineProfile`, `gear`, `tags`).
+- `inspect_asset` — Inspect active `AssetSpec`, engine budget compliance, and QA summary.
+- `get_history` — List immutable version snapshots in the current session.
+- `restore_version` — Restore a previous version snapshot by `versionId` or `version`.
+- `search_assets` — Filter session assets and presets by category, tag, or look style.
+
+### Rigging, Animation, Expression & Gear
+- `rig_asset` — Configure `rigFamily` and `jointLimitProfile` (`anatomical`, `stylised`, `unlimited`).
+- `search_clips` — Search built-in humanoid & quadruped procedural animation clips.
+- `adjust_clip` — Tune clip speed, stride length, posture, energy, mirror, and in-place root motion.
+- `animate_asset` — Set `activeClipId` on the active asset.
+- `set_expression` — Set facial expression (`neutral`, `happy`, `sad`, `angry`, `afraid`, `surprised`, `disgusted`, `pain`, `effort`, `smirk`, `focused`, `tired`, `dead`).
+- `set_hand_pose` — Set left or right hand pose (`relaxed`, `fist`, `flat`, `point`, `pinch`, `hook`, `spread`, `thumbs_up`, `sword_grip`, `two_hand_grip`, `bow_grip`, `staff_grip`, `shield_grip`, `ledge_grip`).
+- `equip_gear` — Equip modular slots (`head`, `shoulders`, `torso`, `back`, `gloves`, `belt`, `legs`, `footwear`, `mainHand`, `offHand`, `cape`, `primaryColor`, `accentColor`, `metalColor`).
+- `create_attack` — Configure melee/ranged combat loadout and attack clip.
+- `create_spell` — Equip staff/spellbook and trigger spell-cast animation.
+- `create_speech` — Generate viseme lip-sync metadata for English (`en`) or Swedish (`sv`) dialogue.
+- `simulate_impact` — Trigger physics impulse test (`shoulder`, `chest`, `legs`, `full_fall`, `force`).
+
+### Worlds, QA, Providers & Export
+- `create_dungeon` — Generate a 5-room walkable dungeon course with selected `DungeonTheme`.
+- `create_vegetation` — Generate seeded oak trees (`tree`) or reactive meadow grass (`grass_field`).
+- `apply_theme` — Apply one of 19 `DungeonTheme` palettes and lighting setups.
+- `measure_performance` — Compute engine-profile compliance checks (triangles, bones, draw calls, memory).
+- `list_capabilities` — List supported tools, LLM providers, model pricing, and engine profiles.
+- `get_direction` — Read locked project art direction (look, proportions, theme, palette, rules).
+- `estimate_cost` — Estimate token cost or external 3D provider spend before execution.
+- `request_approval` — Create a human approval gate card before paid external generation.
+- `get_feedback` — Read approval cards and reviewer annotations.
+- `render_preview` — Return viewport camera preset metadata for turnaround inspection.
+- `get_job` / `cancel_job` — Inspect or cancel async workflow/provider jobs.
+- `export_package` — Produce export manifest (`glb`, `stl`, `fbx`, `blend`) with `CREDITS.json` and engine coordinate conventions.
+
+## Multi-Agent Critique Workflow
+
+ModelScaper encourages **cross-model second opinions** before shipping any asset:
+
+1. **Generator Agent** (`role: "generator"`) drafts or refines an `AssetSpec` JSON patch from the user prompt.
+2. **Secondary Opinion Critics** (`role: "critic"`) run in parallel, each assignable to a **different LLM provider & model** (e.g., Generator on `anthropic/claude-sonnet-4`, Topology/QA Critic on `openai/gpt-4.1`, Art Direction Critic on `openrouter/google/gemini-2.5-pro`, Game Rigging Critic on `openai/o3-mini`):
+   - **Topology & QA Critic** (`topology_qa`): enforces engine triangle caps, LOD detail level, scale in metres, and draw-call efficiency.
+   - **Art Direction Critic** (`art_direction`): enforces look-specific shader parameters (`shadeSteps`, `outlineWidth`, `eyeScale`, `rimLight`), silhouette mass, and color contrast.
+   - **Game Rigging Critic** (`game_rigging`): enforces `rigFamily` alignment, `jointLimitProfile` safety, weapon-to-hand-pose grip matching, and clip compatibility.
+3. **Structured `CritiqueVerdict`**:
+   ```json
+   {
+     "criticId": "critic-topology-qa",
+     "score": 8.8,
+     "approved": true,
+     "summary": "Asset meets Mobile URP LOD0 triangle and bone caps.",
+     "issues": [],
+     "suggestedToolPatch": {}
+   }
+   ```
+4. **Refine Loop**: Repeats for `1..4` rounds until all active critics approve (default threshold `>= 8.2/10` with zero `critical` issues) or `maxRounds` is reached.
+
+## LLM Providers & Token Threshold Governance
+
+Supported LLM providers in `@modelscaper/assistant`:
+- `anthropic` — Anthropic Messages API (`claude-sonnet-4-20250514`, `claude-opus-4-20250514`, `claude-3-5-haiku-20241022`)
+- `openai` — OpenAI Chat Completions (`gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `o3-mini`)
+- `github_copilot` — GitHub Models / Copilot OpenAI-compatible endpoint (`openai/gpt-4.1`, `openai/gpt-4o-mini`, `anthropic/claude-3.7-sonnet`)
+- `openrouter` — OpenRouter gateway (`anthropic/claude-sonnet-4`, `openai/gpt-4.1`, `google/gemini-2.5-pro`, `deepseek/deepseek-r1`, `meta-llama/llama-3.3-70b-instruct`)
+- `custom_openai` — Any local or self-hosted OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, LiteLLM)
+
+**Pre-Call Threshold Enforcement (`TokenUsageLedger`)**:
+Every LLM call is checked BEFORE execution against:
+1. `emergencyStop` (hard kill switch)
+2. Global daily & monthly USD caps (`globalDailyUsdCap`, `globalMonthlyUsdCap`)
+3. Global daily & monthly token caps (`globalDailyTokenCap`, `globalMonthlyTokenCap`)
+4. Per-API-key daily & monthly USD/token caps (`perKeyLimits[apiKeyId]`)
+5. Per-model daily & monthly USD/token caps (`perModelLimits[modelId]`)
+
+If any cap would be exceeded, execution aborts with `THRESHOLD_EXCEEDED` and records a `blocked_threshold` entry in the ledger.
+
+## AssetSpec Schema Reference
+
+```ts
+interface AssetSpec {
+  id: string;
+  name: string;
+  version: number;
+  parentVersionId: string | null;
+  category:
+    | 'character_humanoid' | 'character_quadruped' | 'weapon' | 'door'
+    | 'house' | 'wall' | 'stone' | 'cart' | 'tree' | 'grass_field' | 'dungeon';
+  seed: number;
+  engine: 'local_procedural' | 'sculta' | 'blender' | 'humanoit' | 'provider';
+  rigFamily:
+    | 'biped_plantigrade' | 'biped_digitigrade' | 'quadruped_canine'
+    | 'quadruped_feline' | 'quadruped_hoofed' | 'quadruped_heavy'
+    | 'avian' | 'winged_quadruped' | 'serpentine' | 'aquatic'
+    | 'hexapod' | 'octopod' | 'mechanical' | 'custom';
+  jointLimitProfile: 'anatomical' | 'stylised' | 'unlimited';
+  engineProfile: 'web_threejs' | 'mobile_urp' | 'desktop_unity_hdrp' | 'desktop_ue5' | 'godot_4' | 'babylon_js';
+  triangleTarget: number; // 300 .. 120000
+  style: {
+    look: 'true_to_life' | 'semi_realistic' | 'cartoon' | 'anime' | 'manga'
+        | 'cel_shaded' | 'soft' | 'painterly' | 'comic' | 'clay_toy' | 'chibi' | 'low_poly_retro';
+    proportions: 'real' | 'heroic' | 'chibi' | 'custom';
+    detailLevel: 'hero' | 'standard' | 'crowd';
+    shadeSteps: number;      // 1 .. 6
+    shadowSoftness: number;  // 0 .. 1
+    outlineWidth: number;    // 0 .. 4
+    outlineColor: string;
+    rimLight: number;        // 0 .. 1
+    eyeScale: number;        // 0.6 .. 2.2
+    exaggeration: number;    // 0 .. 1
+    steppedFps: 0 | 8 | 12 | 15;
+  };
+  measurements: {
+    heightM: number;         // 0.4 .. 4.0
+    shoulderWidthM: number;  // 0.2 .. 1.2
+    chestM: number;
+    waistM: number;
+    hipsM: number;
+    armLengthM: number;
+    legLengthM: number;
+    handSizeM: number;
+    footSizeM: number;
+    headToBodyRatio: number; // 2.5 .. 9.0
+    weightKg: number;
+  };
+  gear: {
+    head: 'none' | 'helm' | 'hood' | 'visor' | 'wizard_hat' | 'horned_helm' | 'crown';
+    shoulders: 'none' | 'steel_pauldrons' | 'spiked_pauldrons' | 'leather_mantle' | 'cyber_pads';
+    torso: 'none' | 'tunic' | 'cuirass' | 'ranger_coat' | 'mage_robe' | 'chainmail' | 'exo_vest';
+    back: 'none' | 'backpack' | 'cape' | 'quiver' | 'jetpack' | 'bedroll_pack';
+    gloves: 'none' | 'leather_gloves' | 'steel_gauntlets' | 'cyber_gloves' | 'mage_wraps';
+    belt: 'none' | 'utility_belt' | 'knight_belt' | 'ammo_belt';
+    legs: 'trousers' | 'leather_leggings' | 'plate_greaves' | 'cargo_pants';
+    footwear: 'barefoot' | 'boots' | 'sabatons' | 'cyber_boots' | 'fur_boots';
+    mainHand: 'none' | 'sword' | 'greatsword' | 'battle_axe' | 'war_hammer' | 'bow' | 'rifle' | 'staff' | 'dagger';
+    offHand: 'none' | 'shield' | 'buckler' | 'torch' | 'off_dagger' | 'spellbook';
+    cape: boolean;
+    primaryColor: string;
+    accentColor: string;
+    metalColor: string;
+  };
+  activeClipId: string;
+  expression: string;
+  handPoseLeft: string;
+  handPoseRight: string;
+  dungeonTheme: string;
+  goreLevel: 'off' | 'mild' | 'full';
+  tags: string[];
+}
+```
+
+## Quality Gates & Engine Budgets
+
+All exported assets are verified against these strict quality gates:
+
+| Engine Profile | Recommended LOD0 Tris | Max LOD0 Tris | Max Bones | Max Draw Calls | Max GPU MB | Coordinate System | Preferred Format |
+|---|---:|---:|---:|---:|---:|---|---|
+| `web_threejs` | 12,000 | 40,000 | 90 | 25 | 64 MB | Y-up, +Z forward, metres | `glb` |
+| `mobile_urp` | 12,000 | 18,000 | 75 | 16 | 48 MB | Left-handed Y-up, +Z forward, metres | `fbx` |
+| `desktop_unity_hdrp` | 40,000 | 90,000 | 130 | 40 | 256 MB | Left-handed Y-up, +Z forward, metres | `fbx` |
+| `desktop_ue5` | 45,000 | 120,000 | 130 | 48 | 384 MB | Left-handed Z-up, +X forward, cm (100x) | `fbx` |
+| `godot_4` | 30,000 | 65,000 | 130 | 32 | 192 MB | Right-handed Y-up, -Z forward, metres | `glb` |
+| `babylon_js` | 15,000 | 45,000 | 90 | 28 | 80 MB | Left-handed Y-up (glTF auto-converted) | `glb` |
+
+### Non-Negotiable Agent Safety Rules
+1. **Never trigger paid 3D generation without explicit human approval** (`approved: true`).
+2. **Always respect `TokenUsageLedger` caps** — never bypass `ThresholdPolicy` or `emergencyStop`.
+3. **Always run `run_critique_workflow` or `measure_performance` before `export_package`** so triangle budgets, joint limits, and hand-to-weapon grips pass QA.
+4. **Coordinate standard**: Pivot grounded at `Y = 0`, facing `+Z`, real-world metres, max `4` skinning influences per vertex.

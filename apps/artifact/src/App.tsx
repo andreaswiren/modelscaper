@@ -82,19 +82,32 @@ import {
   triggerBlobDownload,
   type ExportTargetId
 } from '@modelscaper/export';
-import { executeStudioCommand, type AssistantToolCallLog } from '@modelscaper/assistant';
+import {
+  createDefaultLlmProviderConfigs,
+  DEFAULT_THRESHOLD_POLICY,
+  executeStudioCommand,
+  globalTokenLedger,
+  type AssistantToolCallLog,
+  type LlmProviderKeyConfig,
+  type StudioToolContext,
+  type ThresholdPolicy
+} from '@modelscaper/assistant';
 import {
   StudioViewport,
   type CameraPreset,
   type IkOverrides,
+  type PlatformerHudState,
   type StudioViewportHandle,
   type ViewportOverlayState
 } from './components/StudioViewport';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { TwoDPanel } from './components/TwoDPanel';
+import { PixelConverterPanel } from './components/PixelConverterPanel';
+import { AiHarnessPanel } from './components/AiHarnessPanel';
 import { ApprovalCanvasPanel } from './components/ApprovalCanvasPanel';
 import { GearWardrobePanel } from './components/GearWardrobePanel';
 import { TripoGenerateCard } from './components/TripoGenerateCard';
+import { GnmGenerateCard } from './components/GnmGenerateCard';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import {
   buildProjectBackup,
@@ -109,18 +122,32 @@ type StudioMode = 'create' | 'gear' | 'rig' | 'motion' | 'world' | 'review';
 type ReviewSubTab = 'qa' | 'library' | 'approval' | 'assistant';
 type SheetDetent = 'collapsed' | 'half' | 'expanded';
 
-const ASSET_CATEGORIES: { id: AssetCategory; label: string }[] = [
-  { id: 'character_humanoid', label: 'Humanoid Rig' },
-  { id: 'character_quadruped', label: 'Wolf Quadruped' },
-  { id: 'dungeon', label: '5-Room Dungeon' },
-  { id: 'tree', label: 'Seeded Tree' },
-  { id: 'grass_field', label: 'Reactive Grass' },
-  { id: 'weapon', label: 'Sword Weapon' },
-  { id: 'door', label: 'Animated Door' },
-  { id: 'house', label: 'Walkable House' },
-  { id: 'wall', label: 'Modular Wall' },
-  { id: 'stone', label: 'Boulder Stone' },
-  { id: 'cart', label: 'Rolling Cart' }
+const ASSET_CATEGORIES: { id: AssetCategory; label: string; group: 'Characters' | 'Creatures & Robots' | 'Nature & Cosmic' | 'Architecture & Props' }[] = [
+  { id: 'character_humanoid', label: 'Humanoid Rig', group: 'Characters' },
+  { id: 'character_quadruped', label: 'Wolf Quadruped', group: 'Creatures & Robots' },
+  { id: 'creature_dragon', label: 'Winged Dragon', group: 'Creatures & Robots' },
+  { id: 'creature_horse', label: 'Galloping Horse', group: 'Creatures & Robots' },
+  { id: 'creature_bird', label: 'Eagle / Bird', group: 'Creatures & Robots' },
+  { id: 'creature_spider', label: 'Giant Spider', group: 'Creatures & Robots' },
+  { id: 'creature_fish', label: 'Reef Shark / Fish', group: 'Creatures & Robots' },
+  { id: 'creature_robot', label: 'Combat Mech Robot', group: 'Creatures & Robots' },
+  { id: 'tree', label: 'Seeded Tree', group: 'Nature & Cosmic' },
+  { id: 'bush', label: 'Flowering Bush', group: 'Nature & Cosmic' },
+  { id: 'grass_field', label: 'Reactive Grass', group: 'Nature & Cosmic' },
+  { id: 'stone', label: 'Boulder / Rock', group: 'Nature & Cosmic' },
+  { id: 'cloud', label: 'Cumulus Cloud', group: 'Nature & Cosmic' },
+  { id: 'planet', label: 'Ringed Planet', group: 'Nature & Cosmic' },
+  { id: 'cave', label: 'Crystal Cave', group: 'Nature & Cosmic' },
+  { id: 'dungeon', label: '5-Room Dungeon', group: 'Architecture & Props' },
+  { id: 'house', label: 'Walkable House', group: 'Architecture & Props' },
+  { id: 'building', label: 'Multi-Story Building', group: 'Architecture & Props' },
+  { id: 'wall', label: 'Modular Wall', group: 'Architecture & Props' },
+  { id: 'door', label: 'Animated Door', group: 'Architecture & Props' },
+  { id: 'vehicle', label: 'Off-Road Rover', group: 'Architecture & Props' },
+  { id: 'cart', label: 'Rolling Cart', group: 'Architecture & Props' },
+  { id: 'weapon', label: 'Sword Weapon', group: 'Architecture & Props' },
+  { id: 'chest', label: 'Treasure Chest', group: 'Architecture & Props' },
+  { id: 'furniture', label: 'Tavern Furniture', group: 'Architecture & Props' }
 ];
 
 const EXPRESSIONS: ExpressionId[] = [
@@ -143,7 +170,7 @@ const MODE_META: { id: StudioMode; label: string; shortLabel: string; icon: Reac
   { id: 'create', label: 'Create & AI', shortLabel: 'Create', icon: <Box size={16} /> },
   { id: 'gear', label: 'Gear & Look', shortLabel: 'Gear', icon: <Shirt size={16} /> },
   { id: 'rig', label: 'Rig & Face', shortLabel: 'Rig', icon: <Sliders size={16} /> },
-  { id: 'motion', label: 'Motion & Course', shortLabel: 'Motion', icon: <Film size={16} /> },
+  { id: 'motion', label: 'Motion & QuickPlay', shortLabel: 'Motion', icon: <Film size={16} /> },
   { id: 'world', label: 'World, Speech & 2D', shortLabel: 'World', icon: <Castle size={16} /> },
   { id: 'review', label: 'QA, History & Ship', shortLabel: 'Ship', icon: <ShieldCheck size={16} /> }
 ];
@@ -168,12 +195,16 @@ export const App: React.FC = () => {
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<'providers' | 'ai_llms' | 'add' | 'budgets' | 'sdk'>('providers');
   const [statusBanner, setStatusBanner] = useState<string>('ModelScaper Studio ready · ⌘K to search anything.');
   const [courseZone, setCourseZone] = useState<string>('');
+  const [platformerHud, setPlatformerHud] = useState<PlatformerHudState | null>(null);
 
-  // External providers & budgets persisted in IndexedDB
+  // External providers, AI LLM providers, & budgets persisted in IndexedDB
   const [providers, setProviders] = useState<ProviderInstanceConfig[]>(() => createInitialProviderConfigs(registry));
   const [budgetPolicy, setBudgetPolicy] = useState<BudgetPolicy>(DEFAULT_BUDGET_POLICY);
+  const [llmProviders, setLlmProviders] = useState<LlmProviderKeyConfig[]>(() => createDefaultLlmProviderConfigs());
+  const [thresholdPolicy, setThresholdPolicy] = useState<ThresholdPolicy>(DEFAULT_THRESHOLD_POLICY);
 
   // Playback & clip variant state
   const [playing, setPlaying] = useState(true);
@@ -204,6 +235,7 @@ export const App: React.FC = () => {
     multiView: false,
     playMode: false,
     obstacleCourseMode: 'off',
+    platformerMode: 'off',
     showDungeonAroundChar: false,
     stressTestCount: 1,
     eyeTarget: [0, 1.65, 3.0],
@@ -274,10 +306,21 @@ export const App: React.FC = () => {
   // Load persisted IndexedDB state on mount
   useEffect(() => {
     (async () => {
-      const [loadedVersions, loadedProviders, loadedBudget, loadedCards, loadedDir, loadedVars] = await Promise.all([
+      const [
+        loadedVersions,
+        loadedProviders,
+        loadedBudget,
+        loadedLlmProviders,
+        loadedThresholds,
+        loadedCards,
+        loadedDir,
+        loadedVars
+      ] = await Promise.all([
         loadAllVersionSnapshots(),
         loadKv<ProviderInstanceConfig[] | null>('providers', null),
         loadKv<BudgetPolicy>('budget_policy', DEFAULT_BUDGET_POLICY),
+        loadKv<LlmProviderKeyConfig[] | null>('llm_providers', null),
+        loadKv<ThresholdPolicy>('token_threshold_policy', DEFAULT_THRESHOLD_POLICY),
         loadKv<ApprovalCard[]>('approval_cards', []),
         loadKv<ProjectDirection | null>('direction', null),
         loadKv<ClipVariant[]>('clip_variants', [])
@@ -285,6 +328,8 @@ export const App: React.FC = () => {
       if (loadedVersions.length > 0) setVersions(loadedVersions);
       if (loadedProviders && loadedProviders.length > 0) setProviders(loadedProviders);
       setBudgetPolicy(loadedBudget);
+      if (loadedLlmProviders && loadedLlmProviders.length > 0) setLlmProviders(loadedLlmProviders);
+      setThresholdPolicy(loadedThresholds);
       setApprovalCards(loadedCards);
       if (loadedDir) setDirection(loadedDir);
       setSavedVariants(loadedVars);
@@ -360,8 +405,12 @@ export const App: React.FC = () => {
   const isAnimatedAsset =
     spec.category === 'character_humanoid' ||
     spec.category === 'character_quadruped' ||
+    spec.category.startsWith('creature_') ||
     spec.category === 'door' ||
     spec.category === 'cart' ||
+    spec.category === 'vehicle' ||
+    spec.category === 'chest' ||
+    spec.category === 'planet' ||
     Boolean(spec.externalGlbUrl);
 
   const enabledExternalCount = providers.filter((p) => p.enabled && p.adapterId !== 'local_procedural').length;
@@ -370,9 +419,11 @@ export const App: React.FC = () => {
     setOverlays((o) => ({
       ...o,
       obstacleCourseMode: mode,
+      platformerMode: 'off',
       playMode: false,
       showDungeonAroundChar: false
     }));
+    setPlatformerHud(null);
     if (mode !== 'off') {
       setPlaying(true);
       setScrubTime(null);
@@ -389,6 +440,35 @@ export const App: React.FC = () => {
       setCourseZone('');
       viewportRef.current?.setCameraPreset('three_quarter');
       setStatusBanner('Exited Stride Obstacle Course.');
+    }
+  };
+
+  const togglePlatformerMode = (mode: 'off' | 'auto_demo' | 'manual') => {
+    setOverlays((o) => ({
+      ...o,
+      platformerMode: mode,
+      obstacleCourseMode: 'off',
+      playMode: false,
+      showDungeonAroundChar: false,
+      multiView: mode !== 'off' ? false : o.multiView
+    }));
+    if (mode !== 'off') {
+      setPlaying(true);
+      setScrubTime(null);
+      setMobileSheet('collapsed');
+      if (spec.category !== 'character_humanoid' && !spec.externalGlbUrl) {
+        commitSpecChange({ category: 'character_humanoid' }, 'Enter 2.5D Side-Scroller QuickPlay');
+      }
+      setStatusBanner(
+        mode === 'auto_demo'
+          ? 'QuickPlay 2.5D Side-Scroller (Wonder Style): Auto-Demo running jumps, slide pipe, spring bounce & side-shooter!'
+          : 'QuickPlay 2.5D Side-Scroller Manual: A/D run, Space double-jump, S/C slide under pipe, F shoot bolts!'
+      );
+    } else {
+      setCourseZone('');
+      setPlatformerHud(null);
+      viewportRef.current?.setCameraPreset('three_quarter');
+      setStatusBanner('Exited 2.5D Side-Scroller Platformer.');
     }
   };
 
@@ -499,6 +579,32 @@ export const App: React.FC = () => {
         run: () => setOverlays((o) => ({ ...o, multiView: !o.multiView }))
       },
       {
+        id: 'cmd-platformer-demo',
+        label: 'QuickPlay: 2.5D Side-Scroller Platformer / Side-Shooter (Auto-Demo)',
+        category: 'QuickPlay',
+        keywords: 'mario wonder 2d side scroller platformer shooter quickplay jump',
+        run: () => togglePlatformerMode('auto_demo')
+      },
+      {
+        id: 'cmd-platformer-manual',
+        label: 'QuickPlay: Play 2.5D Side-Scroller Manually (A/D, Space, S/C, F)',
+        category: 'QuickPlay',
+        keywords: 'mario wonder 2d side scroller manual play shoot',
+        run: () => togglePlatformerMode('manual')
+      },
+      {
+        id: 'cmd-pixel-converter',
+        label: 'Open 3D-to-2D Pixel Art Sprite Converter (Platformer / Zelda Top-Down)',
+        category: '2D Export',
+        keywords: 'pixel art 2d sprite sheet zelda final fantasy platformer topdown converter',
+        run: () => {
+          setActiveMode('world');
+          setWorldSubTab('2d');
+          setLeftDockOpen(true);
+          setMobileSheet('half');
+        }
+      },
+      {
         id: 'cmd-stride-auto',
         label: 'Send Character Through Stride 36m Obstacle Course (Auto-Run)',
         category: 'Testing Course',
@@ -514,9 +620,9 @@ export const App: React.FC = () => {
       },
       {
         id: 'cmd-providers',
-        label: 'Open External Providers & Settings (Tripo3D, Meshy, ElevenLabs)',
+        label: 'Open External Providers & AI LLM Settings (Tripo3D, GNM, Anthropic, OpenAI)',
         category: 'Settings',
-        keywords: 'tripo meshy elevenlabs higgsfield api key adapter',
+        keywords: 'tripo meshy elevenlabs higgsfield gnm anthropic openai copilot openrouter api key',
         run: () => setSettingsOpen(true)
       },
       {
@@ -867,48 +973,54 @@ export const App: React.FC = () => {
 
       {rightTab === 'assistant' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-          <div style={{ fontSize: 11, color: '#7dd3fc', background: 'rgba(56,189,248,0.1)', padding: '6px 8px', borderRadius: 6 }}>
-            Shared Studio Tool Runner (Non-AI local mode · MCP tool schema).
-          </div>
-          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, minHeight: 160 }}>
-            {assistantLog.map((entry, idx) => (
-              <div
-                key={idx}
-                style={{
-                  padding: '8px 9px',
-                  borderRadius: 8,
-                  background: entry.role === 'user' ? 'rgba(56,189,248,0.14)' : '#131c31',
-                  border: '1px solid #22304f',
-                  fontSize: 11.5
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: 10, color: '#94a3b8', marginBottom: 3 }}>
-                  {entry.role === 'user' ? 'YOU' : 'STUDIO TOOL RUNNER'}
-                </div>
-                <div>{entry.text}</div>
-                {entry.calls && entry.calls.length > 0 && (
-                  <div style={{ marginTop: 5, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                    {entry.calls.map((c, ci) => (
-                      <div key={ci} style={{ fontSize: 10.5, color: '#6ee7b7', fontFamily: 'monospace' }}>
-                        ✓ {c.tool}() → {c.result}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-          <form onSubmit={handleRunAssistant} style={{ display: 'flex', gap: 6 }}>
-            <input
-              className="ms-input"
-              placeholder="e.g. anime dwarf smith with greatsword"
-              value={assistantInput}
-              onChange={(e) => setAssistantInput(e.target.value)}
-            />
-            <button type="submit" className="ms-btn primary">
-              <Send size={13} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <a
+              href="/llms.txt"
+              target="_blank"
+              rel="noreferrer"
+              className="ms-badge cyan"
+              style={{ textDecoration: 'none' }}
+              title="Open machine-readable llms.txt instructions for Claude Code & external MCP agents"
+            >
+              /llms.txt (Agent &amp; MCP Guide) ↗
+            </a>
+            <button
+              className="ms-btn ms-btn-sm"
+              onClick={() => {
+                setSettingsSection('ai_llms');
+                setSettingsOpen(true);
+              }}
+            >
+              AI Keys &amp; Caps
             </button>
-          </form>
+          </div>
+          <AiHarnessPanel
+            spec={spec}
+            onUpdateSpec={(patch, reason) => commitSpecChange(patch, reason)}
+            toolContext={{
+              getSpec: () => spec,
+              updateSpec: (patch, reason) => commitSpecChange(patch, reason),
+              setActiveTab: () => setActiveMode('create'),
+              triggerImpact: (part, force) => viewportRef.current?.triggerImpact(part, force),
+              openProviderSettings: () => {
+                setSettingsSection('ai_llms');
+                setSettingsOpen(true);
+              },
+              exportGlb: handleExportGLB
+            } satisfies StudioToolContext}
+            metrics={metrics}
+            llmProviders={llmProviders}
+            thresholdPolicy={thresholdPolicy}
+            ledger={globalTokenLedger}
+            onOpenAiSettings={() => {
+              setSettingsSection('ai_llms');
+              setSettingsOpen(true);
+            }}
+            onApplyWorkflowSpec={(nextSpec, reason) => {
+              commitSpecChange(nextSpec, reason);
+              setStatusBanner(`Applied AI Critique Workflow result: ${reason}`);
+            }}
+          />
         </div>
       )}
     </>
@@ -952,20 +1064,35 @@ export const App: React.FC = () => {
             onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'off' ? 'auto_run' : 'off')}
             title="Send Character Through Stride 36m Obstacle Course"
           >
-            <Footprints size={13} /> <span>Stride Course</span>
+            <Footprints size={13} /> <span><span className="ms-desktop-only">Stride </span>Course</span>
+          </button>
+
+          <button
+            className={`ms-btn ms-btn-sm ms-desktop-only ${overlays.platformerMode !== 'off' ? 'success' : ''}`}
+            onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
+            title="QuickPlay 2.5D Side-Scroller Platformer & Side-Shooter (Super Mario Wonder Style)"
+          >
+            <Gamepad2 size={13} /> 2D Run
           </button>
 
           <button
             className={`ms-btn ms-btn-sm ms-desktop-only ${overlays.playMode ? 'success' : ''}`}
             onClick={() => {
               const nextPlay = !overlays.playMode;
-              setOverlays((o) => ({ ...o, playMode: nextPlay, obstacleCourseMode: 'off', showDungeonAroundChar: nextPlay }));
+              setOverlays((o) => ({
+                ...o,
+                playMode: nextPlay,
+                obstacleCourseMode: 'off',
+                platformerMode: 'off',
+                showDungeonAroundChar: nextPlay
+              }));
+              setPlatformerHud(null);
               if (nextPlay && spec.category !== 'character_humanoid' && !spec.externalGlbUrl) {
                 commitSpecChange({ category: 'character_humanoid' }, 'Enter Dungeon Play Mode');
               }
             }}
           >
-            <Gamepad2 size={13} /> Play
+            <Castle size={13} /> Play
           </button>
 
           <button className="ms-btn ms-btn-sm ms-desktop-only" onClick={handleCopySpec} title="Copy AssetSpec JSON">
@@ -980,7 +1107,7 @@ export const App: React.FC = () => {
             className="ms-btn ms-btn-sm"
             onClick={() => setSettingsOpen(true)}
             style={{ borderColor: '#38bdf8', background: 'rgba(56, 189, 248, 0.14)', color: '#e0f2fe' }}
-            title="External Asset Providers & Settings"
+            title="External Asset Providers, AI LLMs & Token Ledger"
           >
             <Settings size={13} />
             <span className="ms-desktop-only">Providers</span>
@@ -1026,7 +1153,7 @@ export const App: React.FC = () => {
         {/* CENTER 3D VIEWPORT (Placed before inspector in flex column on mobile so 3D model is ALWAYS on top!) */}
         {/* On desktop we order via CSS order: rail(1) -> inspector(2) -> viewport(3) -> right-dock(4) */}
         <main className="ms-viewport-wrap" style={{ order: 2 }}>
-          <div className="ms-hud-top">
+          <div className={`ms-hud-top ${overlays.multiView ? 'multiview' : ''}`}>
             <div className="ms-hud-group">
               <button
                 className={`ms-btn ms-btn-sm ${overlays.wireframe ? 'active' : ''}`}
@@ -1055,6 +1182,11 @@ export const App: React.FC = () => {
             </div>
 
             <div className="ms-hud-group">
+              {platformerHud && overlays.platformerMode !== 'off' && (
+                <span className="ms-pill pass">
+                  <Gamepad2 size={12} /> {platformerHud.zoneLabel} · 🪙 {platformerHud.coins}/{platformerHud.totalCoins} · ⭐ {platformerHud.score}
+                </span>
+              )}
               {courseZone && overlays.obstacleCourseMode === 'auto_run' && (
                 <span className="ms-pill pass">
                   <Footprints size={12} /> {courseZone}
@@ -1113,14 +1245,16 @@ export const App: React.FC = () => {
             onTimeUpdate={setCurrentTime}
             onMetricsUpdate={setMetrics}
             onCourseZoneChange={setCourseZone}
+            onPlatformerHudChange={setPlatformerHud}
+            onLoadError={(msg) => setStatusBanner(msg)}
             onPlayInteract={(msg) => {
               setOverlays((o) => ({ ...o, doorOpen: !o.doorOpen, chestOpen: !o.chestOpen, leverPulled: !o.leverPulled }));
               setStatusBanner(msg);
             }}
           />
 
-          {/* Touch / On-screen Play Controls for Stride Manual Course or Dungeon Play Mode */}
-          {(overlays.playMode || overlays.obstacleCourseMode === 'manual') && (
+          {/* Touch / On-screen Play Controls for Side-Scroller, Stride Manual Course, or Dungeon Play Mode */}
+          {(overlays.playMode || overlays.obstacleCourseMode === 'manual' || overlays.platformerMode === 'manual') && (
             <>
               <div className="ms-touch-dpad">
                 <div />
@@ -1175,8 +1309,13 @@ export const App: React.FC = () => {
                 <button className="ms-btn ms-btn-sm" onClick={() => viewportRef.current?.sendPlayInput('crouch')}>
                   Slide / Crouch
                 </button>
-                <button className="ms-btn ms-btn-sm" onClick={() => viewportRef.current?.sendPlayInput('slash')}>
-                  Slash
+                <button
+                  className="ms-btn ms-btn-sm"
+                  onClick={() =>
+                    viewportRef.current?.sendPlayInput(overlays.platformerMode === 'manual' ? 'shoot' : 'slash')
+                  }
+                >
+                  {overlays.platformerMode === 'manual' ? 'Shoot Bolt (F)' : 'Slash'}
                 </button>
                 <button className="ms-btn ms-btn-sm" onClick={() => viewportRef.current?.sendPlayInput('reset')}>
                   Reset
@@ -1233,38 +1372,61 @@ export const App: React.FC = () => {
                       className={`ms-seg-btn ${createSubTab === 'ai' ? 'active' : ''}`}
                       onClick={() => setCreateSubTab('ai')}
                     >
-                      AI Providers (Tripo3D)
+                      GNM &amp; Tripo3D
                     </button>
                     <button
                       className={`ms-seg-btn ${createSubTab === 'local' ? 'active' : ''}`}
                       onClick={() => setCreateSubTab('local')}
                     >
-                      Local Studio (Free)
+                      Universal Studio (Free)
                     </button>
                   </div>
 
                   {createSubTab === 'ai' && (
-                    <TripoGenerateCard
-                      onModelReady={({ glbUrl, taskId, prompt, creditsConsumed, rigged }) => {
-                        commitSpecChange(
-                          {
-                            name: rigged ? 'Tripo3D Rigged Human' : 'Tripo3D Human',
-                            category: 'character_humanoid',
-                            engine: 'provider',
-                            providerId: 'tripo3d',
-                            externalGlbUrl: glbUrl,
-                            externalTaskId: taskId,
-                            externalPrompt: prompt
-                          },
-                          `Loaded Tripo3D Human (${creditsConsumed ?? '?'} cr)`
-                        );
-                        setStatusBanner(
-                          `Loaded Tripo3D human (${rigged ? '66-bone Mixamo biped' : 'PBR mesh'}) — equip gear or run Stride Obstacle Course!`
-                        );
-                      }}
-                      onStatusMessage={setStatusBanner}
-                      onOpenSettings={() => setSettingsOpen(true)}
-                    />
+                    <>
+                      <GnmGenerateCard
+                        onModelReady={({ glbUrl, variant, seed, expression, label }) => {
+                          commitSpecChange(
+                            {
+                              name: label,
+                              category: 'character_humanoid',
+                              engine: 'provider',
+                              providerId: 'google_gnm',
+                              externalGlbUrl: glbUrl,
+                              externalTaskId: `gnm-${variant}-${seed}`,
+                              externalPrompt: `Google GNM V4 ${variant} (seed ${seed})`,
+                              expression: (expression === 'jawOpen' || expression === 'blink' ? 'neutral' : expression) as ExpressionId
+                            },
+                            `Loaded ${label}`
+                          );
+                          setStatusBanner(
+                            `Loaded ${label} (Apache 2.0) — test 13 Expressions & EN/SV Lip Sync in Rig & Face!`
+                          );
+                        }}
+                        onStatusMessage={setStatusBanner}
+                      />
+                      <TripoGenerateCard
+                        onModelReady={({ glbUrl, taskId, prompt, creditsConsumed, rigged }) => {
+                          commitSpecChange(
+                            {
+                              name: rigged ? 'Tripo3D Rigged Human' : 'Tripo3D Human',
+                              category: 'character_humanoid',
+                              engine: 'provider',
+                              providerId: 'tripo3d',
+                              externalGlbUrl: glbUrl,
+                              externalTaskId: taskId,
+                              externalPrompt: prompt
+                            },
+                            `Loaded Tripo3D Human (${creditsConsumed ?? '?'} cr)`
+                          );
+                          setStatusBanner(
+                            `Loaded Tripo3D human (${rigged ? '66-bone Mixamo biped' : 'PBR mesh'}) — equip gear or run Stride Obstacle Course!`
+                          );
+                        }}
+                        onStatusMessage={setStatusBanner}
+                        onOpenSettings={() => setSettingsOpen(true)}
+                      />
+                    </>
                   )}
 
                   {createSubTab === 'local' && (
@@ -1297,30 +1459,39 @@ export const App: React.FC = () => {
                           Switch Back to Local Procedural Rig
                         </button>
                       )}
-                      <div className="ms-grid-2">
-                        {ASSET_CATEGORIES.map((cat) => (
-                          <button
-                            key={cat.id}
-                            className={`ms-btn ms-btn-sm ${!spec.externalGlbUrl && spec.category === cat.id ? 'active' : ''}`}
-                            onClick={() => {
-                              const defaultClip = cat.id === 'character_quadruped' ? 'quad_trot' : 'idle';
-                              commitSpecChange(
-                                {
-                                  category: cat.id,
-                                  name: cat.label,
-                                  activeClipId: defaultClip,
-                                  externalGlbUrl: null,
-                                  engine: 'local_procedural'
-                                },
-                                `Switch to ${cat.label}`
-                              );
-                            }}
-                            style={{ justifyContent: 'flex-start' }}
-                          >
-                            {cat.label}
-                          </button>
-                        ))}
-                      </div>
+                      {(['Characters', 'Creatures & Robots', 'Nature & Cosmic', 'Architecture & Props'] as const).map((groupName) => (
+                        <div key={groupName} style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
+                          <div style={{ fontSize: 10.5, fontWeight: 700, color: '#7dd3fc', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                            {groupName}
+                          </div>
+                          <div className="ms-grid-2">
+                            {ASSET_CATEGORIES.filter((c) => c.group === groupName).map((cat) => (
+                              <button
+                                key={cat.id}
+                                className={`ms-btn ms-btn-sm ${!spec.externalGlbUrl && spec.category === cat.id ? 'active' : ''}`}
+                                onClick={() => {
+                                  const defaultClip = cat.id === 'character_quadruped' ? 'quad_trot' : 'idle';
+                                  commitSpecChange(
+                                    {
+                                      category: cat.id,
+                                      name: cat.label,
+                                      activeClipId: defaultClip,
+                                      externalGlbUrl: null,
+                                      externalTaskId: null,
+                                      engine: 'local_procedural',
+                                      providerId: null
+                                    },
+                                    `Switch to ${cat.label}`
+                                  );
+                                }}
+                                style={{ justifyContent: 'flex-start' }}
+                              >
+                                {cat.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
 
@@ -1335,10 +1506,25 @@ export const App: React.FC = () => {
                         <Columns2 size={12} /> {overlays.multiView ? 'Single View' : '4-Side Multi-View'}
                       </button>
                       <button
+                        className={`ms-btn ms-btn-sm ${overlays.platformerMode !== 'off' ? 'success' : ''}`}
+                        onClick={() => togglePlatformerMode(overlays.platformerMode === 'off' ? 'auto_demo' : 'off')}
+                      >
+                        <Gamepad2 size={12} /> 2D Side-Scroller
+                      </button>
+                      <button
                         className={`ms-btn ms-btn-sm ${overlays.obstacleCourseMode === 'auto_run' ? 'success' : ''}`}
                         onClick={() => toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')}
                       >
                         <Footprints size={12} /> Stride Course
+                      </button>
+                      <button
+                        className="ms-btn ms-btn-sm"
+                        onClick={() => {
+                          setActiveMode('world');
+                          setWorldSubTab('2d');
+                        }}
+                      >
+                        <Sparkles size={12} /> 3D→2D Pixels
                       </button>
                     </div>
                   </div>
@@ -1729,51 +1915,88 @@ export const App: React.FC = () => {
                   </div>
 
                   {motionSubTab === 'course' && (
-                    <div className="ms-section">
-                      <div className="ms-section-title">
-                        <span>Stride 36m Obstacle Testing Track</span>
-                        <Footprints size={13} color="#38bdf8" />
+                    <>
+                      <div className="ms-section" style={{ borderColor: 'rgba(56,189,248,0.45)' }}>
+                        <div className="ms-section-title">
+                          <span>QuickPlay: 2.5D Side-Scroller Platformer</span>
+                          <Gamepad2 size={13} color="#38bdf8" />
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.45 }}>
+                          Super Mario Wonder-style side-view test course with <b>double-jump</b>, <b>bouncy spring</b>,{' '}
+                          <b>moving Wonder platforms</b>, <b>slide warp pipe</b>, <b>19 coins</b>, and{' '}
+                          <b>side-shooter energy bolts (F)</b> against patrolling enemies!
+                        </div>
+                        <div className="ms-grid-2">
+                          <button
+                            className={`ms-btn ${overlays.platformerMode === 'auto_demo' ? 'success' : 'primary'}`}
+                            onClick={() =>
+                              togglePlatformerMode(overlays.platformerMode === 'auto_demo' ? 'off' : 'auto_demo')
+                            }
+                          >
+                            <Play size={13} /> {overlays.platformerMode === 'auto_demo' ? 'Stop 2D Demo' : '2D Auto-Demo'}
+                          </button>
+                          <button
+                            className={`ms-btn ${overlays.platformerMode === 'manual' ? 'success' : ''}`}
+                            onClick={() =>
+                              togglePlatformerMode(overlays.platformerMode === 'manual' ? 'off' : 'manual')
+                            }
+                          >
+                            <Gamepad2 size={13} /> {overlays.platformerMode === 'manual' ? 'Exit 2D Play' : 'Manual 2D Play'}
+                          </button>
+                        </div>
+                        {overlays.platformerMode !== 'off' && (
+                          <button className="ms-btn ms-btn-sm" onClick={() => togglePlatformerMode('off')}>
+                            Return to Studio Pedestal
+                          </button>
+                        )}
                       </div>
-                      <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.45 }}>
-                        Send your character (Local Rig or Tripo3D Rigged Human with any equipped armor &amp; backpack) through a
-                        metered 36m locomotion track: <b>Sprint → Low Hurdle → Tactical Slide → Chasm Gap Jump → Vault Block → Stairs → Drop Roll → Target Strike</b>.
-                      </div>
-                      <div className="ms-grid-2">
+
+                      <div className="ms-section">
+                        <div className="ms-section-title">
+                          <span>Stride 36m Obstacle Testing Track</span>
+                          <Footprints size={13} color="#38bdf8" />
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.45 }}>
+                          Send your character (Local Rig or Tripo3D Rigged Human with any equipped armor &amp; backpack) through a
+                          metered 36m locomotion track: <b>Sprint → Low Hurdle → Tactical Slide → Chasm Gap Jump → Vault Block → Stairs → Drop Roll → Target Strike</b>.
+                        </div>
+                        <div className="ms-grid-2">
+                          <button
+                            className={`ms-btn ${overlays.obstacleCourseMode === 'auto_run' ? 'success' : 'primary'}`}
+                            onClick={() =>
+                              toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')
+                            }
+                          >
+                            <Play size={13} /> {overlays.obstacleCourseMode === 'auto_run' ? 'Stop Auto-Run' : 'Auto-Run Course'}
+                          </button>
+                          <button
+                            className={`ms-btn ${overlays.obstacleCourseMode === 'manual' ? 'success' : ''}`}
+                            onClick={() =>
+                              toggleStrideCourse(overlays.obstacleCourseMode === 'manual' ? 'off' : 'manual')
+                            }
+                          >
+                            <Gamepad2 size={13} /> Manual Drive
+                          </button>
+                        </div>
+                        {overlays.obstacleCourseMode !== 'off' && (
+                          <button className="ms-btn ms-btn-sm" onClick={() => toggleStrideCourse('off')}>
+                            Return to Studio Pedestal
+                          </button>
+                        )}
+                        <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 4 }}>
+                          Quick Parkour Test Kit:
+                        </div>
                         <button
-                          className={`ms-btn ${overlays.obstacleCourseMode === 'auto_run' ? 'success' : 'primary'}`}
-                          onClick={() =>
-                            toggleStrideCourse(overlays.obstacleCourseMode === 'auto_run' ? 'off' : 'auto_run')
-                          }
+                          className="ms-btn ms-btn-sm"
+                          onClick={() => {
+                            const runner = GEAR_LOADOUT_PRESETS[0];
+                            commitSpecChange({ gear: { ...spec.gear, ...runner.gear } }, 'Equip Stride Runner Kit');
+                          }}
                         >
-                          <Play size={13} /> {overlays.obstacleCourseMode === 'auto_run' ? 'Stop Auto-Run' : 'Auto-Run Course'}
-                        </button>
-                        <button
-                          className={`ms-btn ${overlays.obstacleCourseMode === 'manual' ? 'success' : ''}`}
-                          onClick={() =>
-                            toggleStrideCourse(overlays.obstacleCourseMode === 'manual' ? 'off' : 'manual')
-                          }
-                        >
-                          <Gamepad2 size={13} /> Manual Drive
+                          Equip Standard &ldquo;Stride Runner&rdquo; Gear Kit
                         </button>
                       </div>
-                      {overlays.obstacleCourseMode !== 'off' && (
-                        <button className="ms-btn ms-btn-sm" onClick={() => toggleStrideCourse('off')}>
-                          Return to Studio Pedestal
-                        </button>
-                      )}
-                      <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 4 }}>
-                        Quick Parkour Test Kit:
-                      </div>
-                      <button
-                        className="ms-btn ms-btn-sm"
-                        onClick={() => {
-                          const runner = GEAR_LOADOUT_PRESETS[0];
-                          commitSpecChange({ gear: { ...spec.gear, ...runner.gear } }, 'Equip Stride Runner Kit');
-                        }}
-                      >
-                        Equip Standard &ldquo;Stride Runner&rdquo; Gear Kit
-                      </button>
-                    </div>
+                    </>
                   )}
 
                   {motionSubTab === 'library' && (
@@ -2059,9 +2282,16 @@ export const App: React.FC = () => {
                   )}
 
                   {worldSubTab === '2d' && (
-                    <TwoDPanel
-                      onCaptureSpriteSheet={() => viewportRef.current?.captureEightDirectionSpriteSheet(128) ?? null}
-                    />
+                    <>
+                      <PixelConverterPanel
+                        onConvert3DTo2D={(config) => viewportRef.current?.capturePixelSprites(config) ?? null}
+                        assetName={spec.name}
+                        activeClipId={spec.activeClipId}
+                      />
+                      <TwoDPanel
+                        onCaptureSpriteSheet={() => viewportRef.current?.captureEightDirectionSpriteSheet(128) ?? null}
+                      />
+                    </>
                   )}
                 </>
               )}
@@ -2101,7 +2331,11 @@ export const App: React.FC = () => {
                 {playing ? <Pause size={12} /> : <Play size={12} />} {playing ? 'Pause' : 'Play'}
               </button>
               <span style={{ fontWeight: 600, fontSize: 12 }}>
-                {overlays.obstacleCourseMode === 'auto_run' ? courseZone || 'Stride Course' : activeClip.name}
+                {overlays.platformerMode !== 'off'
+                  ? platformerHud?.zoneLabel || '2.5D Side-Scroller'
+                  : overlays.obstacleCourseMode === 'auto_run'
+                    ? courseZone || 'Stride Course'
+                    : activeClip.name}
               </span>
               <span className="ms-badge cyan">{activeClip.group.replace('_', ' ')}</span>
               <span style={{ fontSize: 11, color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
@@ -2165,10 +2399,11 @@ export const App: React.FC = () => {
       {/* GLOBAL COMMAND PALETTE (Cmd/Ctrl+K) */}
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={commandItems} />
 
-      {/* EXTERNAL PROVIDERS & SETTINGS MODAL (Responsive on Desktop + Mobile) */}
+      {/* EXTERNAL PROVIDERS, AI LLMS & TOKEN LEDGER MODAL (Responsive on Desktop + Mobile) */}
       <ProviderSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        initialSection={settingsSection}
         registry={registry}
         providers={providers}
         onChangeProviders={(next) => {
@@ -2180,6 +2415,17 @@ export const App: React.FC = () => {
           setBudgetPolicy(next);
           void saveKv('budget_policy', next);
         }}
+        llmProviders={llmProviders}
+        onChangeLlmProviders={(next) => {
+          setLlmProviders(next);
+          void saveKv('llm_providers', next);
+        }}
+        thresholdPolicy={thresholdPolicy}
+        onChangeThresholdPolicy={(next) => {
+          setThresholdPolicy(next);
+          void saveKv('token_threshold_policy', next);
+        }}
+        tokenLedger={globalTokenLedger}
       />
     </div>
   );
