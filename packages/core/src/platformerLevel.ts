@@ -83,6 +83,16 @@ export interface SideScrollerInput {
   sprint?: boolean;
 }
 
+export type SideScrollerJumpStyle =
+  | 'none'
+  | 'normal'
+  | 'hop'
+  | 'double'
+  | 'long_jump'
+  | 'backflip'
+  | 'stomp_bounce'
+  | 'spring';
+
 export interface SideScrollerPlayerState {
   x: number;
   y: number;
@@ -94,6 +104,25 @@ export interface SideScrollerPlayerState {
   yaw: number;
   grounded: boolean;
   jumpsRemaining: number;
+  /** Grace window after stepping off a ledge where jumping is still permitted (seconds). */
+  coyoteTimer: number;
+  /** Pre-landing jump input buffer window (seconds). */
+  jumpBufferTimer: number;
+  /** Smooth distributed upward-velocity braking when Jump is released early. */
+  jumpCutRemaining: number;
+  jumpCutProgress: number;
+  /** True when launched by a spring or stomp bounce (protects authored arc from jump-cut). */
+  launched: boolean;
+  jumpStyle: SideScrollerJumpStyle;
+  /** True while reversing direction at speed on the ground. */
+  skidding: boolean;
+  /** Mid-air Ground-Pound Stomp state (brief hang then fast vertical plunge). */
+  stompActive: boolean;
+  stompHoldTimer: number;
+  stompCombo: number;
+  /** Last moving platform velocity for natural takeoff momentum inheritance. */
+  liftVx: number;
+  liftVy: number;
   sliding: boolean;
   slideTimer: number;
   shootCooldown: number;
@@ -109,6 +138,7 @@ export interface SideScrollerPlayerState {
   zoneLabel: string;
   timeSec: number;
   prevJumpHeld: boolean;
+  prevSlideHeld: boolean;
   prevShootHeld: boolean;
   nextProjectileId: number;
   platforms: SideScrollerPlatform[];
@@ -145,15 +175,31 @@ export interface SideScrollerLevelHandle {
   sampleAutoDemo: (timeSec: number) => SideScrollerAutoDemoSample;
 }
 
-const GRAVITY_DOWN = 22.0;
-const GRAVITY_RISE_RELEASE = 31.0;
-const JUMP_VY = 8.9;
-const DOUBLE_JUMP_VY = 7.9;
+// Smooth Mario-grade jump envelope constants
+const GRAVITY_RISE = 23.5;
+const GRAVITY_APEX = 13.8;
+const GRAVITY_FALL = 31.5;
+const APEX_VEL_THRESH = 2.15;
+const MAX_FALL_SPEED = -19.5;
+const JUMP_VY = 9.4;
+const JUMP_SPRINT_BONUS = 0.85;
+const JUMP_CUT_MULT = 0.52;
+const JUMP_CUT_DURATION = 0.065;
+const DOUBLE_JUMP_VY = 8.2;
+const COYOTE_TIME = 0.12;
+const JUMP_BUFFER_TIME = 0.15;
+const CORNER_NUDGE_M = 0.24;
+const SKID_DECEL = 58.0;
 const PLAYER_HALF_W = 0.34;
 const PLAYER_STAND_H = 1.65;
 const PLAYER_SLIDE_H = 0.84;
 const MAX_PROJECTILES = 12;
 const GOAL_X = 30.8;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / Math.max(1e-6, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
 
 function createInitialPlatforms(): SideScrollerPlatform[] {
   return [
@@ -322,6 +368,18 @@ export function createSideScrollerState(): SideScrollerPlayerState {
     yaw: Math.PI / 2,
     grounded: true,
     jumpsRemaining: 2,
+    coyoteTimer: COYOTE_TIME,
+    jumpBufferTimer: 0,
+    jumpCutRemaining: 0,
+    jumpCutProgress: 0,
+    launched: false,
+    jumpStyle: 'none',
+    skidding: false,
+    stompActive: false,
+    stompHoldTimer: 0,
+    stompCombo: 0,
+    liftVx: 0,
+    liftVy: 0,
     sliding: false,
     slideTimer: 0,
     shootCooldown: 0,
@@ -337,6 +395,7 @@ export function createSideScrollerState(): SideScrollerPlayerState {
     zoneLabel: '1. Wonder Meadow',
     timeSec: 0,
     prevJumpHeld: false,
+    prevSlideHeld: false,
     prevShootHeld: false,
     nextProjectileId: 1,
     platforms: createInitialPlatforms(),
@@ -376,8 +435,13 @@ function isUnderOverheadPipe(x: number, y: number, platforms: SideScrollerPlatfo
 
 /**
  * Steps 2.5D side-scrolling platformer + side-shooter physics along the X/Y plane (Z = 0).
- * Supports smooth run/facing, variable jump + double-jump, crouch/slide under low pipes,
- * moving platforms, bouncy spring pads, coin pickups, stomping, and energy-bolt shooting.
+ * Features authentic Mario-grade jump feel:
+ * - Coyote time (120 ms) + pre-landing jump input buffer (150 ms)
+ * - Smooth asymmetric gravity envelope with apex hang-time when Jump is held
+ * - Distributed 65 ms variable-height jump-cut (preserving spring/stomp arcs)
+ * - Momentum-coupled sprint jump bonus & moving-platform velocity inheritance
+ * - Skid turnaround, Crouch Backflip, Sprint Long Jump, Mid-Air Ground-Pound Stomp,
+ *   and ceiling corner-correction nudging
  */
 export function stepSideScrollerPhysics(
   state: SideScrollerPlayerState,
@@ -419,8 +483,17 @@ export function stepSideScrollerPhysics(
   }
 
   if (ridingPlatform && ridingPlatform.prevX !== undefined && ridingPlatform.prevY !== undefined) {
-    state.x += ridingPlatform.x - ridingPlatform.prevX;
-    state.y += ridingPlatform.y - ridingPlatform.prevY;
+    const platDx = ridingPlatform.x - ridingPlatform.prevX;
+    const platDy = ridingPlatform.y - ridingPlatform.prevY;
+    state.x += platDx;
+    state.y += platDy;
+    if (dt > 1e-4) {
+      state.liftVx = platDx / dt;
+      state.liftVy = platDy / dt;
+    }
+  } else if (state.grounded) {
+    state.liftVx = 0;
+    state.liftVy = 0;
   }
 
   // 2. Cooldowns & timers
@@ -431,9 +504,32 @@ export function stepSideScrollerPhysics(
     sp.bounceTimer = Math.max(0, sp.bounceTimer - dt);
   }
 
-  // 3. Horizontal movement & facing
+  // 3. Coyote & Jump Input Buffer timers
+  if (state.grounded) {
+    state.coyoteTimer = COYOTE_TIME;
+    state.launched = false;
+    state.jumpCutRemaining = 0;
+    state.stompActive = false;
+    state.stompHoldTimer = 0;
+    state.stompCombo = 0;
+    state.jumpStyle = 'none';
+  } else if (state.coyoteTimer > 0) {
+    state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
+  }
+
+  const jumpTriggered = input.jumpPressed ?? (input.jump && !state.prevJumpHeld);
+  const jumpReleased = !input.jump && state.prevJumpHeld;
+  const slideEdge = input.slide && !state.prevSlideHeld;
+
+  if (jumpTriggered) {
+    state.jumpBufferTimer = JUMP_BUFFER_TIME;
+  } else if (state.jumpBufferTimer > 0) {
+    state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
+  }
+
+  // 4. Horizontal movement, Skid Turnaround, & Crouch/Slide
   const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  if (moveDir !== 0) {
+  if (moveDir !== 0 && !state.stompActive) {
     state.facing = moveDir > 0 ? 1 : -1;
     state.yaw = state.facing === 1 ? Math.PI / 2 : -Math.PI / 2;
   }
@@ -449,46 +545,134 @@ export function stepSideScrollerPhysics(
     state.slideTimer = Math.max(0, state.slideTimer - dt);
   }
 
+  // Mid-air Ground-Pound Stomp trigger (press Down/Slide while airborne)
+  if (!state.grounded && slideEdge && !state.stompActive && state.y > 0.55) {
+    state.stompActive = true;
+    state.stompHoldTimer = 0.095;
+    state.vx *= 0.2;
+    state.vy = 0;
+    state.jumpCutRemaining = 0;
+  }
+
   const maxSpeed = state.sliding
     ? state.slideTimer > 0
       ? 6.6
       : 3.1
     : input.sprint
-      ? 6.7
-      : 5.2;
-  const accel = state.grounded ? (state.sliding ? 18 : 34) : 22;
-  const targetVx = moveDir * maxSpeed;
+      ? 7.1
+      : 5.4;
 
-  if (moveDir !== 0) {
-    if (state.vx < targetVx) state.vx = Math.min(targetVx, state.vx + accel * dt);
-    else if (state.vx > targetVx) state.vx = Math.max(targetVx, state.vx - accel * dt);
-  } else {
-    const decel = state.grounded ? (state.sliding ? 12 : 28) : 8;
-    if (Math.abs(state.vx) <= decel * dt) state.vx = 0;
-    else state.vx -= Math.sign(state.vx) * decel * dt;
+  // Skid detection when reversing direction at speed on the ground
+  const reversingAtSpeed =
+    state.grounded && !state.sliding && moveDir !== 0 && Math.sign(state.vx) !== 0 && Math.sign(state.vx) !== moveDir && Math.abs(state.vx) > 2.0;
+  state.skidding = reversingAtSpeed;
+
+  const targetVx = state.stompActive ? 0 : moveDir * maxSpeed;
+  if (!state.stompActive) {
+    if (moveDir !== 0) {
+      const accel = state.grounded
+        ? reversingAtSpeed
+          ? SKID_DECEL
+          : state.sliding
+            ? 18
+            : 38
+        : 24;
+      if (state.vx < targetVx) state.vx = Math.min(targetVx, state.vx + accel * dt);
+      else if (state.vx > targetVx) state.vx = Math.max(targetVx, state.vx - accel * dt);
+    } else {
+      const decel = state.grounded ? (state.sliding ? 12 : 30) : 5.5;
+      if (Math.abs(state.vx) <= decel * dt) state.vx = 0;
+      else state.vx -= Math.sign(state.vx) * decel * dt;
+    }
   }
 
-  // 4. Jump & Double-Jump
-  const jumpTriggered = input.jumpPressed ?? (input.jump && !state.prevJumpHeld);
-  if (jumpTriggered && !mustStayLow) {
-    if (state.grounded) {
-      state.vy = JUMP_VY;
+  // 5. Execute Buffered / Coyote Jump (with Backflip, Long Jump, & Double-Jump)
+  if (state.jumpBufferTimer > 0 && !mustStayLow) {
+    if (state.coyoteTimer > 0) {
+      const sprintBonus = Math.min(JUMP_SPRINT_BONUS, Math.abs(state.vx) * 0.11);
+      const inheritedX = THREE.MathUtils.clamp(state.liftVx * 0.78, -2.6, 2.6);
+      const inheritedY = THREE.MathUtils.clamp(state.liftVy * (state.liftVy > 0 ? 0.72 : 0.25), -0.8, 1.5);
+
+      if (state.sliding && Math.abs(state.vx) < 0.85) {
+        // Mario Crouch Backflip: extra height + slight backward arc
+        state.vy = JUMP_VY * 1.16 + inheritedY;
+        state.vx = -state.facing * 2.4 + inheritedX;
+        state.jumpStyle = 'backflip';
+      } else if (state.sliding && Math.abs(state.vx) >= 2.8) {
+        // Mario Sprint Long Jump: low arc, fast forward surge across wide chasms
+        state.vy = JUMP_VY * 0.86 + inheritedY;
+        state.vx = state.facing * Math.max(8.2, Math.abs(state.vx) + 1.4) + inheritedX;
+        state.jumpStyle = 'long_jump';
+      } else {
+        // Standard / Sprint-boosted Mario Jump
+        state.vy = JUMP_VY + sprintBonus + inheritedY;
+        state.vx += inheritedX;
+        state.jumpStyle = 'normal';
+      }
+
+      // If player tapped Jump and already released before landing buffer fired, schedule smooth hop cut
+      state.jumpCutRemaining = !input.jump ? state.vy * (1 - JUMP_CUT_MULT) : 0;
+      state.jumpCutProgress = 0;
       state.grounded = false;
       state.sliding = false;
+      state.launched = false;
+      state.coyoteTimer = 0;
+      state.jumpBufferTimer = 0;
       state.jumpsRemaining = 1;
-    } else if (state.jumpsRemaining > 0) {
+      state.liftVx = 0;
+      state.liftVy = 0;
+    } else if (jumpTriggered && state.jumpsRemaining > 0 && !state.stompActive) {
+      // Crisp mid-air Double-Jump
       state.vy = DOUBLE_JUMP_VY;
       state.jumpsRemaining -= 1;
       state.sliding = false;
+      state.launched = false;
+      state.jumpCutRemaining = 0;
+      state.jumpBufferTimer = 0;
+      state.jumpStyle = 'double';
     }
   }
+
+  // Smooth distributed jump-release braking (over 65 ms instead of a jarring 1-frame snap)
+  if (jumpReleased && state.vy > 2.6 && !state.launched && state.jumpCutRemaining <= 0 && !state.stompActive) {
+    state.jumpCutRemaining = state.vy * (1 - JUMP_CUT_MULT);
+    state.jumpCutProgress = 0;
+    if (state.jumpStyle === 'normal') state.jumpStyle = 'hop';
+  }
+  if (state.jumpCutRemaining > 0 && !state.launched && state.vy > 0) {
+    const prevT = state.jumpCutProgress;
+    const nextT = Math.min(1, prevT + dt / JUMP_CUT_DURATION);
+    const deltaCut = smoothstep(0, 1, nextT) - smoothstep(0, 1, prevT);
+    state.vy = Math.max(0, state.vy - state.jumpCutRemaining * deltaCut);
+    state.jumpCutProgress = nextT;
+    if (nextT >= 1) state.jumpCutRemaining = 0;
+  } else {
+    state.jumpCutRemaining = 0;
+  }
+
   state.prevJumpHeld = input.jump;
+  state.prevSlideHeld = input.slide;
 
-  // 5. Gravity (snappier arc if jump button released early)
-  const grav = !input.jump && state.vy > 2.8 ? GRAVITY_RISE_RELEASE : GRAVITY_DOWN;
-  state.vy = Math.max(-16.0, state.vy - grav * dt);
+  // 6. Smooth Asymmetric Gravity Envelope with Apex Hang-Time (or Ground-Pound Plunge)
+  if (state.stompActive) {
+    if (state.stompHoldTimer > 0) {
+      state.stompHoldTimer = Math.max(0, state.stompHoldTimer - dt);
+      state.vy = 0;
+    } else {
+      state.vy = -18.5;
+    }
+  } else {
+    const riseBlend = smoothstep(-0.6, 0.6, state.vy);
+    const baseGravity = THREE.MathUtils.lerp(GRAVITY_FALL, GRAVITY_RISE, riseBlend);
+    const apexHang =
+      input.jump && !state.grounded
+        ? 1 - smoothstep(APEX_VEL_THRESH * 0.5, APEX_VEL_THRESH * 1.55, Math.abs(state.vy))
+        : 0;
+    const grav = THREE.MathUtils.lerp(baseGravity, GRAVITY_APEX, apexHang);
+    state.vy = Math.max(MAX_FALL_SPEED, state.vy - grav * dt);
+  }
 
-  // 6. Integrate X & resolve solid horizontal collisions
+  // 7. Integrate X & resolve solid horizontal collisions
   const playerH = state.sliding ? PLAYER_SLIDE_H : PLAYER_STAND_H;
   const prevX = state.x;
   const prevY = state.y;
@@ -513,7 +697,7 @@ export function stepSideScrollerPhysics(
     }
   }
 
-  // 7. Integrate Y & resolve vertical landings / head bumps
+  // 8. Integrate Y & resolve vertical landings / head bumps + Mario ceiling corner-correction
   state.y += state.vy * dt;
   state.grounded = false;
 
@@ -528,16 +712,33 @@ export function stepSideScrollerPhysics(
     const pBottom = p.y - p.height;
 
     // Landing on top surface
-    if (state.vy <= 0 && prevY >= pTop - 0.14 && state.y <= pTop + 0.04) {
+    if (state.vy <= 0 && prevY >= pTop - 0.16 && state.y <= pTop + 0.04) {
       state.y = pTop;
       state.vy = 0;
       state.grounded = true;
       state.jumpsRemaining = 2;
+      if (state.stompActive && (p.kind === 'wonder_block' || p.kind === 'brick')) {
+        p.bumpTimer = 0.28;
+        state.score += 50;
+      }
+      state.stompActive = false;
     } else if (state.vy > 0) {
       // Head bump on underside of solid blocks or wonder/brick blocks
       const prevHead = prevY + playerH;
       const currHead = state.y + playerH;
       if (prevHead <= pBottom + 0.14 && currHead >= pBottom) {
+        // Mario Ceiling Corner-Correction: nudge cleanly around outer block edges
+        const leftOverlap = state.x + PLAYER_HALF_W - pLeft;
+        const rightOverlap = pRight - (state.x - PLAYER_HALF_W);
+        if (!p.oneWay && leftOverlap > 0 && leftOverlap <= CORNER_NUDGE_M) {
+          state.x = pLeft - PLAYER_HALF_W - 0.01;
+          continue;
+        }
+        if (!p.oneWay && rightOverlap > 0 && rightOverlap <= CORNER_NUDGE_M) {
+          state.x = pRight + PLAYER_HALF_W + 0.01;
+          continue;
+        }
+
         if (!p.oneWay) {
           state.y = pBottom - playerH;
           state.vy = -0.8;
@@ -557,11 +758,12 @@ export function stepSideScrollerPhysics(
     state.vx = 0;
     state.vy = 0;
     state.grounded = false;
+    state.stompActive = false;
     state.jumpsRemaining = 2;
     state.hurtTimer = 0.65;
   }
 
-  // 8. Spring Pad bounce
+  // 9. Spring Pad bounce (authored trajectory protected from jump-cut)
   for (const sp of state.springs) {
     if (
       Math.abs(state.x - sp.x) <= sp.width * 0.5 + PLAYER_HALF_W &&
@@ -573,13 +775,17 @@ export function stepSideScrollerPhysics(
       state.vy = sp.launchVy;
       state.grounded = false;
       state.sliding = false;
+      state.stompActive = false;
+      state.launched = true;
+      state.jumpCutRemaining = 0;
+      state.jumpStyle = 'spring';
       state.jumpsRemaining = 1;
       sp.bounceTimer = 0.45;
       state.score += 50;
     }
   }
 
-  // 9. Coin collection
+  // 10. Coin collection
   const playerCenterY = state.y + playerH * 0.52;
   for (const c of state.coins) {
     if (c.collected) continue;
@@ -591,10 +797,10 @@ export function stepSideScrollerPhysics(
     }
   }
 
-  // 10. Side-Shooter projectile firing
+  // 11. Side-Shooter projectile firing
   if (input.shoot && state.shootCooldown <= 0) {
-    state.shootCooldown = 0.24;
-    state.shootPoseTimer = 0.28;
+    state.shootCooldown = 0.22;
+    state.shootPoseTimer = 0.26;
     const boltY = state.y + (state.sliding ? 0.5 : 1.06);
     const boltX = state.x + state.facing * 0.58;
     if (state.projectiles.length >= MAX_PROJECTILES) {
@@ -611,7 +817,7 @@ export function stepSideScrollerPhysics(
   }
   state.prevShootHeld = input.shoot;
 
-  // 11. Update patrolling enemies
+  // 12. Update patrolling enemies
   for (const e of state.enemies) {
     e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
     if (!e.alive) {
@@ -627,18 +833,23 @@ export function stepSideScrollerPhysics(
       e.dir = -1;
     }
 
-    // Player vs Enemy stomp or knockback
+    // Player vs Enemy stomp (normal or Ground-Pound Stomp) or knockback
     const dx = Math.abs(state.x - e.x);
     const dy = state.y - e.y;
-    if (dx < 0.68 && dy > -0.4 && dy < 0.92) {
-      if (state.vy < -0.5 && prevY >= e.y + 0.42) {
-        // Classic Mario stomp!
+    if (dx < 0.72 && dy > -0.4 && dy < 0.96) {
+      if ((state.vy < -0.5 && prevY >= e.y + 0.36) || state.stompActive) {
+        // Classic Mario stomp with combo multiplier & high-bounce if Jump is held!
         e.hp = 0;
         e.alive = false;
-        e.hitFlashTimer = 0.25;
+        e.hitFlashTimer = 0.28;
         state.enemiesDefeated += 1;
-        state.score += 250;
-        state.vy = 7.4;
+        state.stompCombo += 1;
+        state.score += 250 * state.stompCombo;
+        state.vy = state.stompActive ? 8.8 : input.jump ? 9.1 : 7.2;
+        state.stompActive = false;
+        state.launched = true;
+        state.jumpCutRemaining = 0;
+        state.jumpStyle = 'stomp_bounce';
         state.jumpsRemaining = 1;
       } else if (state.hurtTimer <= 0) {
         state.hurtTimer = 0.85;
@@ -649,7 +860,7 @@ export function stepSideScrollerPhysics(
     }
   }
 
-  // 12. Step projectiles & resolve hits against enemies & solid geometry
+  // 13. Step projectiles & resolve hits against enemies & solid geometry
   for (const proj of state.projectiles) {
     if (!proj.active) continue;
     proj.x += proj.vx * dt;
@@ -694,21 +905,26 @@ export function stepSideScrollerPhysics(
   }
   state.projectiles = state.projectiles.filter((p) => p.active);
 
-  // 13. Goal Flagpole check
+  // 14. Goal Flagpole check
   if (!state.goalReached && state.x >= GOAL_X - 0.55 && state.y >= 1.1) {
     state.goalReached = true;
     state.score += 1000;
   }
 
-  // 14. Choose appropriate ModelScaper humanoid clip
+  // 15. Choose appropriate ModelScaper humanoid clip
   if (state.goalReached && Math.abs(state.vx) < 0.4 && state.grounded) {
     state.activeClipId = 'wave';
   } else if (state.hurtTimer > 0.45) {
     state.activeClipId = 'hit_front_heavy';
   } else if (state.shootPoseTimer > 0) {
     state.activeClipId = 'rifle_aim_fire';
+  } else if (state.stompActive) {
+    state.activeClipId = 'roll';
   } else if (!state.grounded) {
-    state.activeClipId = state.vy > 0.2 ? 'jump_running' : 'long_fall';
+    if (state.jumpStyle === 'backflip') state.activeClipId = 'roll';
+    else state.activeClipId = state.vy > 0.2 ? 'jump_running' : 'long_fall';
+  } else if (state.skidding) {
+    state.activeClipId = 'slide';
   } else if (state.sliding) {
     state.activeClipId = Math.abs(state.vx) > 0.7 ? 'slide' : 'crouch_idle';
   } else if (Math.abs(state.vx) > 5.4) {

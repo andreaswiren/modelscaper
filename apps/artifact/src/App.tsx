@@ -461,8 +461,8 @@ export const App: React.FC = () => {
       }
       setStatusBanner(
         mode === 'auto_demo'
-          ? 'QuickPlay 2.5D Side-Scroller (Wonder Style): Auto-Demo running jumps, slide pipe, spring bounce & side-shooter!'
-          : 'QuickPlay 2.5D Side-Scroller Manual: A/D run, Space double-jump, S/C slide under pipe, F shoot bolts!'
+          ? 'QuickPlay 2.5D Side-Scroller: Auto-Demo running jumps, slide pipe, spring bounce & side-shooter!'
+          : 'QuickPlay 2.5D Manual (Mario Physics): A/D run, Shift sprint, Space jump/double-jump (coyote+buffer), S+Space backflip/long-jump, S mid-air stomp, F shoot!'
       );
     } else {
       setCourseZone('');
@@ -1922,9 +1922,10 @@ export const App: React.FC = () => {
                           <Gamepad2 size={13} color="#38bdf8" />
                         </div>
                         <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.45 }}>
-                          Super Mario Wonder-style side-view test course with <b>double-jump</b>, <b>bouncy spring</b>,{' '}
-                          <b>moving Wonder platforms</b>, <b>slide warp pipe</b>, <b>19 coins</b>, and{' '}
-                          <b>side-shooter energy bolts (F)</b> against patrolling enemies!
+                          Mario-physics 2.5D side-view course with <b>coyote time</b>, <b>jump buffer</b>,{' '}
+                          <b>apex hang-time</b>, <b>crouch backflip</b>, <b>sprint long-jump</b>,{' '}
+                          <b>mid-air stomp</b>, <b>warp pipe slide</b>, <b>19 coins</b>, and{' '}
+                          <b>side-shooter energy bolts (F)</b>!
                         </div>
                         <div className="ms-grid-2">
                           <button
