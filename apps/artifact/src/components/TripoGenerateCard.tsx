@@ -13,12 +13,23 @@ interface ServerTripoStatus {
   balance?: { data?: { balance?: number; frozen?: number } } | null;
 }
 
+interface CachedTripoMeta {
+  genTaskId: string;
+  rigTaskId?: string | null;
+  prompt: string;
+  meshGlbUrl?: string | null;
+  riggedGlbUrl?: string | null;
+  creditsConsumedGen?: number | null;
+  creditsConsumedRig?: number | null;
+}
+
 export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
   onModelReady,
   onStatusMessage,
   onOpenSettings
 }) => {
   const [serverStatus, setServerStatus] = useState<ServerTripoStatus | null>(null);
+  const [cachedHuman, setCachedHuman] = useState<CachedTripoMeta | null>(null);
   const [prompt, setPrompt] = useState(
     'Realistic athletic human explorer standing in neutral A-pose facing forward, wearing simple base tunic and pants so armor and gear can be equipped, game-ready PBR textures, clean topology'
   );
@@ -37,6 +48,17 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
       }
     } catch {
       setServerStatus({ configured: false, baseUrl: 'https://openapi.tripo3d.ai/v3', balance: null });
+    }
+    try {
+      const mRes = await fetch('/generated/tripo-human-meta.json');
+      if (mRes.ok) {
+        const meta = (await mRes.json()) as CachedTripoMeta;
+        if (meta.riggedGlbUrl || meta.meshGlbUrl) {
+          setCachedHuman(meta);
+        }
+      }
+    } catch {
+      // no cached Tripo3D model yet
     }
   };
 
@@ -174,6 +196,25 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
           <span className="ms-badge cyan">Balance: {liveBalance.toLocaleString()} credits</span>
         )}
       </div>
+
+      {cachedHuman && (
+        <button
+          className="ms-btn success ms-btn-sm"
+          onClick={() => {
+            const url = cachedHuman.riggedGlbUrl || cachedHuman.meshGlbUrl || '';
+            if (!url) return;
+            onModelReady({
+              glbUrl: url,
+              taskId: cachedHuman.rigTaskId || cachedHuman.genTaskId,
+              prompt: cachedHuman.prompt,
+              creditsConsumed: (cachedHuman.creditsConsumedGen ?? 0) + (cachedHuman.creditsConsumedRig ?? 0),
+              rigged: Boolean(cachedHuman.riggedGlbUrl)
+            });
+          }}
+        >
+          <CheckCircle2 size={13} /> Load Saved Tripo3D Human ({cachedHuman.riggedGlbUrl ? 'Rigged GLB' : 'PBR GLB'})
+        </button>
+      )}
 
       <textarea
         className="ms-textarea"

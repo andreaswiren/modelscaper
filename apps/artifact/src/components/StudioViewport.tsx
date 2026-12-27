@@ -48,6 +48,8 @@ export interface ViewportOverlayState {
   leverPulled: boolean;
 }
 
+export type CameraPreset = 'front' | 'back' | 'left' | 'right' | 'three_quarter' | 'zoom_in' | 'zoom_out';
+
 export interface StudioViewportHandle {
   getActiveExportObject: () => THREE.Object3D | null;
   getActiveBones: () => Record<string, THREE.Object3D> | undefined;
@@ -55,6 +57,8 @@ export interface StudioViewportHandle {
   captureEightDirectionSpriteSheet: (frameSize?: number) => { dataUrl: string; metadata: object } | null;
   triggerImpact: (part: 'shoulder' | 'chest' | 'legs' | 'full_fall', force?: number) => void;
   sendPlayInput: (action: 'jump' | 'slash' | 'interact' | 'crouch' | 'reset') => void;
+  setPlayMoveKey: (key: string, pressed: boolean) => void;
+  setCameraPreset: (preset: CameraPreset) => void;
 }
 
 interface StudioViewportProps {
@@ -227,6 +231,44 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (action === 'interact') {
         onPlayInteract?.('Interacted with nearest dungeon object (door / lever / chest).');
       }
+    },
+    setPlayMoveKey(key, pressed) {
+      if (pressed) playStateRef.current.keys.add(key);
+      else playStateRef.current.keys.delete(key);
+    },
+    setCameraPreset(preset) {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (!camera || !controls) return;
+      const target = controls.target.clone();
+      const offset = camera.position.clone().sub(target);
+      const dist = Math.max(1.2, offset.length());
+
+      if (preset === 'zoom_in') {
+        offset.multiplyScalar(0.76);
+        if (offset.length() < 0.85) offset.setLength(0.85);
+        camera.position.copy(target).add(offset);
+      } else if (preset === 'zoom_out') {
+        offset.multiplyScalar(1.32);
+        if (offset.length() > 14) offset.setLength(14);
+        camera.position.copy(target).add(offset);
+      } else if (preset === 'front') {
+        camera.position.set(0, 1.35, dist);
+        controls.target.set(0, 0.95, 0);
+      } else if (preset === 'back') {
+        camera.position.set(0, 1.35, -dist);
+        controls.target.set(0, 0.95, 0);
+      } else if (preset === 'left') {
+        camera.position.set(dist, 1.3, 0);
+        controls.target.set(0, 0.95, 0);
+      } else if (preset === 'right') {
+        camera.position.set(-dist, 1.3, 0);
+        controls.target.set(0, 0.95, 0);
+      } else {
+        camera.position.set(2.2, 1.75, 3.0);
+        controls.target.set(0, 0.95, 0);
+      }
+      controls.update();
     }
   }));
 
@@ -251,6 +293,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
+    renderer.domElement.style.touchAction = 'none';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
@@ -258,6 +301,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.enablePan = true;
+    controls.enableZoom = true;
+    controls.rotateSpeed = 0.85;
+    controls.minDistance = 0.75;
+    controls.maxDistance = 18;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN
+    };
     controls.target.set(0, 0.95, 0);
     controlsRef.current = controls;
 
@@ -301,6 +353,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    const resizeObserver = new ResizeObserver(onResize);
+    resizeObserver.observe(container);
 
     // Keyboard listeners for Play Mode
     const onKeyDown = (e: KeyboardEvent) => {
@@ -537,6 +591,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
+      resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       controls.dispose();

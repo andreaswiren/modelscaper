@@ -454,3 +454,203 @@ textarea {
   background: rgba(168, 85, 247, 0.18);
   color: #d8b4fe;
 }
+
+/* ================= MOBILE-FIRST PARALLEL STUDIO INTERFACE ================= */
+.ms-mobile-preview-stage {
+  width: 100vw;
+  height: 100vh;
+  background: radial-gradient(circle at 50% 25%, #111b33 0%, #050811 80%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  gap: 8px;
+}
+
+.ms-mobile-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(430px, 100%);
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.ms-mobile-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  background: var(--bg-root);
+  overflow: hidden;
+}
+
+.ms-mobile-shell.phone-frame {
+  width: min(420px, 96vw);
+  height: min(820px, calc(100vh - 54px));
+  border-radius: 26px;
+  border: 2px solid #334873;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+}
+
+.ms-mobile-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: rgba(11, 16, 29, 0.92);
+  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  z-index: 20;
+}
+
+.ms-mobile-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  touch-action: none;
+  background: radial-gradient(circle at 50% 35%, #162038 0%, #080c17 75%);
+  overflow: hidden;
+}
+
+.ms-mobile-cam-strip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 15;
+}
+
+.ms-mobile-cam-btn {
+  width: 36px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(13, 19, 34, 0.82);
+  backdrop-filter: blur(8px);
+  color: #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.ms-mobile-cam-btn:active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: #38bdf8;
+}
+
+.ms-mobile-quick-strip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 54px;
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  z-index: 15;
+}
+
+.ms-mobile-quick-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.ms-mobile-orbit-hint {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(10, 15, 28, 0.78);
+  border: 1px solid rgba(51, 72, 115, 0.7);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 12;
+}
+
+.ms-mobile-sheet {
+  position: relative;
+  max-height: 44vh;
+  background: rgba(13, 19, 34, 0.96);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 16px 16px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 25;
+}
+
+.ms-mobile-sheet-handle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: #10182b;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.ms-mobile-sheet-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ms-mobile-nav {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  background: #0a0f1c;
+  border-top: 1px solid var(--border);
+  z-index: 30;
+}
+
+.ms-mobile-nav-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ms-mobile-nav-btn.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.ms-touch-dpad {
+  position: absolute;
+  bottom: 38px;
+  left: 12px;
+  display: grid;
+  grid-template-columns: repeat(3, 38px);
+  grid-template-rows: repeat(2, 38px);
+  gap: 4px;
+  z-index: 16;
+}

@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Shirt,
   Sliders,
+  Smartphone,
   Smile,
   Sparkles,
   Swords,
@@ -77,6 +78,7 @@ import { TwoDPanel } from './components/TwoDPanel';
 import { ApprovalCanvasPanel } from './components/ApprovalCanvasPanel';
 import { GearWardrobePanel } from './components/GearWardrobePanel';
 import { TripoGenerateCard } from './components/TripoGenerateCard';
+import { MobileStudioView } from './components/MobileStudioView';
 import {
   buildProjectBackup,
   loadAllVersionSnapshots,
@@ -128,6 +130,25 @@ export const App: React.FC = () => {
   const [rightTab, setRightTab] = useState<RightTab>('qa');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string>('ModelScaper Local Engine active — zero credits spent.');
+  const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 820 : false
+  );
+  const [uiMode, setUiMode] = useState<'auto' | 'desktop' | 'mobile'>(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('view');
+      if (q === 'mobile') return 'mobile';
+      if (q === 'desktop') return 'desktop';
+    }
+    return 'auto';
+  });
+
+  useEffect(() => {
+    const onResize = () => setIsSmallScreen(window.innerWidth <= 820);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const showMobileUi = uiMode === 'mobile' || (uiMode === 'auto' && isSmallScreen);
 
   // External providers & budgets persisted in IndexedDB
   const [providers, setProviders] = useState<ProviderInstanceConfig[]>(() => createInitialProviderConfigs(registry));
@@ -393,6 +414,57 @@ export const App: React.FC = () => {
 
   const formatMeasure = (m: number) => (useImperial ? `${(m * 3.28084).toFixed(2)} ft` : `${m.toFixed(2)} m`);
 
+  if (showMobileUi) {
+    return (
+      <>
+        <MobileStudioView
+          isSmallScreen={isSmallScreen}
+          viewportRef={viewportRef}
+          spec={spec}
+          clipVariant={clipVariant}
+          overlays={overlays}
+          ik={ik}
+          playing={playing}
+          scrubTime={scrubTime}
+          lipSyncTrack={lipSyncTrack}
+          lipSyncPlaying={lipSyncPlaying}
+          metrics={metrics}
+          qaReport={qaReport}
+          providersCount={providers.length}
+          statusBanner={statusBanner}
+          onTimeUpdate={setCurrentTime}
+          onMetricsUpdate={setMetrics}
+          onCommitSpec={commitSpecChange}
+          onUpdateOverlays={setOverlays}
+          onTogglePlay={() => {
+            setScrubTime(null);
+            setPlaying((p) => !p);
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onExportGLB={() => void handleExportGLB()}
+          onExportSTL={handleExportSTL}
+          onSwitchToDesktop={() => setUiMode('desktop')}
+          onStatusMessage={setStatusBanner}
+        />
+        <ProviderSettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          registry={registry}
+          providers={providers}
+          onChangeProviders={(next) => {
+            setProviders(next);
+            void saveKv('providers', next);
+          }}
+          budgetPolicy={budgetPolicy}
+          onChangeBudgetPolicy={(next) => {
+            setBudgetPolicy(next);
+            void saveKv('budget_policy', next);
+          }}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="ms-shell">
       {/* TOP BAR */}
@@ -409,6 +481,14 @@ export const App: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+          <button
+            className="ms-btn ms-btn-sm"
+            onClick={() => setUiMode('mobile')}
+            title="Switch to parallel Mobile Interface (Touch Orbit + Bottom Sheet)"
+          >
+            <Smartphone size={13} /> Mobile UI
+          </button>
+
           <button
             className={`ms-btn ms-btn-sm ${overlays.playMode ? 'success' : ''}`}
             onClick={() => {

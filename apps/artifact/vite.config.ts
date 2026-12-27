@@ -49,7 +49,7 @@ function tripoProxyPlugin(): Plugin {
             }
             let balance: unknown = null;
             try {
-              const accRes = await fetch(`${baseUrl}/account`, {
+              const accRes = await fetch(`${baseUrl}/account/balance`, {
                 headers: { Authorization: `Bearer ${apiKey}` }
               });
               if (accRes.ok) {
