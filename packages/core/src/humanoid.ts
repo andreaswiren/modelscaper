@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { AssetSpec, ExpressionId, HandPoseId, StyleConfig } from '@modelscaper/schema';
 import { attachOutlineIfNeeded, createStyledMaterial, PHASE1_LOOKS } from './styles';
 import { clampJointRadians } from './jointLimits';
+import { attachFullGearLoadout } from './gear';
 
 export interface RiggedCharacterHandle {
   root: THREE.Group;
@@ -115,8 +116,22 @@ export function buildHumanoidCharacter(spec: AssetSpec): RiggedCharacterHandle {
   const lowerLegLen = legLen * 0.49;
 
   const skinHex = '#eab696';
-  const tunicHex = spec.gear.torso === 'exo_vest' ? '#334155' : spec.gear.torso === 'cuirass' ? '#64748b' : '#2563eb';
-  const pantsHex = '#1e293b';
+  const tunicHex =
+    spec.gear.torso === 'none'
+      ? skinHex
+      : spec.gear.torso === 'exo_vest'
+        ? '#334155'
+        : spec.gear.torso === 'cuirass'
+          ? spec.gear.metalColor || '#94a3b8'
+          : spec.gear.primaryColor || '#2563eb';
+  const pantsHex =
+    spec.gear.legs === 'leather_leggings'
+      ? '#5c3a21'
+      : spec.gear.legs === 'cargo_pants'
+        ? '#334155'
+        : spec.gear.legs === 'plate_greaves'
+          ? '#334155'
+          : '#1e293b';
   const bootHex = '#452b1c';
   const hairHex = style.look === 'anime' ? '#3b2868' : style.look === 'cartoon' ? '#b45309' : '#2c1e16';
 
@@ -169,24 +184,12 @@ export function buildHumanoidCharacter(spec: AssetSpec): RiggedCharacterHandle {
   chestMesh.position.y = torsoLen * 0.28;
   chest.add(chestMesh);
 
-  // Back socket & cape
+  // Back socket (backpack, cape, quiver, jetpack attached by attachFullGearLoadout)
   const backSocket = new THREE.Group();
   backSocket.name = 'socket_back';
-  backSocket.position.set(0, torsoLen * 0.38, -0.14);
+  backSocket.position.set(0, torsoLen * 0.32, -0.13);
   chest.add(backSocket);
   sockets.back = backSocket;
-
-  if (spec.gear.cape) {
-    const capeGroup = new THREE.Group();
-    const capeMesh = registerMesh(
-      makePart(new THREE.BoxGeometry(0.38 * shoulderScale, torsoLen * 1.45, 0.025), '#991b1b', style, { roughness: 0.85 }, '#ef4444')
-    );
-    capeMesh.position.set(0, -torsoLen * 0.62, -0.05);
-    capeMesh.rotation.x = 0.14;
-    capeGroup.add(capeMesh);
-    backSocket.add(capeGroup);
-    gearGroups.cape = capeGroup;
-  }
 
   // NECK & HEAD
   const neck = new THREE.Group();
@@ -257,33 +260,6 @@ export function buildHumanoidCharacter(spec: AssetSpec): RiggedCharacterHandle {
     pompadour.rotation.z = Math.PI / 2;
     pompadour.position.set(0, headRadius * 0.85, headRadius * 0.42);
     hairGroup.add(pompadour);
-  }
-
-  // Helmet / Hood / Visor gear
-  if (spec.gear.head !== 'none') {
-    const headGear = new THREE.Group();
-    if (spec.gear.head === 'helm') {
-      const helm = registerMesh(
-        makePart(new THREE.SphereGeometry(headRadius * 1.15, seg, seg, 0, Math.PI * 2, 0, Math.PI * 0.58), '#94a3b8', style, { metalness: 0.82, roughness: 0.25 })
-      );
-      helm.position.y = headRadius * 1.05;
-      headGear.add(helm);
-    } else if (spec.gear.head === 'visor') {
-      const visor = registerMesh(
-        makePart(new THREE.BoxGeometry(headRadius * 1.65, headRadius * 0.42, headRadius * 0.65), '#06b6d4', style, { metalness: 0.7, roughness: 0.15, emissive: '#0891b2', emissiveIntensity: 0.45 })
-      );
-      visor.position.set(0, headRadius * 1.02, headRadius * 0.75);
-      headGear.add(visor);
-    } else if (spec.gear.head === 'hood') {
-      const hood = registerMesh(
-        makePart(new THREE.ConeGeometry(headRadius * 1.38, headRadius * 2.1, seg), '#1e3a8a', style, { roughness: 0.85 })
-      );
-      hood.position.set(0, headRadius * 1.25, -headRadius * 0.12);
-      hood.rotation.x = -0.25;
-      headGear.add(hood);
-    }
-    head.add(headGear);
-    gearGroups.head = headGear;
   }
 
   // EYES (separate bones, style-scaled) + EYELIDS + BROWS + JAW/MOUTH
@@ -482,9 +458,9 @@ export function buildHumanoidCharacter(spec: AssetSpec): RiggedCharacterHandle {
     const shinMesh = registerMesh(
       makePart(
         new THREE.CapsuleGeometry(0.052 * heightScale, lowerLegLen * 0.72, 6, seg),
-        spec.gear.footwear === 'greaves' ? '#94a3b8' : pantsHex,
+        spec.gear.footwear === 'sabatons' ? spec.gear.metalColor || '#94a3b8' : pantsHex,
         style,
-        { roughness: spec.gear.footwear === 'greaves' ? 0.3 : 0.7, metalness: spec.gear.footwear === 'greaves' ? 0.75 : 0.05 },
+        { roughness: spec.gear.footwear === 'sabatons' ? 0.3 : 0.7, metalness: spec.gear.footwear === 'sabatons' ? 0.75 : 0.05 },
         '#8b5cf6'
       )
     );
@@ -497,7 +473,7 @@ export function buildHumanoidCharacter(spec: AssetSpec): RiggedCharacterHandle {
     knee.add(ankle);
     bones[`ankle_${suffix}`] = ankle;
 
-    const footColor = spec.gear.footwear === 'barefoot' ? skinHex : spec.gear.footwear === 'greaves' ? '#64748b' : bootHex;
+    const footColor = spec.gear.footwear === 'barefoot' ? skinHex : spec.gear.footwear === 'sabatons' ? '#64748b' : bootHex;
     const footMesh = registerMesh(
       makePart(new THREE.BoxGeometry(0.088 * heightScale, 0.062 * heightScale, 0.17 * heightScale), footColor, style, { roughness: 0.65 }, '#ec4899')
     );
@@ -537,87 +513,38 @@ export function buildHumanoidCharacter(spec: AssetSpec): RiggedCharacterHandle {
   buildLeg('left');
   buildLeg('right');
 
-  // WEAPONS & OFF-HAND GEAR IN SOCKETS
-  const weaponRefs: RiggedCharacterHandle['weaponRefs'] = {};
-  const mainSocket = sockets.hand_r;
-  const offSocket = sockets.hand_l;
+  // MOUNT FULL MODULAR 10-SLOT GEAR & WARDROBE (armor, clothes, backpack, gloves, belt, shoes, weapons)
+  const builtGear = attachFullGearLoadout(
+    {
+      head: bones.head,
+      chest: bones.chest,
+      back: sockets.back,
+      hips: bones.hips,
+      shoulderL: bones.shoulder_l,
+      shoulderR: bones.shoulder_r,
+      wristL: bones.wrist_l,
+      wristR: bones.wrist_r,
+      handL: sockets.hand_l,
+      handR: sockets.hand_r,
+      kneeL: bones.knee_l,
+      kneeR: bones.knee_r,
+      ankleL: bones.ankle_l,
+      ankleR: bones.ankle_r
+    },
+    spec.gear,
+    style,
+    heightScale,
+    false
+  );
 
-  if (spec.gear.mainHand === 'sword' || spec.gear.mainHand === 'greatsword') {
-    const isGreat = spec.gear.mainHand === 'greatsword';
-    const swordGroup = new THREE.Group();
-    const bladeLen = isGreat ? 1.25 : 0.85;
-    const handle = makePart(new THREE.CylinderGeometry(0.016, 0.016, isGreat ? 0.3 : 0.2, 8), '#5c3a21', style, { roughness: 0.8 });
-    handle.rotation.x = Math.PI / 2;
-    const guard = makePart(new THREE.BoxGeometry(isGreat ? 0.28 : 0.18, 0.035, 0.035), '#d97706', style, { metalness: 0.8, roughness: 0.25 });
-    guard.position.z = isGreat ? 0.15 : 0.1;
-    const blade = makePart(new THREE.BoxGeometry(isGreat ? 0.085 : 0.055, 0.016, bladeLen), '#e2e8f0', style, { metalness: 0.88, roughness: 0.18 });
-    blade.position.z = (isGreat ? 0.15 : 0.1) + bladeLen * 0.5;
-    // Swept hit-volume ribbon (shown during attacks)
-    const trailMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.0, side: THREE.DoubleSide });
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.32, bladeLen), trailMat);
-    trail.position.set(0, 0.08, blade.position.z);
-    trail.rotation.x = Math.PI / 2;
-    swordGroup.add(handle, guard, blade, trail);
-    mainSocket.add(swordGroup);
-    weaponRefs.sword = swordGroup;
-    weaponRefs.hitTrailMesh = trail;
-  } else if (spec.gear.mainHand === 'bow') {
-    const bowGroup = new THREE.Group();
-    const bowArc = makePart(new THREE.TorusGeometry(0.58, 0.02, 8, 20, Math.PI * 1.1), '#92400e', style, { roughness: 0.65 });
-    bowArc.rotation.z = -Math.PI * 0.55;
-    bowArc.rotation.y = Math.PI / 2;
-    bowGroup.add(bowArc);
-    const stringPts = [new THREE.Vector3(0, 0.56, 0), new THREE.Vector3(0, 0, -0.08), new THREE.Vector3(0, -0.56, 0)];
-    const stringGeo = new THREE.BufferGeometry().setFromPoints(stringPts);
-    const bowString = new THREE.Line(stringGeo, new THREE.LineBasicMaterial({ color: '#f8fafc' }));
-    bowGroup.add(bowString);
-    const arrow = makePart(new THREE.CylinderGeometry(0.006, 0.006, 0.72, 6), '#cbd5e1', style, { metalness: 0.5 });
-    arrow.rotation.x = Math.PI / 2;
-    arrow.position.z = 0.25;
-    bowGroup.add(arrow);
-    offSocket.add(bowGroup);
-    weaponRefs.bow = bowGroup;
-    weaponRefs.bowString = bowString;
-    weaponRefs.arrow = arrow;
-  } else if (spec.gear.mainHand === 'rifle') {
-    const rifleGroup = new THREE.Group();
-    const body = makePart(new THREE.BoxGeometry(0.055, 0.095, 0.58), '#334155', style, { metalness: 0.6, roughness: 0.35 });
-    body.position.z = 0.22;
-    const barrel = makePart(new THREE.CylinderGeometry(0.015, 0.015, 0.42, 8), '#0f172a', style, { metalness: 0.85, roughness: 0.25 });
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.02, 0.64);
-    const mag = makePart(new THREE.BoxGeometry(0.036, 0.16, 0.075), '#1e293b', style, { metalness: 0.5 });
-    mag.position.set(0, -0.1, 0.28);
-    mag.rotation.x = 0.2;
-    rifleGroup.add(body, barrel, mag);
-    mainSocket.add(rifleGroup);
-    weaponRefs.rifle = rifleGroup;
-  } else if (spec.gear.mainHand === 'staff') {
-    const staffGroup = new THREE.Group();
-    const pole = makePart(new THREE.CylinderGeometry(0.018, 0.022, 1.85, 8), '#78350f', style, { roughness: 0.75 });
-    pole.rotation.x = Math.PI / 2;
-    pole.position.z = 0.35;
-    const orb = makePart(new THREE.IcosahedronGeometry(0.085, 1), '#a855f7', style, { emissive: '#9333ea', emissiveIntensity: 0.9, roughness: 0.1 });
-    orb.position.z = 1.32;
-    staffGroup.add(pole, orb);
-    mainSocket.add(staffGroup);
-    weaponRefs.staff = staffGroup;
-  }
-
-  if (spec.gear.offHand === 'shield') {
-    const shield = makePart(new THREE.CylinderGeometry(0.32, 0.28, 0.045, 12), '#1d4ed8', style, { metalness: 0.65, roughness: 0.3 });
-    shield.rotation.x = Math.PI / 2;
-    shield.position.set(0.04, 0, 0.06);
-    offSocket.add(shield);
-    weaponRefs.shield = shield;
-  } else if (spec.gear.offHand === 'torch') {
-    const torchGroup = new THREE.Group();
-    const stick = makePart(new THREE.CylinderGeometry(0.018, 0.014, 0.42, 8), '#78350f', style);
-    const flame = makePart(new THREE.ConeGeometry(0.055, 0.14, 8), '#fb923c', style, { emissive: '#f97316', emissiveIntensity: 1.4 });
-    flame.position.y = 0.25;
-    torchGroup.add(stick, flame);
-    offSocket.add(torchGroup);
-  }
+  const weaponRefs: RiggedCharacterHandle['weaponRefs'] = {
+    hitTrailMesh: builtGear.hitTrailMesh,
+    bowString: builtGear.bowString,
+    arrow: builtGear.arrow
+  };
+  builtGear.groups.forEach((grp) => {
+    gearGroups[grp.name] = grp;
+  });
 
   const faceParts = {
     eyeL: leftEyeBuilt.eyePivot,

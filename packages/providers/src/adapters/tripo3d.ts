@@ -64,12 +64,14 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
       },
       {
         key: 'modelVersion',
-        label: 'Model Version',
+        label: 'Model Version (Tripo v3)',
         type: 'select',
-        defaultValue: 'v2.5-20250123',
+        defaultValue: 'v3.1-20260211',
         options: [
-          { value: 'v2.5-20250123', label: 'Tripo v2.5 (Latest PBR)' },
-          { value: 'v2.0-20240919', label: 'Tripo v2.0 (Standard)' }
+          { value: 'v3.1-20260211', label: 'H3.1 (v3.1-20260211 — High-Detail PBR)' },
+          { value: 'v3.5-20261108', label: 'H3.5 Preview (v3.5-20261108 — Highest Detail)' },
+          { value: 'P2-20260801', label: 'P2 Game Topology (P2-20260801 — Clean Low-Poly)' },
+          { value: 'v2.5-20250123', label: 'v2.5 Legacy PBR' }
         ]
       },
       {
@@ -80,13 +82,13 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
       }
     ],
     priceTable: [
-      { operation: 'text_to_3d', label: 'Text to 3D Model', credits: 25, unit: 'model', notes: 'Mesh + base texture' },
-      { operation: 'image_to_3d', label: 'Image to 3D Model', credits: 25, unit: 'model' },
-      { operation: 'multiview_to_3d', label: 'Multiview to 3D', credits: 35, unit: 'model' },
-      { operation: 'texture', label: 'PBR Retexture', credits: 15, unit: 'model' },
-      { operation: 'rig_check', label: 'Pre-Rig Feasibility Check', credits: 0, unit: 'check' },
-      { operation: 'rig', label: 'Auto Rigging', credits: 20, unit: 'model', notes: 'Max 150MB & 100,000 faces' },
-      { operation: 'retarget', label: 'Preset Retargeting (<=5 presets)', credits: 10, unit: 'call', notes: 'Quadruped preset is walk only; use local animal pipeline' }
+      { operation: 'text_to_3d', label: 'Text to 3D Model (PBR)', credits: 25, unit: 'model', notes: 'POST /v3/generation/text-to-model' },
+      { operation: 'image_to_3d', label: 'Image to 3D Model', credits: 25, unit: 'model', notes: 'POST /v3/generation/image-to-model' },
+      { operation: 'multiview_to_3d', label: 'Multiview to 3D', credits: 35, unit: 'model', notes: 'POST /v3/generation/multiview-to-model' },
+      { operation: 'texture', label: 'PBR Retexture', credits: 15, unit: 'model', notes: 'POST /v3/models/texture' },
+      { operation: 'rig_check', label: 'Pre-Rig Feasibility Check', credits: 0, unit: 'check', notes: 'POST /v3/animations/rig-check' },
+      { operation: 'rig', label: 'Auto Rigging (v3.0 Biped)', credits: 20, unit: 'model', notes: 'POST /v3/animations/rig (Max 150MB & 100k faces)' },
+      { operation: 'retarget', label: 'Preset Retargeting (<=5 presets)', credits: 10, unit: 'call', notes: 'POST /v3/animations/retarget' }
     ]
   };
 
@@ -97,7 +99,7 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
   validateConfig(config: ProviderInstanceConfig): { valid: boolean; errors: string[] } {
     const errors: string[] = [];
     if (!config.secrets.apiKey?.trim()) {
-      errors.push('Tripo3D API key is required.');
+      errors.push('Tripo3D API key is required (or set TRIPO3D_API_KEY on server proxy).');
     }
     const base = (config.settings.regionEndpoint as string) || config.baseUrl;
     if (!base || !base.startsWith('https://')) {
@@ -133,14 +135,14 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
       usd: Number((baseCredits * config.costPerCreditUsd).toFixed(4))
     });
 
-    if (request.includeTexture && request.operation !== 'texture') {
+    if (request.includeTexture && request.operation !== 'texture' && request.operation !== 'text_to_3d') {
       const texCredits = 15;
       breakdown.push({ step: 'PBR Texture Pass', credits: texCredits, usd: Number((texCredits * config.costPerCreditUsd).toFixed(4)) });
     }
     if (request.includeRig) {
       breakdown.push({ step: 'Rig-Check (<=100k faces)', credits: 0, usd: 0 });
       const rigCredits = 20;
-      breakdown.push({ step: 'Tripo Auto-Rig', credits: rigCredits, usd: Number((rigCredits * config.costPerCreditUsd).toFixed(4)) });
+      breakdown.push({ step: 'Tripo v3.0 Humanoid Auto-Rig', credits: rigCredits, usd: Number((rigCredits * config.costPerCreditUsd).toFixed(4)) });
     }
 
     const totalCredits = breakdown.reduce((sum, b) => sum + b.credits, 0);
@@ -156,7 +158,7 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
       estimatedRangeUsd: [totalUsd, Number((totalUsd * retryMult).toFixed(4))],
       currency,
       estimatedInCurrency: convertUsd(totalUsd, currency),
-      estimatedSeconds: request.includeRig ? 75 : 45,
+      estimatedSeconds: request.includeRig ? 95 : 55,
       qualityTier: request.quality === 'high' ? 'high' : 'standard',
       priceSourceUrl: this.meta.priceTableSourceUrl,
       priceUpdatedAt: this.meta.priceTableUpdatedAt,
@@ -164,9 +166,9 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
       requiresManualApproval: true,
       breakdown,
       notes: [
-        'Estimated from Tripo3D table (no live estimate endpoint). Actual credits_consumed reconciled after completion.',
-        'Files expire in 7 days — downloaded to workspace storage automatically.',
-        'Non-deterministic: output GLB is stored as immutable source version.'
+        'Uses Tripo REST v3 dedicated endpoints (/v3/generation/text-to-model, /v3/animations/rig).',
+        'Actual credits_consumed is reconciled from GET /v3/tasks/{id} after completion.',
+        'Files expire in 7 days — downloaded immediately into local ModelScaper storage.'
       ]
     };
   }
@@ -179,28 +181,32 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
     if (!check.valid) throw new Error(check.errors.join(' '));
 
     const baseUrl = ((config.settings.regionEndpoint as string) || config.baseUrl).replace(/\/$/, '');
-    const taskType =
-      request.operation === 'image_to_3d'
-        ? 'image_to_model'
-        : request.operation === 'multiview_to_3d'
-          ? 'multiview_to_model'
-          : request.operation === 'rig_check'
-            ? 'animate_prerigcheck'
-            : request.operation === 'rig'
-              ? 'animate_rig'
-              : 'text_to_model';
+    let path = '/generation/text-to-model';
+    let payload: Record<string, unknown> = {
+      prompt: request.prompt,
+      model: String(config.settings.modelVersion || 'v3.1-20260211'),
+      texture: true,
+      pbr: true
+    };
 
-    const response = await fetch(`${baseUrl}/task`, {
+    if (request.operation === 'image_to_3d') {
+      path = '/generation/image-to-model';
+      payload = { input: request.imageDataUrl, model: String(config.settings.modelVersion || 'v3.1-20260211'), texture: true, pbr: true };
+    } else if (request.operation === 'rig_check') {
+      path = '/animations/rig-check';
+      payload = { input: request.options?.taskId };
+    } else if (request.operation === 'rig') {
+      path = '/animations/rig';
+      payload = { input: request.options?.taskId, rig_type: 'biped', model: 'v3.0-20260909', spec: 'mixamo' };
+    }
+
+    const response = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.secrets.apiKey}`
       },
-      body: JSON.stringify({
-        type: taskType,
-        prompt: request.prompt,
-        model_version: config.settings.modelVersion || 'v2.5-20250123'
-      })
+      body: JSON.stringify(payload)
     });
 
     if (!response.ok) {
@@ -222,14 +228,19 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
 
   async status(config: ProviderInstanceConfig, handle: ProviderJobHandle): Promise<ProviderJobStatus> {
     const baseUrl = ((config.settings.regionEndpoint as string) || config.baseUrl).replace(/\/$/, '');
-    const response = await fetch(`${baseUrl}/task/${encodeURIComponent(handle.externalTaskId)}`, {
+    const response = await fetch(`${baseUrl}/tasks/${encodeURIComponent(handle.externalTaskId)}`, {
       headers: { Authorization: `Bearer ${config.secrets.apiKey}` }
     });
     if (!response.ok) {
       throw new Error(`Tripo3D status failed (${response.status})`);
     }
     const json = (await response.json()) as {
-      data?: { status?: string; progress?: number; output?: { model?: string; pbr_model?: string }; credits_consumed?: number };
+      data?: {
+        status?: string;
+        progress?: number;
+        output?: { model_url?: string; model?: string; pbr_model?: string };
+        credits_consumed?: number;
+      };
     };
     const raw = json.data?.status ?? 'running';
     const mapped =
@@ -239,7 +250,7 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
       externalTaskId: handle.externalTaskId,
       status: mapped,
       progress: json.data?.progress ?? 0,
-      outputUrl: json.data?.output?.pbr_model ?? json.data?.output?.model,
+      outputUrl: json.data?.output?.model_url ?? json.data?.output?.pbr_model ?? json.data?.output?.model,
       creditsConsumed: json.data?.credits_consumed,
       expiresAt: new Date(Date.now() + 7 * 86400 * 1000).toISOString()
     };

@@ -125,12 +125,20 @@ export const BodyMeasurementsSchema = z.object({
 export type BodyMeasurements = z.infer<typeof BodyMeasurementsSchema>;
 
 export const GearSlotsSchema = z.object({
-  head: z.enum(['none', 'helm', 'hood', 'visor']).default('none'),
-  torso: z.enum(['none', 'cuirass', 'tunic', 'exo_vest']).default('tunic'),
+  head: z.enum(['none', 'helm', 'hood', 'visor', 'wizard_hat', 'horned_helm', 'crown']).default('none'),
+  shoulders: z.enum(['none', 'steel_pauldrons', 'spiked_pauldrons', 'leather_mantle', 'cyber_pads']).default('none'),
+  torso: z.enum(['none', 'tunic', 'cuirass', 'ranger_coat', 'mage_robe', 'chainmail', 'exo_vest']).default('tunic'),
+  back: z.enum(['none', 'backpack', 'cape', 'quiver', 'jetpack', 'bedroll_pack']).default('backpack'),
+  gloves: z.enum(['none', 'leather_gloves', 'steel_gauntlets', 'cyber_gloves', 'mage_wraps']).default('leather_gloves'),
+  belt: z.enum(['none', 'utility_belt', 'knight_belt', 'ammo_belt']).default('utility_belt'),
+  legs: z.enum(['trousers', 'leather_leggings', 'plate_greaves', 'cargo_pants']).default('trousers'),
+  footwear: z.enum(['barefoot', 'boots', 'sabatons', 'cyber_boots', 'fur_boots']).default('boots'),
+  mainHand: z.enum(['none', 'sword', 'greatsword', 'battle_axe', 'war_hammer', 'bow', 'rifle', 'staff', 'dagger']).default('sword'),
+  offHand: z.enum(['none', 'shield', 'buckler', 'torch', 'off_dagger', 'spellbook']).default('none'),
   cape: z.boolean().default(false),
-  mainHand: z.enum(['none', 'sword', 'greatsword', 'bow', 'rifle', 'staff']).default('sword'),
-  offHand: z.enum(['none', 'shield', 'torch']).default('none'),
-  footwear: z.enum(['barefoot', 'boots', 'greaves']).default('boots')
+  primaryColor: z.string().default('#2563eb'),
+  accentColor: z.string().default('#d97706'),
+  metalColor: z.string().default('#94a3b8')
 });
 export type GearSlots = z.infer<typeof GearSlotsSchema>;
 
@@ -193,6 +201,9 @@ export const AssetSpecSchema = z.object({
   seed: z.number().int().default(42),
   engine: z.enum(['local_procedural', 'sculta', 'blender', 'humanoit', 'provider']).default('local_procedural'),
   providerId: z.string().nullable().default(null),
+  externalGlbUrl: z.string().nullable().default(null),
+  externalTaskId: z.string().nullable().default(null),
+  externalPrompt: z.string().nullable().default(null),
   rigFamily: RigFamilySchema.default('biped_plantigrade'),
   jointLimitProfile: JointLimitProfileSchema.default('anatomical'),
   style: StyleConfigSchema,

@@ -17,6 +17,7 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Shirt,
   Sliders,
   Smile,
   Sparkles,
@@ -74,6 +75,8 @@ import {
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { TwoDPanel } from './components/TwoDPanel';
 import { ApprovalCanvasPanel } from './components/ApprovalCanvasPanel';
+import { GearWardrobePanel } from './components/GearWardrobePanel';
+import { TripoGenerateCard } from './components/TripoGenerateCard';
 import {
   buildProjectBackup,
   loadAllVersionSnapshots,
@@ -83,7 +86,7 @@ import {
   type AssetVersionSnapshot
 } from './storage';
 
-type LeftTab = 'create' | 'rig' | 'clips' | 'dungeon' | 'speech' | '2d';
+type LeftTab = 'create' | 'gear' | 'rig' | 'clips' | 'dungeon' | 'speech' | '2d';
 type RightTab = 'qa' | 'library' | 'approval' | 'assistant';
 
 const ASSET_CATEGORIES: { id: AssetCategory; label: string }[] = [
@@ -453,11 +456,14 @@ export const App: React.FC = () => {
             <button className={`ms-tab ${leftTab === 'create' ? 'active' : ''}`} onClick={() => setLeftTab('create')}>
               <Box size={12} /> Create
             </button>
+            <button className={`ms-tab ${leftTab === 'gear' ? 'active' : ''}`} onClick={() => setLeftTab('gear')}>
+              <Shirt size={12} /> Gear
+            </button>
             <button className={`ms-tab ${leftTab === 'rig' ? 'active' : ''}`} onClick={() => setLeftTab('rig')}>
               <Sliders size={12} /> Rig & Face
             </button>
             <button className={`ms-tab ${leftTab === 'clips' ? 'active' : ''}`} onClick={() => setLeftTab('clips')}>
-              <Film size={12} /> Motion & Labs
+              <Film size={12} /> Motion
             </button>
             <button className={`ms-tab ${leftTab === 'dungeon' ? 'active' : ''}`} onClick={() => setLeftTab('dungeon')}>
               <Castle size={12} /> Dungeon
@@ -473,9 +479,31 @@ export const App: React.FC = () => {
           <div className="ms-panel-body">
             {leftTab === 'create' && (
               <>
+                <TripoGenerateCard
+                  onModelReady={({ glbUrl, taskId, prompt, creditsConsumed, rigged }) => {
+                    commitSpecChange(
+                      {
+                        name: rigged ? 'Tripo3D Rigged Human' : 'Tripo3D Human',
+                        category: 'character_humanoid',
+                        engine: 'provider',
+                        providerId: 'tripo3d',
+                        externalGlbUrl: glbUrl,
+                        externalTaskId: taskId,
+                        externalPrompt: prompt
+                      },
+                      `Generated via Tripo3D (${creditsConsumed ?? '?'} credits)`
+                    );
+                    setStatusBanner(
+                      `Loaded Tripo3D human (${rigged ? 'auto-rigged Mixamo biped' : 'static mesh'}) — open Gear tab to equip armor, backpack, gloves, shoes & weapons!`
+                    );
+                  }}
+                  onStatusMessage={setStatusBanner}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                />
+
                 <div className="ms-section">
                   <div className="ms-section-title">
-                    <span>Asset & Generator</span>
+                    <span>Local Procedural Assets</span>
                     <button
                       className="ms-btn ms-btn-sm"
                       onClick={() => commitSpecChange({ seed: Math.floor(Math.random() * 9999) }, 'Randomize Seed')}
@@ -483,14 +511,30 @@ export const App: React.FC = () => {
                       Seed #{spec.seed}
                     </button>
                   </div>
+                  {spec.externalGlbUrl && (
+                    <button
+                      className="ms-btn ms-btn-sm active"
+                      onClick={() =>
+                        commitSpecChange(
+                          { externalGlbUrl: null, externalTaskId: null, engine: 'local_procedural', providerId: null, name: 'Hero Ranger' },
+                          'Return to Local Procedural Humanoid'
+                        )
+                      }
+                    >
+                      Switch Back to Local Procedural Rig
+                    </button>
+                  )}
                   <div className="ms-grid-2">
                     {ASSET_CATEGORIES.map((cat) => (
                       <button
                         key={cat.id}
-                        className={`ms-btn ms-btn-sm ${spec.category === cat.id ? 'active' : ''}`}
+                        className={`ms-btn ms-btn-sm ${!spec.externalGlbUrl && spec.category === cat.id ? 'active' : ''}`}
                         onClick={() => {
                           const defaultClip = cat.id === 'character_quadruped' ? 'quad_trot' : 'idle';
-                          commitSpecChange({ category: cat.id, name: cat.label, activeClipId: defaultClip }, `Switch to ${cat.label}`);
+                          commitSpecChange(
+                            { category: cat.id, name: cat.label, activeClipId: defaultClip, externalGlbUrl: null, engine: 'local_procedural' },
+                            `Switch to ${cat.label}`
+                          );
                         }}
                         style={{ justifyContent: 'flex-start' }}
                       >
@@ -680,104 +724,31 @@ export const App: React.FC = () => {
                     </div>
 
                     <div className="ms-section">
-                      <div className="ms-section-title">Swappable Gear & Sockets</div>
-                      <div className="ms-grid-2">
-                        <div className="ms-field">
-                          <label>Main Hand</label>
-                          <select
-                            className="ms-select"
-                            value={spec.gear.mainHand}
-                            onChange={(e) => {
-                              const mh = e.target.value as AssetSpec['gear']['mainHand'];
-                              const autoPose: HandPoseId =
-                                mh === 'sword'
-                                  ? 'sword_grip'
-                                  : mh === 'greatsword'
-                                    ? 'two_hand_grip'
-                                    : mh === 'bow'
-                                      ? 'bow_grip'
-                                      : mh === 'staff'
-                                        ? 'staff_grip'
-                                        : 'relaxed';
-                              commitSpecChange(
-                                { gear: { ...spec.gear, mainHand: mh }, handPoseRight: autoPose },
-                                `Equip ${mh} (auto grip)`
-                              );
-                            }}
-                          >
-                            <option value="none">Unarmed</option>
-                            <option value="sword">1H Sword</option>
-                            <option value="greatsword">2H Greatsword</option>
-                            <option value="bow">Bow & Arrow</option>
-                            <option value="rifle">Tactical Rifle</option>
-                            <option value="staff">Arcane Staff</option>
-                          </select>
-                        </div>
-                        <div className="ms-field">
-                          <label>Off Hand</label>
-                          <select
-                            className="ms-select"
-                            value={spec.gear.offHand}
-                            onChange={(e) =>
-                              commitSpecChange(
-                                { gear: { ...spec.gear, offHand: e.target.value as AssetSpec['gear']['offHand'] } },
-                                `Off-hand: ${e.target.value}`
-                              )
-                            }
-                          >
-                            <option value="none">None</option>
-                            <option value="shield">Shield</option>
-                            <option value="torch">Lit Torch</option>
-                          </select>
-                        </div>
-                        <div className="ms-field">
-                          <label>Headgear</label>
-                          <select
-                            className="ms-select"
-                            value={spec.gear.head}
-                            onChange={(e) =>
-                              commitSpecChange(
-                                { gear: { ...spec.gear, head: e.target.value as AssetSpec['gear']['head'] } },
-                                `Headgear: ${e.target.value}`
-                              )
-                            }
-                          >
-                            <option value="none">None (Hair)</option>
-                            <option value="helm">Steel Helm</option>
-                            <option value="hood">Ranger Hood</option>
-                            <option value="visor">Cyber Visor</option>
-                          </select>
-                        </div>
-                        <div className="ms-field">
-                          <label>Torso / Footwear</label>
-                          <select
-                            className="ms-select"
-                            value={spec.gear.footwear}
-                            onChange={(e) =>
-                              commitSpecChange(
-                                { gear: { ...spec.gear, footwear: e.target.value as AssetSpec['gear']['footwear'] } },
-                                `Footwear: ${e.target.value}`
-                              )
-                            }
-                          >
-                            <option value="boots">Leather Boots</option>
-                            <option value="greaves">Plate Greaves</option>
-                            <option value="barefoot">Barefoot (5 Toes)</option>
-                          </select>
-                        </div>
+                      <div className="ms-section-title">
+                        <span>Armor, Clothes, Backpacks &amp; Weapons</span>
                       </div>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={spec.gear.cape}
-                          onChange={(e) => commitSpecChange({ gear: { ...spec.gear, cape: e.target.checked } }, 'Toggle Cape')}
-                        />
-                        Equip Back Cape
-                      </label>
+                      <button className="ms-btn primary" onClick={() => setLeftTab('gear')}>
+                        <Shirt size={13} /> Open Full Gear &amp; Wardrobe (10 Slots + 7 Loadouts)
+                      </button>
                     </div>
                   </>
                 )}
               </>
+            )}
+
+            {leftTab === 'gear' && (
+              <GearWardrobePanel
+                spec={spec}
+                onChangeGear={(patch, reason, autoHandPose) => {
+                  commitSpecChange(
+                    {
+                      gear: { ...spec.gear, ...patch },
+                      ...(autoHandPose ? { handPoseRight: autoHandPose } : {})
+                    },
+                    reason
+                  );
+                }}
+              />
             )}
 
             {leftTab === 'rig' && (

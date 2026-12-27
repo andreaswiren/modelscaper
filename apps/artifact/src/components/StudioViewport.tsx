@@ -7,10 +7,12 @@ import {
   buildHumanoidCharacter,
   buildProceduralAsset,
   buildQuadrupedWolf,
+  loadAndFitExternalGlb,
   measureSceneMetrics,
   PHASE1_THEMES,
   solveTwoBoneIK,
   type DungeonInteractiveRefs,
+  type ExternalGlbCharacterHandle,
   type ProceduralAssetHandle,
   type QuadrupedRigHandle,
   type RiggedCharacterHandle
@@ -93,6 +95,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
   const activeGroupRef = useRef<THREE.Group | null>(null);
   const charRef = useRef<RiggedCharacterHandle | null>(null);
+  const externalGlbRef = useRef<ExternalGlbCharacterHandle | null>(null);
   const quadRef = useRef<QuadrupedRigHandle | null>(null);
   const procRef = useRef<ProceduralAssetHandle | null>(null);
   const dungeonRef = useRef<DungeonInteractiveRefs | null>(null);
@@ -138,7 +141,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
   useImperativeHandle(ref, () => ({
     getActiveExportObject: () => activeGroupRef.current,
-    getActiveBones: () => charRef.current?.bones ?? quadRef.current?.bones,
+    getActiveBones: () => charRef.current?.bones ?? externalGlbRef.current?.bones ?? quadRef.current?.bones,
     captureThumbnail(width = 360, height = 240) {
       const renderer = rendererRef.current;
       const scene = sceneRef.current;
@@ -445,12 +448,23 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         charRef.current.applyToeFlex(st.overlays.toeLeftDeg, st.overlays.toeRightDeg);
       }
 
+      if (externalGlbRef.current) {
+        if (externalGlbRef.current.mixer && st.playing) {
+          externalGlbRef.current.mixer.update(dt * (st.clipVariant.speed ?? 1));
+        }
+        if (st.overlays.playMode) {
+          const ps = playStateRef.current;
+          externalGlbRef.current.root.position.set(ps.x, ps.y, ps.z);
+          externalGlbRef.current.root.rotation.y = ps.yaw;
+        }
+      }
+
       if (quadRef.current) {
         evaluateQuadrupedPose(quadRef.current, st.spec.activeClipId, evalTime, st.clipVariant.speed ?? 1);
       }
 
       if (procRef.current?.update) {
-        procRef.current.update(evalTime, charRef.current?.root.position);
+        procRef.current.update(evalTime, charRef.current?.root.position ?? externalGlbRef.current?.root.position);
       }
 
       if (dungeonRef.current) {
@@ -464,7 +478,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       // Sync Skeleton overlay nodes
       if (skeletonGroupRef.current && skeletonGroupRef.current.visible) {
-        const bones = charRef.current?.bones ?? quadRef.current?.bones;
+        const bones = charRef.current?.bones ?? externalGlbRef.current?.bones ?? quadRef.current?.bones;
         if (bones) {
           const pts = Object.values(bones);
           const markers = skeletonGroupRef.current.children;
@@ -569,8 +583,24 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       scene.fog = new THREE.FogExp2(bgHex, 0.014);
     }
 
+    let cancelled = false;
+    externalGlbRef.current = null;
+
     const holder = new THREE.Group();
-    if (spec.category === 'character_humanoid' || overlays.playMode) {
+    if (spec.externalGlbUrl && spec.category !== 'dungeon') {
+      scene.add(holder);
+      activeGroupRef.current = holder;
+      void loadAndFitExternalGlb(spec.externalGlbUrl, spec)
+        .then((loaded) => {
+          if (cancelled) return;
+          loaded.setWireframe(overlays.wireframe);
+          externalGlbRef.current = loaded;
+          holder.add(loaded.root);
+        })
+        .catch((err) => {
+          console.error('Failed to load external GLB:', err);
+        });
+    } else if (spec.category === 'character_humanoid' || overlays.playMode) {
       const char = buildHumanoidCharacter(spec);
       char.setWireframe(overlays.wireframe);
       char.setWeightView(overlays.weights);
@@ -594,7 +624,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       holder.add(proc.root);
     }
 
-    if (spec.category !== 'dungeon') {
+    if (spec.category !== 'dungeon' && !spec.externalGlbUrl) {
       scene.add(holder);
       activeGroupRef.current = holder;
     }
@@ -632,7 +662,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     }
 
     // Stress Test Clones (up to 50 copies on screen!)
-    if (overlays.stressTestCount > 1 && spec.category !== 'dungeon' && activeGroupRef.current) {
+    if (overlays.stressTestCount > 1 && spec.category !== 'dungeon' && activeGroupRef.current && !spec.externalGlbUrl) {
       const count = Math.min(50, overlays.stressTestCount);
       for (let i = 1; i < count; i++) {
         const clone = activeGroupRef.current.clone();
@@ -644,9 +674,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         stressClonesRef.current.push(clone);
       }
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     spec.id,
     spec.category,
+    spec.externalGlbUrl,
     spec.seed,
     spec.style,
     spec.measurements,

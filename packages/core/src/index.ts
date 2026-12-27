@@ -1,5 +1,7 @@
 export * from './jointLimits';
 export * from './styles';
+export * from './gear';
+export * from './externalGlb';
 export * from './humanoid';
 export * from './quadruped';
 export * from './dungeon';
