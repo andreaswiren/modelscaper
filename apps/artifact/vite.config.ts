@@ -214,8 +214,8 @@ function modelscaperServerPlugin(): Plugin {
 
   const getScultaRecipes = (): Promise<ScultaRecipesModuleLike> => {
     if (!scultaRecipesPromise) {
-      // @ts-expect-error ESM .mjs runtime module loaded directly in Vite dev server
-      scultaRecipesPromise = import('../../workers/sculta/gearRecipes.mjs') as Promise<ScultaRecipesModuleLike>;
+      const recipesPath = path.resolve(repoRoot, 'workers/sculta/gearRecipes.mjs');
+      scultaRecipesPromise = import(recipesPath) as Promise<ScultaRecipesModuleLike>;
     }
     return scultaRecipesPromise;
   };

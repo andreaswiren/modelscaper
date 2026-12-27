@@ -22,6 +22,7 @@ RUN pnpm install --frozen-lockfile
 
 COPY packages ./packages
 COPY apps ./apps
+COPY workers/sculta/gearRecipes.mjs ./workers/sculta/gearRecipes.mjs
 
 RUN pnpm --filter @modelscaper/artifact build
 
