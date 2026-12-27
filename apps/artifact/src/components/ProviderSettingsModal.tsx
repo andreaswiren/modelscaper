@@ -232,7 +232,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
 
         <div className="ms-modal-body">
           {section === 'providers' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '270px 1fr', gap: 16 }}>
+            <div className="ms-provider-grid">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {providers.map((p) => {
                   const ad = registry.get(p.adapterId);

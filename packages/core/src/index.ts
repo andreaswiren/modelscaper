@@ -5,5 +5,6 @@ export * from './externalGlb';
 export * from './humanoid';
 export * from './quadruped';
 export * from './dungeon';
+export * from './obstacleCourse';
 export * from './generators';
 export * from './qa';

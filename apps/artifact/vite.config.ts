@@ -61,6 +61,21 @@ function tripoProxyPlugin(): Plugin {
             return sendJson(res, 200, { configured: true, baseUrl, balance });
           }
 
+          if (req.method === 'GET' && subPath.startsWith('/asset/')) {
+            const safeName = path.basename(subPath.slice('/asset/'.length)).replace(/[^a-zA-Z0-9._-]/g, '');
+            const filePath = path.join(generatedDir, safeName);
+            if (!safeName || !fs.existsSync(filePath)) {
+              return sendJson(res, 404, { error: 'Generated asset not found' });
+            }
+            const buf = fs.readFileSync(filePath);
+            res.statusCode = 200;
+            res.setHeader('Content-Type', safeName.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+            res.setHeader('Content-Length', String(buf.length));
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(buf);
+            return;
+          }
+
           if (!apiKey) {
             return sendJson(res, 401, {
               error: 'TRIPO3D_API_KEY is not configured on the server yet.'
@@ -160,7 +175,7 @@ function tripoProxyPlugin(): Plugin {
                 }
               }
               if (fs.existsSync(outFile)) {
-                localGlbUrl = `/generated/${taskId}.glb`;
+                localGlbUrl = `/api/providers/tripo3d/asset/${taskId}.glb`;
               }
             }
 
@@ -168,6 +183,21 @@ function tripoProxyPlugin(): Plugin {
               ...json,
               localGlbUrl
             });
+          }
+
+          if (req.method === 'GET' && subPath.startsWith('/asset/')) {
+            const safeName = path.basename(subPath.slice('/asset/'.length)).replace(/[^a-zA-Z0-9._-]/g, '');
+            const filePath = path.join(generatedDir, safeName);
+            if (!safeName || !fs.existsSync(filePath)) {
+              return sendJson(res, 404, { error: 'Generated asset not found' });
+            }
+            const buf = fs.readFileSync(filePath);
+            res.statusCode = 200;
+            res.setHeader('Content-Type', safeName.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+            res.setHeader('Content-Length', String(buf.length));
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(buf);
+            return;
           }
 
           return sendJson(res, 404, { error: 'Unknown Tripo3D proxy route' });

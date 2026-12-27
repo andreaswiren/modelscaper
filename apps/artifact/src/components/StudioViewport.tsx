@@ -7,12 +7,14 @@ import {
   buildHumanoidCharacter,
   buildProceduralAsset,
   buildQuadrupedWolf,
+  buildStrideObstacleCourse,
   loadAndFitExternalGlb,
   measureSceneMetrics,
   PHASE1_THEMES,
   solveTwoBoneIK,
   type DungeonInteractiveRefs,
   type ExternalGlbCharacterHandle,
+  type ObstacleCourseHandle,
   type ProceduralAssetHandle,
   type QuadrupedRigHandle,
   type RiggedCharacterHandle
@@ -36,7 +38,9 @@ export interface ViewportOverlayState {
   skeleton: boolean;
   weights: boolean;
   jointLimits: boolean;
+  multiView: boolean;
   playMode: boolean;
+  obstacleCourseMode: 'off' | 'auto_run' | 'manual';
   showDungeonAroundChar: boolean;
   stressTestCount: number;
   eyeTarget: [number, number, number];
@@ -73,6 +77,7 @@ interface StudioViewportProps {
   onTimeUpdate: (timeSec: number) => void;
   onMetricsUpdate: (metrics: PerformanceMetrics) => void;
   onPlayInteract?: (msg: string) => void;
+  onCourseZoneChange?: (zoneLabel: string) => void;
 }
 
 export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportProps>(function StudioViewport(
@@ -87,7 +92,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     lipSyncPlaying,
     onTimeUpdate,
     onMetricsUpdate,
-    onPlayInteract
+    onPlayInteract,
+    onCourseZoneChange
   },
   ref
 ) {
@@ -103,6 +109,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   const quadRef = useRef<QuadrupedRigHandle | null>(null);
   const procRef = useRef<ProceduralAssetHandle | null>(null);
   const dungeonRef = useRef<DungeonInteractiveRefs | null>(null);
+  const courseRef = useRef<ObstacleCourseHandle | null>(null);
+  const lastCourseZoneRef = useRef<string>('');
   const skeletonGroupRef = useRef<THREE.Group | null>(null);
   const limitsGroupRef = useRef<THREE.Group | null>(null);
   const stressClonesRef = useRef<THREE.Group[]>([]);
@@ -416,26 +424,43 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         if (impactRef.current.timeRemaining <= 0) impactRef.current.active = false;
       }
 
-      // Play Mode character locomotion through the 5-room dungeon
+      // Stride Obstacle Course Auto-Run OR Play Mode character locomotion
       let effectiveClip = st.spec.activeClipId;
-      if (st.overlays.playMode && charRef.current) {
+      const activeCharRoot = charRef.current?.root ?? externalGlbRef.current?.root;
+
+      if (st.overlays.obstacleCourseMode === 'auto_run' && courseRef.current && activeCharRoot) {
+        const sample = courseRef.current.sampleAutoRun(evalTime);
+        effectiveClip = sample.clipId;
+        activeCharRoot.position.set(0, sample.y, sample.z);
+        activeCharRoot.rotation.y = 0; // faces +Z down the obstacle track
+        controls.target.lerp(new THREE.Vector3(0, sample.y + 1.0, sample.z + 0.6), 0.14);
+        const desiredCam = new THREE.Vector3(3.6, sample.y + 2.35, sample.z - 2.6);
+        camera.position.lerp(desiredCam, 0.08);
+        if (lastCourseZoneRef.current !== sample.zoneLabel) {
+          lastCourseZoneRef.current = sample.zoneLabel;
+          onCourseZoneChange?.(sample.zoneLabel);
+        }
+      } else if ((st.overlays.playMode || st.overlays.obstacleCourseMode === 'manual') && activeCharRoot) {
         const ps = playStateRef.current;
         const keys = ps.keys;
         let mx = 0;
         let mz = 0;
-        if (keys.has('w') || keys.has('arrowup')) mz -= 1;
-        if (keys.has('s') || keys.has('arrowdown')) mz += 1;
+        if (keys.has('w') || keys.has('arrowup')) mz += st.overlays.obstacleCourseMode === 'manual' ? 1 : -1;
+        if (keys.has('s') || keys.has('arrowdown')) mz += st.overlays.obstacleCourseMode === 'manual' ? -1 : 1;
         if (keys.has('a') || keys.has('arrowleft')) mx -= 1;
         if (keys.has('d') || keys.has('arrowright')) mx += 1;
 
         const moving = mx !== 0 || mz !== 0;
         const sprinting = keys.has('shift');
-        const speed = ps.crouching ? 1.8 : sprinting ? 5.6 : 3.4;
+        const speed = ps.crouching ? 2.2 : sprinting ? 6.2 : 3.8;
 
         if (moving) {
           const len = Math.hypot(mx, mz);
-          ps.x = THREE.MathUtils.clamp(ps.x + (mx / len) * speed * dt, -4.4, 4.4);
-          ps.z = THREE.MathUtils.clamp(ps.z + (mz / len) * speed * dt, -14.5, 3.6);
+          const maxX = st.overlays.obstacleCourseMode === 'manual' ? 2.1 : 4.4;
+          const minZ = st.overlays.obstacleCourseMode === 'manual' ? -1.0 : -14.5;
+          const maxZ = st.overlays.obstacleCourseMode === 'manual' ? 35.0 : 3.6;
+          ps.x = THREE.MathUtils.clamp(ps.x + (mx / len) * speed * dt, -maxX, maxX);
+          ps.z = THREE.MathUtils.clamp(ps.z + (mz / len) * speed * dt, minZ, maxZ);
           ps.yaw = Math.atan2(mx, mz);
         }
         ps.vy -= 14.5 * dt;
@@ -448,19 +473,19 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         } else if (ps.y > 0.15) {
           effectiveClip = 'jump_running';
         } else if (ps.crouching) {
-          effectiveClip = moving ? 'crouch_walk' : 'crouch_idle';
+          effectiveClip = moving ? 'slide' : 'crouch_idle';
         } else if (moving) {
           effectiveClip = sprinting ? 'sprint' : 'run';
         } else {
           effectiveClip = 'idle';
         }
 
-        charRef.current.root.position.set(ps.x, ps.y, ps.z);
-        charRef.current.root.rotation.y = ps.yaw;
+        activeCharRoot.position.set(ps.x, ps.y, ps.z);
+        activeCharRoot.rotation.y = ps.yaw;
         controls.target.lerp(new THREE.Vector3(ps.x, ps.y + 1.0, ps.z), 0.14);
-      } else if (charRef.current) {
-        charRef.current.root.position.set(0, 0, 0);
-        charRef.current.root.rotation.y = 0;
+      } else if (activeCharRoot) {
+        activeCharRoot.position.set(0, 0, 0);
+        activeCharRoot.rotation.y = 0;
       }
 
       // Evaluate Humanoid animation + IK + Face + Lip Sync + Toes
@@ -505,12 +530,10 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (externalGlbRef.current) {
         if (externalGlbRef.current.mixer && st.playing) {
           externalGlbRef.current.mixer.update(dt * (st.clipVariant.speed ?? 1));
+        } else {
+          externalGlbRef.current.applyProceduralMixamoPose(effectiveClip, evalTime);
         }
-        if (st.overlays.playMode) {
-          const ps = playStateRef.current;
-          externalGlbRef.current.root.position.set(ps.x, ps.y, ps.z);
-          externalGlbRef.current.root.rotation.y = ps.yaw;
-        }
+        externalGlbRef.current.syncAnchorsToBones();
       }
 
       if (quadRef.current) {
@@ -555,7 +578,52 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
 
       controls.update();
-      renderer.render(scene, camera);
+
+      // SINGLE ORBIT VIEW OR QUAD MULTI-VIEW (Main Orbit + Front + Side + Back in one WebGL pass!)
+      const viewW = container.clientWidth;
+      const viewH = Math.max(1, container.clientHeight);
+      if (st.overlays.multiView && viewW >= 320 && viewH >= 240) {
+        const mainW = Math.floor(viewW * 0.66);
+        const sideW = viewW - mainW;
+        const paneH = Math.floor(viewH / 3);
+        const focusTarget = activeCharRoot
+          ? new THREE.Vector3(activeCharRoot.position.x, activeCharRoot.position.y + 0.95, activeCharRoot.position.z)
+          : new THREE.Vector3(0, 0.95, 0);
+
+        renderer.setScissorTest(true);
+
+        // 1. Main interactive Orbit viewport (Left 66%)
+        camera.aspect = mainW / viewH;
+        camera.updateProjectionMatrix();
+        renderer.setViewport(0, 0, mainW, viewH);
+        renderer.setScissor(0, 0, mainW, viewH);
+        renderer.render(scene, camera);
+
+        // 2. Right 34% stacked orthographic-feel reference cameras: FRONT, SIDE, BACK
+        const auxCam = new THREE.PerspectiveCamera(36, sideW / Math.max(1, paneH), 0.05, 80);
+        const dist = 3.1;
+        const views: [number, number, number, number][] = [
+          [viewH - paneH, 0, 0.12, dist],       // Top: FRONT
+          [viewH - paneH * 2, dist, 0.12, 0],   // Mid: SIDE
+          [0, 0, 0.12, -dist]                   // Bottom: BACK
+        ];
+        for (const [bottomY, ox, oy, oz] of views) {
+          auxCam.position.set(focusTarget.x + ox, focusTarget.y + oy, focusTarget.z + oz);
+          auxCam.lookAt(focusTarget);
+          renderer.setViewport(mainW, bottomY, sideW, paneH);
+          renderer.setScissor(mainW, bottomY, sideW, paneH);
+          renderer.render(scene, auxCam);
+        }
+        renderer.setScissorTest(false);
+      } else {
+        if (Math.abs(camera.aspect - viewW / viewH) > 0.002) {
+          camera.aspect = viewW / viewH;
+          camera.updateProjectionMatrix();
+        }
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, viewW, viewH);
+        renderer.render(scene, camera);
+      }
 
       if (now - lastMetricEmit > 250) {
         lastMetricEmit = now;
@@ -569,9 +637,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             ? Object.keys(charRef.current.bones).length +
               charRef.current.fingerBones.left.flat().length +
               charRef.current.fingerBones.right.flat().length
-            : quadRef.current
-              ? Object.keys(quadRef.current.bones).length
-              : 0;
+            : externalGlbRef.current
+              ? Object.keys(externalGlbRef.current.bones).length
+              : quadRef.current
+                ? Object.keys(quadRef.current.bones).length
+                : 0;
           const metrics = measureSceneMetrics(
             activeObj,
             st.spec,
@@ -604,6 +674,31 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const scene = sceneRef.current;
     if (!scene) return;
 
+    // Mount/unmount Stride Obstacle Course independently without reloading external GLB
+    if (courseRef.current) {
+      scene.remove(courseRef.current.group);
+      courseRef.current = null;
+    }
+    if (overlays.obstacleCourseMode !== 'off') {
+      const builtCourse = buildStrideObstacleCourse(spec.style);
+      courseRef.current = builtCourse;
+      scene.add(builtCourse.group);
+    }
+
+    // Fast path: if the same external GLB is already loaded, only rebuild gear & wireframe in <2ms!
+    if (
+      spec.externalGlbUrl &&
+      spec.category !== 'dungeon' &&
+      externalGlbRef.current &&
+      externalGlbRef.current.url === spec.externalGlbUrl &&
+      activeGroupRef.current
+    ) {
+      externalGlbRef.current.rebuildGear(spec);
+      externalGlbRef.current.setWireframe(overlays.wireframe);
+      if (skeletonGroupRef.current) skeletonGroupRef.current.visible = overlays.skeleton;
+      return;
+    }
+
     // Clear previous active objects
     if (activeGroupRef.current) scene.remove(activeGroupRef.current);
     if (dungeonRef.current) {
@@ -624,7 +719,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     quadRef.current = null;
     procRef.current = null;
 
-    const showDungeon = spec.category === 'dungeon' || overlays.playMode || overlays.showDungeonAroundChar;
+    const showDungeon =
+      overlays.obstacleCourseMode === 'off' &&
+      (spec.category === 'dungeon' || overlays.playMode || overlays.showDungeonAroundChar);
     if (showDungeon) {
       const themeSpec = PHASE1_THEMES[spec.dungeonTheme] ?? PHASE1_THEMES.true_to_life;
       scene.background = new THREE.Color(themeSpec.fogHex);
@@ -635,7 +732,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     } else {
       const bgHex = spec.style.look === 'manga' ? '#e4e4e7' : spec.style.look === 'soft' ? '#1e2436' : '#0c1222';
       scene.background = new THREE.Color(bgHex);
-      scene.fog = new THREE.FogExp2(bgHex, 0.014);
+      scene.fog = new THREE.FogExp2(bgHex, 0.012);
     }
 
     let cancelled = false;
@@ -655,7 +752,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         .catch((err) => {
           console.error('Failed to load external GLB:', err);
         });
-    } else if (spec.category === 'character_humanoid' || overlays.playMode) {
+    } else if (spec.category === 'character_humanoid' || overlays.playMode || overlays.obstacleCourseMode !== 'off') {
       const char = buildHumanoidCharacter(spec);
       char.setWireframe(overlays.wireframe);
       char.setWeightView(overlays.weights);
@@ -668,7 +765,6 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       quadRef.current = quad;
       holder.add(quad.root);
     } else if (spec.category === 'dungeon') {
-      // Dungeon already added above; keep holder pointing to it for metrics/export
       if (dungeonRef.current) {
         activeGroupRef.current = dungeonRef.current.group;
       }
@@ -699,7 +795,6 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       scene.add(skelGroup);
       skeletonGroupRef.current = skelGroup;
 
-      // Joint limit arc indicators on knees and elbows
       const limGroup = new THREE.Group();
       limGroup.visible = overlays.jointLimits;
       for (const bName of ['knee_l', 'knee_r', 'elbow_l', 'elbow_r']) {
@@ -716,7 +811,6 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       limitsGroupRef.current = limGroup;
     }
 
-    // Stress Test Clones (up to 50 copies on screen!)
     if (overlays.stressTestCount > 1 && spec.category !== 'dungeon' && activeGroupRef.current && !spec.externalGlbUrl) {
       const count = Math.min(50, overlays.stressTestCount);
       for (let i = 1; i < count; i++) {
@@ -747,6 +841,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     spec.handPoseLeft,
     spec.handPoseRight,
     overlays.playMode,
+    overlays.obstacleCourseMode,
     overlays.showDungeonAroundChar,
     overlays.stressTestCount,
     overlays.wireframe,
@@ -755,5 +850,27 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     overlays.jointLimits
   ]);
 
-  return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <div ref={containerRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
+      {overlays.multiView && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 8
+          }}
+        >
+          <div style={{ position: 'absolute', left: '66%', top: 0, bottom: 0, width: 1, background: 'rgba(56,189,248,0.45)' }} />
+          <div style={{ position: 'absolute', left: '66%', right: 0, top: '33.33%', height: 1, background: 'rgba(56,189,248,0.35)' }} />
+          <div style={{ position: 'absolute', left: '66%', right: 0, top: '66.66%', height: 1, background: 'rgba(56,189,248,0.35)' }} />
+          <span className="ms-mv-label" style={{ left: 10, bottom: 44 }}>ORBIT</span>
+          <span className="ms-mv-label" style={{ left: 'calc(66% + 8px)', top: 8 }}>FRONT</span>
+          <span className="ms-mv-label" style={{ left: 'calc(66% + 8px)', top: 'calc(33.33% + 8px)' }}>SIDE</span>
+          <span className="ms-mv-label" style={{ left: 'calc(66% + 8px)', top: 'calc(66.66% + 8px)' }}>BACK</span>
+        </div>
+      )}
+    </div>
+  );
 });

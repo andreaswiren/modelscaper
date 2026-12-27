@@ -11,6 +11,27 @@ export interface GearLoadoutPreset {
 
 export const GEAR_LOADOUT_PRESETS: GearLoadoutPreset[] = [
   {
+    id: 'parkour_runner',
+    name: 'Stride Runner',
+    description: 'Standard parkour test kit: lightweight tunic, runner backpack, leather gloves, cargo pants & cyber boots',
+    gear: {
+      head: 'none',
+      shoulders: 'none',
+      torso: 'tunic',
+      back: 'backpack',
+      gloves: 'leather_gloves',
+      belt: 'utility_belt',
+      legs: 'cargo_pants',
+      footwear: 'cyber_boots',
+      mainHand: 'none',
+      offHand: 'none',
+      cape: false,
+      primaryColor: '#0284c7',
+      accentColor: '#38bdf8',
+      metalColor: '#94a3b8'
+    }
+  },
+  {
     id: 'adventurer',
     name: 'Adventurer',
     description: 'Tunic, backpack, leather gloves, utility belt, boots, sword & torch',
@@ -402,17 +423,11 @@ export function attachFullGearLoadout(
       core.rotation.x = Math.PI / 2;
       core.position.set(0, yBase + 0.03 * scale, 0.135 * scale * expand);
       g.add(vest, core);
-    } else if (gear.torso === 'tunic' && isExternalGlb) {
-      const vest = gearMesh(
-        new THREE.CylinderGeometry(0.152 * scale * expand, 0.14 * scale * expand, 0.3 * scale, 12),
-        primary,
-        style,
-        { roughness: 0.75 }
-      );
-      vest.position.y = yBase;
-      g.add(vest);
     }
-    register(anchors.chest, g);
+    // Note: when gear.torso === 'tunic' on an external Tripo3D GLB, preserve the model's native PBR clothing cleanly.
+    if (g.children.length > 0) {
+      register(anchors.chest, g);
+    }
   }
 
   // 4. BACK SLOT (backpack, cape, quiver, jetpack, bedroll_pack)
@@ -420,56 +435,57 @@ export function attachFullGearLoadout(
   if (effectiveBack !== 'none' && anchors.back) {
     const g = new THREE.Group();
     g.name = 'gear_back';
+    const zFlush = isExternalGlb ? -0.055 * scale : -0.1 * scale;
     if (effectiveBack === 'backpack' || effectiveBack === 'bedroll_pack') {
-      const body = gearMesh(new THREE.BoxGeometry(0.3 * scale, 0.38 * scale, 0.18 * scale), leather, style, { roughness: 0.85 });
-      body.position.set(0, -0.06 * scale, -0.1 * scale);
-      const flap = gearMesh(new THREE.BoxGeometry(0.31 * scale, 0.1 * scale, 0.19 * scale), darkLeather, style, { roughness: 0.82 });
-      flap.position.set(0, 0.12 * scale, -0.1 * scale);
-      const pocket = gearMesh(new THREE.BoxGeometry(0.2 * scale, 0.16 * scale, 0.07 * scale), darkLeather, style, { roughness: 0.85 });
-      pocket.position.set(0, -0.12 * scale, -0.2 * scale);
-      const buckleL = gearMesh(new THREE.BoxGeometry(0.035 * scale, 0.045 * scale, 0.02 * scale), accent, style, { metalness: 0.85, roughness: 0.25 });
-      buckleL.position.set(-0.08 * scale, 0.04 * scale, -0.2 * scale);
+      const body = gearMesh(new THREE.BoxGeometry(0.28 * scale, 0.36 * scale, 0.16 * scale), leather, style, { roughness: 0.85 });
+      body.position.set(0, -0.06 * scale, zFlush);
+      const flap = gearMesh(new THREE.BoxGeometry(0.29 * scale, 0.09 * scale, 0.17 * scale), darkLeather, style, { roughness: 0.82 });
+      flap.position.set(0, 0.11 * scale, zFlush);
+      const pocket = gearMesh(new THREE.BoxGeometry(0.19 * scale, 0.15 * scale, 0.065 * scale), darkLeather, style, { roughness: 0.85 });
+      pocket.position.set(0, -0.11 * scale, zFlush - 0.095 * scale);
+      const buckleL = gearMesh(new THREE.BoxGeometry(0.032 * scale, 0.042 * scale, 0.02 * scale), accent, style, { metalness: 0.85, roughness: 0.25 });
+      buckleL.position.set(-0.075 * scale, 0.04 * scale, zFlush - 0.095 * scale);
       const buckleR = buckleL.clone();
-      buckleR.position.x = 0.08 * scale;
+      buckleR.position.x = 0.075 * scale;
       g.add(body, flap, pocket, buckleL, buckleR);
 
       // Rolled sleeping mat on top
-      const bedroll = gearMesh(new THREE.CylinderGeometry(0.062 * scale, 0.062 * scale, 0.36 * scale, 10), primary, style, { roughness: 0.88 });
+      const bedroll = gearMesh(new THREE.CylinderGeometry(0.056 * scale, 0.056 * scale, 0.34 * scale, 10), primary, style, { roughness: 0.88 });
       bedroll.rotation.z = Math.PI / 2;
-      bedroll.position.set(0, 0.21 * scale, -0.1 * scale);
+      bedroll.position.set(0, 0.19 * scale, zFlush);
       g.add(bedroll);
     } else if (effectiveBack === 'quiver') {
       const tube = gearMesh(new THREE.CylinderGeometry(0.058 * scale, 0.042 * scale, 0.44 * scale, 10), leather, style, { roughness: 0.82 });
-      tube.position.set(0.08 * scale, 0.02 * scale, -0.08 * scale);
+      tube.position.set(0.08 * scale, 0.02 * scale, zFlush);
       tube.rotation.z = -0.32;
       g.add(tube);
       for (let i = -1; i <= 1; i++) {
         const fletch = gearMesh(new THREE.ConeGeometry(0.022 * scale, 0.09 * scale, 4), accent, style);
-        fletch.position.set((0.14 + i * 0.025) * scale, 0.25 * scale, (-0.08 + i * 0.015) * scale);
+        fletch.position.set((0.14 + i * 0.025) * scale, 0.25 * scale, zFlush + i * 0.015 * scale);
         fletch.rotation.z = -0.32;
         g.add(fletch);
       }
     } else if (effectiveBack === 'jetpack') {
       const chassis = gearMesh(new THREE.BoxGeometry(0.28 * scale, 0.34 * scale, 0.14 * scale), '#334155', style, { metalness: 0.78, roughness: 0.25 });
-      chassis.position.set(0, -0.02 * scale, -0.09 * scale);
+      chassis.position.set(0, -0.02 * scale, zFlush);
       g.add(chassis);
       for (const sx of [-0.085, 0.085]) {
         const tank = gearMesh(new THREE.CylinderGeometry(0.052 * scale, 0.048 * scale, 0.36 * scale, 10), metal, style, { metalness: 0.82, roughness: 0.2 });
-        tank.position.set(sx * scale, -0.03 * scale, -0.13 * scale);
+        tank.position.set(sx * scale, -0.03 * scale, zFlush - 0.04 * scale);
         const nozzle = gearMesh(new THREE.ConeGeometry(0.045 * scale, 0.11 * scale, 8), accent, style, {
           emissive: accent,
           emissiveIntensity: 1.3
         });
         nozzle.rotation.x = Math.PI;
-        nozzle.position.set(sx * scale, -0.26 * scale, -0.13 * scale);
+        nozzle.position.set(sx * scale, -0.26 * scale, zFlush - 0.04 * scale);
         g.add(tank, nozzle);
       }
     } else if (effectiveBack === 'cape') {
       const capeMesh = gearMesh(new THREE.BoxGeometry(0.42 * scale, 0.92 * scale, 0.024 * scale), primary, style, { roughness: 0.85 });
-      capeMesh.position.set(0, -0.38 * scale, -0.06 * scale);
+      capeMesh.position.set(0, -0.38 * scale, zFlush + 0.02 * scale);
       capeMesh.rotation.x = 0.15;
       const clasp = gearMesh(new THREE.BoxGeometry(0.38 * scale, 0.04 * scale, 0.04 * scale), accent, style, { metalness: 0.8 });
-      clasp.position.set(0, 0.06 * scale, -0.03 * scale);
+      clasp.position.set(0, 0.06 * scale, zFlush + 0.04 * scale);
       g.add(capeMesh, clasp);
     }
     register(anchors.back, g);
