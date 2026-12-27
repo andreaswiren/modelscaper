@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -5,6 +6,16 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createAuthService } from './auth/routes.mjs';
+import {
+  getHeadlessCliStatus,
+  runHeadlessCliChat,
+  fetchLiveModelsForProvider
+} from './auth/aiGateway.mjs';
+import {
+  SCULTA_GEAR_RECIPES,
+  SCULTA_SHOWCASE_PRESETS,
+  buildScultaGearScript
+} from '../../workers/sculta/gearRecipes.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,8 +29,37 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_URL = (process.env.PUBLIC_URL || 'https://modelscaper.lab60.andreaswiren.se').replace(/\/$/, '');
 const MCP_UPSTREAM_URL = (process.env.MCP_UPSTREAM_URL || 'http://mcp:3001').replace(/\/$/, '');
+const SCULTA_UPSTREAM_URL = (process.env.SCULTA_UPSTREAM_URL || 'http://127.0.0.1:3002').replace(/\/$/, '');
 const GNM_PYTHON = process.env.GNM_PYTHON || path.join(REPO_ROOT, '.venv-gnm/bin/python');
 const GNM_SCRIPT = process.env.GNM_SCRIPT || path.join(REPO_ROOT, 'workers/gnm/gnm_service.py');
+
+let scultaHealthCache = { checkedAt: 0, available: false, version: null, workers: 0 };
+
+async function probeScultaHealth(timeoutMs = 1200, force = false) {
+  const now = Date.now();
+  if (!force && now - scultaHealthCache.checkedAt < 10_000) {
+    return scultaHealthCache;
+  }
+  try {
+    const res = await fetch(`${SCULTA_UPSTREAM_URL}/health`, {
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (res.ok) {
+      const json = await res.json();
+      scultaHealthCache = {
+        checkedAt: now,
+        available: true,
+        version: json?.version || null,
+        workers: Number(json?.workers || 0)
+      };
+      return scultaHealthCache;
+    }
+  } catch {
+    // Sculta microservice offline or unreachable
+  }
+  scultaHealthCache = { checkedAt: now, available: false, version: null, workers: 0 };
+  return scultaHealthCache;
+}
 
 fs.mkdirSync(GENERATED_DIR, { recursive: true });
 
@@ -255,12 +295,14 @@ async function handleRequest(req, res) {
       return;
     }
     const authPub = authService.getPublicAuthState(req);
+    const scultaProbe = await probeScultaHealth(600, false);
     return sendJson(res, 200, {
       ok: true,
       service: 'modelscaper-studio',
       nodeVersion: process.version,
       publicUrl: PUBLIC_URL,
       tripoConfigured: Boolean(process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY),
+      scultaAvailable: scultaProbe.available,
       gnmAvailable: fs.existsSync(GNM_PYTHON) && fs.existsSync(GNM_SCRIPT),
       gnmBodyCached: fs.existsSync(path.join(GENERATED_DIR, 'gnm-body-v4.glb')),
       gnmHeadCached: fs.existsSync(path.join(GENERATED_DIR, 'gnm-head-v4.glb')),
@@ -443,6 +485,465 @@ async function handleRequest(req, res) {
     }
   }
 
+  // Sculta v0.5.1 local CAD/CSG microservice proxy (GPL-3.0 separate process)
+  if (pathname.startsWith('/api/providers/sculta')) {
+    const startedAt = Date.now();
+    const subPath = pathname.replace('/api/providers/sculta', '');
+    const isMutation = req.method === 'POST';
+    const auth = authService.requireAuth(req, res, {
+      minRole: isMutation ? 'creator' : 'viewer',
+      scope: isMutation ? 'studio:write' : 'studio:read'
+    });
+    if (!auth) return;
+
+    let reqPayload = null;
+    try {
+      if (req.method === 'GET' && subPath === '/status') {
+        const probe = await probeScultaHealth(2000, true);
+        const respBody = {
+          available: probe.available,
+          version: probe.version,
+          workers: probe.workers,
+          license: 'GPL-3.0 (separate process)',
+          repo: 'https://github.com/wrong-nebula/sculta',
+          recipes: Object.keys(SCULTA_GEAR_RECIPES),
+          presets: SCULTA_SHOWCASE_PRESETS
+        };
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'provider_status',
+          statusCode: 200,
+          startedAt,
+          responsePayload: {
+            available: probe.available,
+            version: probe.version,
+            workers: probe.workers,
+            recipeCount: respBody.recipes.length,
+            presetCount: respBody.presets.length
+          }
+        });
+        return sendJson(res, 200, respBody);
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && subPath.startsWith('/gear/')) {
+        const parts = subPath
+          .slice('/gear/'.length)
+          .split('/')
+          .filter(Boolean)
+          .map((s) => decodeURIComponent(s));
+        const slot = parts[0] || '';
+        const item = parts[1] || '';
+        const opts = {
+          primary: urlObj.searchParams.get('primary') || undefined,
+          accent: urlObj.searchParams.get('accent') || undefined,
+          metal: urlObj.searchParams.get('metal') || undefined,
+          side: urlObj.searchParams.get('side') || undefined
+        };
+        reqPayload = { slot, item, ...opts };
+
+        const built = buildScultaGearScript(slot, item, opts);
+        if (!built) {
+          const errBody = { error: `Unknown Sculta gear recipe: ${slot}:${item}` };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'provider_request',
+            statusCode: 404,
+            startedAt,
+            requestPayload: reqPayload,
+            responsePayload: errBody
+          });
+          return sendJson(res, 404, errBody);
+        }
+
+        const hash = crypto.createHash('sha256').update(built.code).digest('hex').slice(0, 24);
+        const glbName = `sculta-gear-${hash}.glb`;
+        const glbPath = path.join(GENERATED_DIR, glbName);
+        const metaPath = path.join(GENERATED_DIR, `sculta-gear-${hash}.json`);
+
+        if (fs.existsSync(glbPath)) {
+          let meta = {};
+          if (fs.existsSync(metaPath)) {
+            try {
+              meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+            } catch {
+              meta = {};
+            }
+          }
+          const stat = fs.statSync(glbPath);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'model/gltf-binary');
+          res.setHeader('Content-Length', String(stat.size));
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.setHeader('X-Sculta-Cache', 'hit');
+          if (meta.verts != null) res.setHeader('X-Sculta-Verts', String(meta.verts));
+          if (meta.faces != null) res.setHeader('X-Sculta-Faces', String(meta.faces));
+          if (meta.watertight != null) res.setHeader('X-Sculta-Watertight', String(meta.watertight));
+          if (meta.execMs != null) res.setHeader('X-Sculta-Exec-Ms', String(meta.execMs));
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'asset_download',
+            statusCode: 200,
+            startedAt,
+            requestPayload: reqPayload,
+            responsePayload: { cached: true, key: built.key, bytes: stat.size, ...meta }
+          });
+          if (req.method === 'HEAD') {
+            res.end();
+            return;
+          }
+          fs.createReadStream(glbPath).pipe(res);
+          return;
+        }
+
+        const upstream = await fetch(`${SCULTA_UPSTREAM_URL}/v1/eval`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: built.code, format: 'glb', strict: false, unit: 'm' }),
+          signal: AbortSignal.timeout(20_000)
+        });
+        const outBuf = Buffer.from(await upstream.arrayBuffer());
+        if (!upstream.ok) {
+          const errBody = parseJsonOrPreview(outBuf.toString('utf8')) || { error: `Sculta eval failed (${upstream.status})` };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'asset_generated',
+            statusCode: upstream.status,
+            startedAt,
+            requestPayload: reqPayload,
+            responsePayload: errBody
+          });
+          return sendJson(res, upstream.status, errBody);
+        }
+
+        const verts = upstream.headers.get('x-sculta-verts') || '0';
+        const faces = upstream.headers.get('x-sculta-faces') || '0';
+        const watertight = upstream.headers.get('x-sculta-watertight') || 'false';
+        const execMs = upstream.headers.get('x-sculta-exec-ms') || '0';
+
+        fs.mkdirSync(GENERATED_DIR, { recursive: true });
+        fs.writeFileSync(glbPath, outBuf);
+        fs.writeFileSync(
+          metaPath,
+          JSON.stringify({
+            key: built.key,
+            verts: Number(verts),
+            faces: Number(faces),
+            watertight: watertight === 'true',
+            execMs: Number(execMs)
+          })
+        );
+
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_generated',
+          statusCode: 200,
+          startedAt,
+          requestPayload: reqPayload,
+          responsePayload: {
+            cached: false,
+            key: built.key,
+            bytes: outBuf.length,
+            verts: Number(verts),
+            faces: Number(faces),
+            watertight: watertight === 'true',
+            execMs: Number(execMs)
+          }
+        });
+
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'model/gltf-binary');
+        res.setHeader('Content-Length', String(outBuf.length));
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-Sculta-Cache', 'miss');
+        res.setHeader('X-Sculta-Verts', verts);
+        res.setHeader('X-Sculta-Faces', faces);
+        res.setHeader('X-Sculta-Watertight', watertight);
+        res.setHeader('X-Sculta-Exec-Ms', execMs);
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        res.end(outBuf);
+        return;
+      }
+
+      if (req.method === 'POST' && subPath === '/eval') {
+        const body = await readJsonBody(req);
+        const code = String(body.code || '').trim();
+        const allowedFormats = new Set(['glb', 'stl', '3mf', 'svg', 'png']);
+        const format = allowedFormats.has(String(body.format || 'glb').toLowerCase())
+          ? String(body.format || 'glb').toLowerCase()
+          : 'glb';
+        const unit = ['m', 'cm', 'mm', 'um', 'in', 'ft'].includes(String(body.unit || 'm'))
+          ? String(body.unit || 'm')
+          : 'm';
+        const strict = body.strict === true;
+        const download = body.download === true;
+        const safeName =
+          String(body.name || 'sculta-part')
+            .trim()
+            .replace(/[^a-zA-Z0-9._-]+/g, '_')
+            .slice(0, 64) || 'sculta-part';
+
+        reqPayload = {
+          name: safeName,
+          format,
+          unit,
+          strict,
+          download,
+          codeChars: code.length,
+          codePreview: code.slice(0, 240)
+        };
+
+        if (!code) {
+          const errBody = { error: 'Sculta-Pipe code is required.' };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'asset_generated',
+            statusCode: 400,
+            startedAt,
+            requestPayload: reqPayload,
+            responsePayload: errBody
+          });
+          return sendJson(res, 400, errBody);
+        }
+
+        const t0 = Date.now();
+        const upstream = await fetch(`${SCULTA_UPSTREAM_URL}/v1/eval`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, format, strict, unit }),
+          signal: AbortSignal.timeout(30_000)
+        });
+        const elapsedMs = Date.now() - t0;
+        const outBuf = Buffer.from(await upstream.arrayBuffer());
+
+        if (!upstream.ok) {
+          const errBody = parseJsonOrPreview(outBuf.toString('utf8')) || {
+            error: `Sculta eval returned HTTP ${upstream.status}`
+          };
+          recordProxyTelemetry({
+            req,
+            auth,
+            pathname,
+            category: 'provider',
+            successEventType: 'asset_generated',
+            statusCode: upstream.status,
+            startedAt,
+            requestPayload: reqPayload,
+            responsePayload: errBody
+          });
+          return sendJson(res, upstream.status, errBody);
+        }
+
+        const verts = Number(upstream.headers.get('x-sculta-verts') || 0);
+        const faces = Number(upstream.headers.get('x-sculta-faces') || 0);
+        const watertight = upstream.headers.get('x-sculta-watertight') === 'true';
+        const execMs = Number(upstream.headers.get('x-sculta-exec-ms') || elapsedMs);
+
+        const hash = crypto
+          .createHash('sha256')
+          .update(`${format}:${unit}:${strict}:${code}`)
+          .digest('hex')
+          .slice(0, 24);
+        fs.mkdirSync(GENERATED_DIR, { recursive: true });
+        const outName = `sculta-custom-${hash}.${format}`;
+        const outPath = path.join(GENERATED_DIR, outName);
+        fs.writeFileSync(outPath, outBuf);
+
+        const glbUrl = format === 'glb' ? `/local-assets/${outName}` : null;
+        const assetUrl = `/local-assets/${outName}`;
+
+        const summaryPayload = {
+          ok: true,
+          glbUrl,
+          assetUrl,
+          format,
+          name: safeName,
+          verts,
+          faces,
+          watertight,
+          elapsedMs,
+          execMs,
+          bytes: outBuf.length
+        };
+
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_generated',
+          triggerNotificationsOnSuccess: true,
+          statusCode: 200,
+          startedAt,
+          requestPayload: reqPayload,
+          responsePayload: summaryPayload,
+          title: `Sculta ${format.toUpperCase()} Forged`,
+          message: `Forged "${safeName}" (${verts} verts, ${faces} faces, ${watertight ? 'watertight' : 'open'}) in ${elapsedMs}ms`
+        });
+
+        if (download) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/octet-stream');
+          res.setHeader('Content-Length', String(outBuf.length));
+          res.setHeader('Content-Disposition', `attachment; filename="${safeName}.${format}"`);
+          res.setHeader('X-Sculta-Verts', String(verts));
+          res.setHeader('X-Sculta-Faces', String(faces));
+          res.setHeader('X-Sculta-Watertight', String(watertight));
+          res.setHeader('X-Sculta-Exec-Ms', String(execMs));
+          res.end(outBuf);
+          return;
+        }
+
+        return sendJson(res, 200, summaryPayload);
+      }
+
+      const errBody = { error: 'Unknown Sculta proxy route' };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'provider_request',
+        statusCode: 404,
+        startedAt,
+        responsePayload: errBody
+      });
+      return sendJson(res, 404, errBody);
+    } catch (err) {
+      const errBody = { error: `Sculta upstream unavailable: ${err.message}` };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'asset_generated',
+        statusCode: 502,
+        startedAt,
+        requestPayload: reqPayload,
+        responsePayload: errBody
+      });
+      return sendJson(res, 502, errBody);
+    }
+  }
+
+  // Headless CLI & Copilot SDK runner status (Claude Code CLI, GitHub Copilot CLI/SDK, Google Antigravity CLI)
+  if (pathname === '/api/ai/cli/status' && req.method === 'GET') {
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
+    if (!auth) return;
+    try {
+      const force = urlObj.searchParams.get('refresh') === '1';
+      const status = await getHeadlessCliStatus(force);
+      return sendJson(res, 200, status);
+    } catch (err) {
+      return sendJson(res, 500, { error: `CLI status error: ${err.message}` });
+    }
+  }
+
+  // Headless CLI & Copilot SDK prompt runner
+  if (pathname === '/api/ai/cli/chat' && req.method === 'POST') {
+    const startedAt = Date.now();
+    const auth = authService.requireAuth(req, res, { minRole: 'reviewer', scope: 'studio:write' });
+    if (!auth) return;
+    let reqBody = null;
+    try {
+      const body = await readJsonBody(req);
+      reqBody = body;
+      const result = await runHeadlessCliChat(body, { repoRoot: REPO_ROOT });
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'ai_chat',
+        statusCode: 200,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: {
+          providerId: result.providerId,
+          model: result.model,
+          runner: result.runner,
+          usage: result.usage,
+          latencyMs: result.latencyMs
+        }
+      });
+      return sendJson(res, 200, result);
+    } catch (err) {
+      const code = Number(err.statusCode) || 502;
+      const errBody = { error: err.message };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'ai_chat',
+        statusCode: code,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: errBody
+      });
+      return sendJson(res, code, errBody);
+    }
+  }
+
+  // Live model catalog discovery proxy (OpenAI, Anthropic, GitHub Models, OpenRouter, Antigravity CLI, Ollama/vLLM)
+  if (pathname === '/api/ai/models' && req.method === 'POST') {
+    const startedAt = Date.now();
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
+    if (!auth) return;
+    let reqBody = null;
+    try {
+      const body = await readJsonBody(req);
+      reqBody = body;
+      const result = await fetchLiveModelsForProvider(body);
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'provider_status',
+        statusCode: 200,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: { ok: result.ok, source: result.source, count: result.models?.length ?? 0 }
+      });
+      return sendJson(res, 200, result);
+    } catch (err) {
+      const errBody = { ok: false, error: err.message, models: [] };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'ai',
+        successEventType: 'provider_status',
+        statusCode: 502,
+        startedAt,
+        requestPayload: reqBody,
+        responsePayload: errBody
+      });
+      return sendJson(res, 502, errBody);
+    }
+  }
+
   // Server-side CORS proxy for LLM AI Providers
   if (pathname === '/api/ai/chat' && req.method === 'POST') {
     const startedAt = Date.now();
@@ -507,7 +1008,7 @@ async function handleRequest(req, res) {
     }
   }
 
-  // Tripo3D v3 proxy
+  // Tripo3D v3 proxy (accepts Settings X-Tripo-Api-Key header or server TRIPO3D_API_KEY env var)
   if (pathname.startsWith('/api/providers/tripo3d')) {
     const startedAt = Date.now();
     const isMutation = req.method === 'POST';
@@ -517,15 +1018,25 @@ async function handleRequest(req, res) {
     });
     if (!auth) return;
 
-    const apiKey = process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '';
-    const baseUrl = (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
+    const headerKey = typeof req.headers['x-tripo-api-key'] === 'string' ? req.headers['x-tripo-api-key'].trim() : '';
+    const envKey = (process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '').trim();
+    const apiKey = headerKey || envKey;
+    const keySource = headerKey ? 'settings' : envKey ? 'server_env' : 'none';
+    const ALLOWED_TRIPO_BASES = new Set(['https://openapi.tripo3d.ai/v3', 'https://openapi.tripo3d.com/v3']);
+    const headerBase =
+      typeof req.headers['x-tripo-base-url'] === 'string'
+        ? req.headers['x-tripo-base-url'].trim().replace(/\/$/, '')
+        : '';
+    const baseUrl = ALLOWED_TRIPO_BASES.has(headerBase)
+      ? headerBase
+      : (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
     const subPath = pathname.replace('/api/providers/tripo3d', '');
     let reqBody = null;
 
     try {
       if (req.method === 'GET' && subPath === '/status') {
         if (!apiKey) {
-          const respBody = { configured: false, baseUrl, balance: null };
+          const respBody = { configured: false, keySource: 'none', baseUrl, balance: null, balanceError: null };
           recordProxyTelemetry({
             req,
             auth,
@@ -539,15 +1050,21 @@ async function handleRequest(req, res) {
           return sendJson(res, 200, respBody);
         }
         let balance = null;
+        let balanceError = null;
         try {
           const accRes = await fetch(`${baseUrl}/account/balance`, {
-            headers: { Authorization: `Bearer ${apiKey}` }
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: AbortSignal.timeout(8000)
           });
-          if (accRes.ok) balance = await accRes.json();
+          if (accRes.ok) {
+            balance = await accRes.json();
+          } else if (accRes.status === 401 || accRes.status === 403) {
+            balanceError = `Authentication failed (HTTP ${accRes.status})`;
+          }
         } catch {
           // ignore transient account balance lookup error
         }
-        const respBody = { configured: true, baseUrl, balance };
+        const respBody = { configured: true, keySource, baseUrl, balance, balanceError };
         recordProxyTelemetry({
           req,
           auth,
@@ -577,7 +1094,7 @@ async function handleRequest(req, res) {
       }
 
       if (!apiKey) {
-        const errBody = { error: 'TRIPO3D_API_KEY is not configured on the server yet.' };
+        const errBody = { error: 'Tripo3D API key is not configured (set it in Settings → 3D & Audio Providers or TRIPO3D_API_KEY env var).' };
         recordProxyTelemetry({
           req,
           auth,

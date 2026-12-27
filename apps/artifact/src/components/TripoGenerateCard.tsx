@@ -16,6 +16,10 @@ import {
 import { cn } from '@/lib/utils';
 
 interface TripoGenerateCardProps {
+  providerApiKey?: string;
+  providerBaseUrl?: string;
+  providerEnabled?: boolean;
+  providerModel?: string;
   onModelReady: (payload: {
     glbUrl: string;
     taskId: string;
@@ -31,8 +35,10 @@ interface TripoGenerateCardProps {
 
 interface ServerTripoStatus {
   configured: boolean;
+  keySource?: 'settings' | 'server_env' | 'none';
   baseUrl: string;
   balance?: { data?: { balance?: number; frozen?: number } } | null;
+  balanceError?: string | null;
 }
 
 interface CachedTripoMeta {
@@ -53,6 +59,10 @@ interface CachedBaseHumansMeta {
 }
 
 export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
+  providerApiKey,
+  providerBaseUrl,
+  providerEnabled,
+  providerModel,
   onModelReady,
   onStatusMessage,
   onOpenSettings
@@ -63,21 +73,43 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
   const [prompt, setPrompt] = useState(
     'Realistic athletic human explorer standing in neutral A-pose facing forward, wearing simple base tunic and pants so armor and gear can be equipped, game-ready PBR textures, clean topology'
   );
-  const [model, setModel] = useState('v3.1-20260211');
+  const [model, setModel] = useState(providerModel || 'v3.1-20260211');
   const [autoRig, setAutoRig] = useState(true);
   const [running, setRunning] = useState(false);
   const [stageText, setStageText] = useState('');
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
+  const settingsKey = providerEnabled !== false ? (providerApiKey || '').trim() : '';
+  const settingsBaseUrl = (providerBaseUrl || '').trim();
+
+  const buildTripoHeaders = (extra: Record<string, string> = {}): Record<string, string> => {
+    const headers: Record<string, string> = { ...extra };
+    if (settingsKey) headers['X-Tripo-Api-Key'] = settingsKey;
+    if (settingsBaseUrl) headers['X-Tripo-Base-Url'] = settingsBaseUrl;
+    return headers;
+  };
+
+  useEffect(() => {
+    if (providerModel) setModel(providerModel);
+  }, [providerModel]);
+
   const checkStatus = async () => {
     try {
-      const res = await fetch('/api/providers/tripo3d/status');
+      const res = await fetch('/api/providers/tripo3d/status', {
+        headers: buildTripoHeaders(),
+        credentials: 'same-origin'
+      });
       if (res.ok) {
         setServerStatus((await res.json()) as ServerTripoStatus);
       }
     } catch {
-      setServerStatus({ configured: false, baseUrl: 'https://openapi.tripo3d.ai/v3', balance: null });
+      setServerStatus({
+        configured: Boolean(settingsKey),
+        keySource: settingsKey ? 'settings' : 'none',
+        baseUrl: settingsBaseUrl || 'https://openapi.tripo3d.ai/v3',
+        balance: null
+      });
     }
     try {
       const bRes = await fetch('/local-assets/tripo-base-humans-meta.json');
@@ -107,11 +139,15 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
 
   useEffect(() => {
     void checkStatus();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsKey, settingsBaseUrl]);
 
   const pollTask = async (taskId: string, label: string) => {
     for (let attempt = 0; attempt < 120; attempt++) {
-      const res = await fetch(`/api/providers/tripo3d/tasks/${encodeURIComponent(taskId)}`);
+      const res = await fetch(`/api/providers/tripo3d/tasks/${encodeURIComponent(taskId)}`, {
+        headers: buildTripoHeaders(),
+        credentials: 'same-origin'
+      });
       const json = (await res.json()) as {
         data?: {
           status?: string;
@@ -145,7 +181,8 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
     try {
       const genRes = await fetch('/api/providers/tripo3d/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildTripoHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
         body: JSON.stringify({ prompt, model, texture: true, pbr: true, approved: true })
       });
       const genJson = (await genRes.json()) as { data?: { task_id?: string }; error?: string; message?: string };
@@ -165,7 +202,8 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
         setStageText('Running Tripo3D rig-check...');
         const rcRes = await fetch('/api/providers/tripo3d/rig-check', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildTripoHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
           body: JSON.stringify({ taskId: genTaskId })
         });
         const rcJson = (await rcRes.json()) as { data?: { task_id?: string } };
@@ -179,7 +217,8 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
           setStageText('Auto-rigging biped skeleton (Mixamo spec)...');
           const rigRes = await fetch('/api/providers/tripo3d/rig', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: buildTripoHeaders({ 'Content-Type': 'application/json' }),
+            credentials: 'same-origin',
             body: JSON.stringify({ taskId: genTaskId, rigType: 'biped', model: 'v3.0-20260909', spec: 'mixamo', approved: true })
           });
           const rigJson = (await rigRes.json()) as { data?: { task_id?: string } };
@@ -219,9 +258,16 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
 
   const estCredits = autoRig ? 45 : 25;
   const liveBalance = serverStatus?.balance?.data?.balance;
+  const isConfigured = Boolean(serverStatus?.configured || settingsKey);
+  const keyBadgeLabel =
+    serverStatus?.keySource === 'settings' || (!serverStatus?.configured && settingsKey)
+      ? 'Settings Key Connected'
+      : serverStatus?.configured
+        ? 'Server Key Connected'
+        : 'Needs Tripo3D Key';
 
   return (
-    <Card className={cn(serverStatus?.configured && 'border-sky-500/40')}>
+    <Card className={cn(isConfigured && 'border-sky-500/40')}>
       <CardHeader>
         <CardTitle>
           <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground">
@@ -232,8 +278,8 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
             variant="ghost"
             size="iconXs"
             onClick={() => void checkStatus()}
-            title="Refresh server key status"
-            aria-label="Refresh server key status"
+            title="Refresh Tripo3D key status"
+            aria-label="Refresh Tripo3D key status"
           >
             <RefreshCw className="h-3 w-3" />
           </Button>
@@ -242,8 +288,8 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
 
       <CardContent>
         <div className="flex flex-wrap items-center justify-between gap-1">
-          <Badge variant={serverStatus?.configured ? 'success' : 'warning'} className="max-w-full truncate">
-            {serverStatus?.configured ? 'Server Key Connected' : 'Waiting for TRIPO3D_API_KEY'}
+          <Badge variant={isConfigured ? 'success' : 'warning'} className="max-w-full truncate">
+            {keyBadgeLabel}
           </Badge>
           {typeof liveBalance === 'number' && (
             <Badge variant="info" className="tabular-nums">
@@ -358,7 +404,7 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
           <Switch id="tripo-autorig" checked={autoRig} onCheckedChange={setAutoRig} />
         </div>
 
-        {serverStatus?.configured ? (
+        {isConfigured ? (
           <Button
             variant="default"
             size="sm"
@@ -379,11 +425,16 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
           <div className="flex flex-col gap-1.5">
             <div className="flex items-start gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-300">
               <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>Save your Tripo3D key via the secure credential prompt in chat (stays server-side, never in browser).</span>
+              <span>Enter your Tripo3D API key in Settings → 3D &amp; Audio Providers (or set TRIPO3D_API_KEY on the server).</span>
             </div>
             <Button variant="outline" size="xs" className="w-full" onClick={onOpenSettings}>
-              Inspect Tripo3D Adapter Settings
+              Open Tripo3D Adapter Settings
             </Button>
+          </div>
+        )}
+        {serverStatus?.balanceError && (
+          <div className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10.5px] text-amber-300 break-words">
+            Tripo3D balance check warning: {serverStatus.balanceError}
           </div>
         )}
 

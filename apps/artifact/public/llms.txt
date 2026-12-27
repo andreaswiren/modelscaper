@@ -124,7 +124,7 @@ Mounted under `http://localhost:5173/api/providers/tripo3d`:
 ModelScaper encourages **cross-model second opinions** before shipping any asset:
 
 1. **Generator Agent** (`role: "generator"`) drafts or refines an `AssetSpec` JSON patch from the user prompt.
-2. **Secondary Opinion Critics** (`role: "critic"`) run in parallel, each assignable to a **different LLM provider & model** (e.g., Generator on `anthropic/claude-sonnet-4`, Topology/QA Critic on `openai/gpt-4.1`, Art Direction Critic on `openrouter/google/gemini-2.5-pro`, Game Rigging Critic on `openai/o3-mini`):
+2. **Secondary Opinion Critics** (`role: "critic"`) run in parallel, each assignable to a **different LLM provider, headless CLI, or model** (e.g., Generator on `claude_code_cli/claude-sonnet-5-6`, Topology/QA Critic on `openai/gpt-6.3-astra`, Art Direction Critic on `antigravity_cli/gemini-neon`, Game Rigging Critic on `github_copilot/openai/gpt-6.3-astra`):
    - **Topology & QA Critic** (`topology_qa`): enforces engine triangle caps, LOD detail level, scale in metres, and draw-call efficiency.
    - **Art Direction Critic** (`art_direction`): enforces look-specific shader parameters (`shadeSteps`, `outlineWidth`, `eyeScale`, `rimLight`), silhouette mass, and color contrast.
    - **Game Rigging Critic** (`game_rigging`): enforces `rigFamily` alignment, `jointLimitProfile` safety, weapon-to-hand-pose grip matching, and clip compatibility.
@@ -141,14 +141,16 @@ ModelScaper encourages **cross-model second opinions** before shipping any asset
    ```
 4. **Refine Loop**: Repeats for `1..4` rounds until all active critics approve (default threshold `>= 8.2/10` with zero `critical` issues) or `maxRounds` is reached.
 
-## LLM Providers & Token Threshold Governance
+## LLM Providers, Headless Agent CLIs & Token Threshold Governance
 
-Supported LLM providers in `@modelscaper/assistant`:
-- `anthropic` — Anthropic Messages API (`claude-sonnet-4-20250514`, `claude-opus-4-20250514`, `claude-3-5-haiku-20241022`)
-- `openai` — OpenAI Chat Completions (`gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `o3-mini`)
-- `github_copilot` — GitHub Models / Copilot OpenAI-compatible endpoint (`openai/gpt-4.1`, `openai/gpt-4o-mini`, `anthropic/claude-3.7-sonnet`)
-- `openrouter` — OpenRouter gateway (`anthropic/claude-sonnet-4`, `openai/gpt-4.1`, `google/gemini-2.5-pro`, `deepseek/deepseek-r1`, `meta-llama/llama-3.3-70b-instruct`)
-- `custom_openai` — Any local or self-hosted OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, LiteLLM)
+Supported AI runners & providers in `@modelscaper/assistant` (plus live `/api/ai/models` catalog sync and custom model IDs):
+- `claude_code_cli` — Headless Claude Code CLI (`claude -p --output-format json`) using OAuth subscription or `ANTHROPIC_API_KEY` (`claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-haiku-4-5`)
+- `github_copilot` — Programmatic `@github/copilot-sdk` (JSON-RPC), Headless Copilot CLI (`copilot -p --output-format json`), or GitHub Models API (`openai/gpt-6.3-astra`, `anthropic/claude-sonnet-5-6`, `anthropic/claude-opus-5-6`, `google/gemini-3.8-flash`, `meta/llama-4-maverick` + 100+ live models)
+- `antigravity_cli` — Headless Google Antigravity CLI (`agy -p --output-format json --effort high`) (`gemini-neon`, `gemini-helium`, `gemini-carbon`, `gemini-hydrogen`, `gemini-argon`, `claude-sonnet-5-6`)
+- `anthropic` — Direct Anthropic Messages API (`claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-sonnet-4-6`, `claude-haiku-4-5`)
+- `openai` — Direct OpenAI API (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `o4-mini`)
+- `openrouter` — OpenRouter gateway (300+ live models including `openai/gpt-6.3-astra`, `anthropic/claude-opus-5-6`, `google/gemini-4-argon`, `deepseek/deepseek-r2`, `meta-llama/llama-4-maverick`)
+- `custom_openai` — Any local or self-hosted OpenAI-compatible endpoint (Ollama `qwen3:32b` / `llama4:scout`, LM Studio, vLLM, LiteLLM)
 
 **Pre-Call Threshold Enforcement (`TokenUsageLedger`)**:
 Every LLM call is checked BEFORE execution against:

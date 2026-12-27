@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GearSlots, StyleConfig } from '@modelscaper/schema';
 import { attachOutlineIfNeeded, createStyledMaterial } from './styles';
 
@@ -177,6 +178,159 @@ export const GEAR_LOADOUT_PRESETS: GearLoadoutPreset[] = [
   }
 ];
 
+// ============================================================================
+// Live Sculta-forged PBR GLB Gear Cache & Async Hot-Swap Loader
+// ============================================================================
+
+const scultaGlbCache = new Map<string, Promise<THREE.Group | null>>();
+let scultaGearEnabled = true;
+
+export function setScultaGearEnabled(enabled: boolean): void {
+  scultaGearEnabled = enabled;
+}
+
+export function isScultaGearEnabled(): boolean {
+  return scultaGearEnabled;
+}
+
+export interface ScultaGearMountOptions {
+  primary: string;
+  accent: string;
+  metal: string;
+  side?: 'l' | 'r';
+  targetBounds: { w: number; h: number; d: number };
+  offset?: [number, number, number];
+  rotation?: [number, number, number];
+  style: StyleConfig;
+  /** Optional vertical alignment inside targetBounds ('center' | 'bottom' | 'top'). Defaults to 'center'. */
+  alignY?: 'center' | 'bottom' | 'top';
+  /** Optional children of targetGroup to preserve across hot-swap (e.g. sword hitTrailMesh, bowString, arrow). */
+  preserveChildren?: THREE.Object3D[];
+}
+
+function fetchScultaGearGlb(url: string): Promise<THREE.Group | null> {
+  const existing = scultaGlbCache.get(url);
+  if (existing) return existing;
+
+  const pending = (async (): Promise<THREE.Group | null> => {
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) return null;
+      const buf = await res.arrayBuffer();
+      if (!buf || buf.byteLength < 12) return null;
+      const loader = new GLTFLoader();
+      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+        loader.parse(buf, '', resolve, reject);
+      });
+      return gltf.scene ?? null;
+    } catch {
+      return null;
+    }
+  })();
+
+  scultaGlbCache.set(url, pending);
+  return pending;
+}
+
+/**
+ * Asynchronously fetches a real Sculta-forged PBR GLB for the given gear slot/item,
+ * normalizes its bounding box proportionally to fit `targetBounds`, applies `offset` & `rotation`,
+ * and hot-swaps out the sculpted fallback geometry inside `targetGroup` when still mounted.
+ */
+function tryMountScultaGear(
+  targetGroup: THREE.Group,
+  slot: string,
+  item: string,
+  opts: ScultaGearMountOptions
+): void {
+  if (!scultaGearEnabled) return;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+
+  const { primary, accent, metal, side, targetBounds, offset, rotation, style } = opts;
+  const url =
+    `/api/providers/sculta/gear/${encodeURIComponent(slot)}/${encodeURIComponent(item)}` +
+    `?primary=${encodeURIComponent(primary)}` +
+    `&accent=${encodeURIComponent(accent)}` +
+    `&metal=${encodeURIComponent(metal)}` +
+    `${side ? `&side=${encodeURIComponent(side)}` : ''}`;
+
+  void fetchScultaGearGlb(url).then((template) => {
+    if (!template || !targetGroup.parent) return;
+
+    const instance = template.clone(true);
+    instance.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(instance);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    if (size.x < 1e-5 && size.y < 1e-5 && size.z < 1e-5) return;
+
+    // Proportional uniform scaling to fit targetBounds without distortion
+    const ratios: number[] = [];
+    if (size.x > 1e-5 && targetBounds.w > 0) ratios.push(targetBounds.w / size.x);
+    if (size.y > 1e-5 && targetBounds.h > 0) ratios.push(targetBounds.h / size.y);
+    if (size.z > 1e-5 && targetBounds.d > 0) ratios.push(targetBounds.d / size.z);
+    const fitScale = ratios.length > 0 ? Math.min(...ratios) : 1.0;
+
+    instance.scale.multiplyScalar(fitScale);
+    const yAlign =
+      opts.alignY === 'bottom'
+        ? -box.min.y * fitScale
+        : opts.alignY === 'top'
+          ? -box.max.y * fitScale
+          : -center.y * fitScale;
+    instance.position.set(-center.x * fitScale, yAlign, -center.z * fitScale);
+
+    const mountRoot = new THREE.Group();
+    mountRoot.name = `sculta_${slot}_${item}${side ? `_${side}` : ''}`;
+    mountRoot.userData.isGear = true;
+    mountRoot.userData.engine = 'sculta';
+    mountRoot.add(instance);
+
+    if (rotation) {
+      mountRoot.rotation.set(rotation[0], rotation[1], rotation[2]);
+    }
+    if (offset) {
+      mountRoot.position.set(offset[0], offset[1], offset[2]);
+    }
+
+    const meshes: THREE.Mesh[] = [];
+    mountRoot.traverse((node) => {
+      if (node instanceof THREE.Mesh) {
+        meshes.push(node);
+      }
+    });
+    for (const mesh of meshes) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.isGear = true;
+      mesh.userData.engine = 'sculta';
+      if (mesh.material) {
+        mesh.userData.originalMaterial = mesh.material;
+      }
+      attachOutlineIfNeeded(mesh, style);
+    }
+
+    // Remove fallback children while preserving animated VFX/weapon helper references
+    const keepSet = new Set<THREE.Object3D>(opts.preserveChildren ?? []);
+    for (let i = targetGroup.children.length - 1; i >= 0; i--) {
+      const child = targetGroup.children[i];
+      if (!keepSet.has(child)) {
+        targetGroup.remove(child);
+      }
+    }
+    targetGroup.userData.engine = 'sculta';
+    targetGroup.add(mountRoot);
+  });
+}
+
+// ============================================================================
+// Sculpted Contoured & Beveled Fallback Geometry Builders
+// ============================================================================
+
 function gearMesh(
   geometry: THREE.BufferGeometry,
   hex: string,
@@ -191,6 +345,230 @@ function gearMesh(
   m.userData.originalMaterial = mat;
   attachOutlineIfNeeded(m, style);
   return m;
+}
+
+/** Creates a centered rounded-rectangle 2D shape for beveled plate extrusions. */
+function createRoundedRectShape(w: number, h: number, radius: number): THREE.Shape {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const r = Math.min(radius, hw * 0.9, hh * 0.9);
+  const s = new THREE.Shape();
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
+/** Creates a centered, smoothly chamfered/beveled plate replacing blocky BoxGeometry. */
+function createBeveledPlate(
+  w: number,
+  h: number,
+  depth: number,
+  cornerRadius: number,
+  bevelSize: number,
+  bevelThickness = bevelSize,
+  bevelSegments = 2
+): THREE.ExtrudeGeometry {
+  const innerW = Math.max(0.002, w - bevelSize * 2);
+  const innerH = Math.max(0.002, h - bevelSize * 2);
+  const innerDepth = Math.max(0.001, depth - bevelThickness * 2);
+  const shape = createRoundedRectShape(innerW, innerH, Math.max(0.001, cornerRadius - bevelSize * 0.5));
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: innerDepth,
+    bevelEnabled: true,
+    bevelThickness,
+    bevelSize,
+    bevelSegments,
+    curveSegments: 8
+  });
+  geo.translate(0, 0, -innerDepth * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Creates an anatomically contoured LatheGeometry (ordered bottom-to-top) with optional elliptical squash. */
+function createContouredLathe(
+  profile: Array<[number, number]>,
+  segments = 18,
+  scaleX = 1.0,
+  scaleZ = 1.0
+): THREE.LatheGeometry {
+  const pts = profile.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y));
+  const geo = new THREE.LatheGeometry(pts, segments);
+  if (scaleX !== 1.0 || scaleZ !== 1.0) {
+    geo.scale(scaleX, 1.0, scaleZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Creates an anatomically contoured shoe/boot footprint in XY (to be rotated onto XZ):
+ * Heel at -heelLen, arch waist in middle, rounded forefoot ball & toe box at +toeLen.
+ */
+function createFootSoleShape(width: number, heelLen: number, toeLen: number): THREE.Shape {
+  const hw = width * 0.5;
+  const heelW = hw * 0.74;
+  const archW = hw * 0.78;
+  const ballW = hw * 1.0;
+  const toeW = hw * 0.72;
+  const s = new THREE.Shape();
+  s.moveTo(0, -heelLen);
+  s.bezierCurveTo(heelW * 0.85, -heelLen, heelW, -heelLen * 0.6, heelW * 0.96, -heelLen * 0.15);
+  s.bezierCurveTo(archW * 0.92, toeLen * 0.14, ballW, toeLen * 0.36, ballW, toeLen * 0.62);
+  s.bezierCurveTo(ballW, toeLen * 0.88, toeW * 0.82, toeLen, 0, toeLen);
+  s.bezierCurveTo(-toeW * 0.82, toeLen, -ballW, toeLen * 0.88, -ballW, toeLen * 0.62);
+  s.bezierCurveTo(-ballW, toeLen * 0.36, -archW * 0.92, toeLen * 0.14, -heelW * 0.96, -heelLen * 0.15);
+  s.bezierCurveTo(-heelW, -heelLen * 0.6, -heelW * 0.85, -heelLen, 0, -heelLen);
+  return s;
+}
+
+/** Extrudes an anatomical foot shape upward along +Y so bottom sits at y = 0 and toes point +Z. */
+function createExtrudedFootPart(
+  width: number,
+  heelLen: number,
+  toeLen: number,
+  height: number,
+  bevelSize: number,
+  bevelThickness = bevelSize
+): THREE.ExtrudeGeometry {
+  const shape = createFootSoleShape(
+    Math.max(0.01, width - bevelSize * 2),
+    Math.max(0.01, heelLen - bevelSize),
+    Math.max(0.01, toeLen - bevelSize)
+  );
+  const innerH = Math.max(0.002, height - bevelThickness * 2);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: innerH,
+    bevelEnabled: true,
+    bevelThickness,
+    bevelSize,
+    bevelSegments: 3,
+    curveSegments: 12
+  });
+  // Rotate so shape +Y (toe) becomes +Z, and extrusion +Z becomes +Y (upward from y = 0)
+  geo.rotateX(-Math.PI / 2);
+  geo.rotateY(Math.PI);
+  // After rotateX(-PI/2): (x, y_shape, z_ext) -> (x, z_ext, -y_shape).
+  // After rotateY(PI):    -> (-x, z_ext, +y_shape). Since sole is X-symmetric, +Y_shape is +Z (toe)!
+  geo.translate(0, bevelThickness, 0);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Creates a tapered diamond-cross-section pointed sword/dagger blade pointing along +Z from z=0 to z=length. */
+function createPointedBladeGeometry(width: number, thickness: number, length: number): THREE.BufferGeometry {
+  const hw0 = width * 0.5;
+  const hw1 = width * 0.38;
+  const ht0 = thickness * 0.5;
+  const ht1 = thickness * 0.36;
+  const zMid = length * 0.78;
+
+  // 4-point diamond at base (0..3), 4-point diamond at taper shoulder (4..7), sharp tip (8), base center (9)
+  const positions = new Float32Array([
+    // Base ring (z = 0): right, top, left, bottom
+    hw0, 0, 0,
+    0, ht0, 0,
+    -hw0, 0, 0,
+    0, -ht0, 0,
+    // Taper shoulder (z = zMid): right, top, left, bottom
+    hw1, 0, zMid,
+    0, ht1, zMid,
+    -hw1, 0, zMid,
+    0, -ht1, zMid,
+    // Tip (z = length)
+    0, 0, length,
+    // Base cap center
+    0, 0, 0
+  ]);
+
+  const indices = [
+    // Shaft quads (outward winding)
+    0, 4, 5, 0, 5, 1,
+    1, 5, 6, 1, 6, 2,
+    2, 6, 7, 2, 7, 3,
+    3, 7, 4, 3, 4, 0,
+    // Tip pyramid
+    4, 8, 5,
+    5, 8, 6,
+    6, 8, 7,
+    7, 8, 4,
+    // Base cap
+    9, 1, 0,
+    9, 2, 1,
+    9, 3, 2,
+    9, 0, 3
+  ];
+
+  const indexed = new THREE.BufferGeometry();
+  indexed.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  indexed.setIndex(indices);
+  const nonIndexed = indexed.toNonIndexed();
+  indexed.dispose();
+  nonIndexed.computeVertexNormals();
+  return nonIndexed;
+}
+
+/** Creates a beveled medieval heater/kite shield pointing downward in Y, facing +Z. */
+function createHeaterShieldGeometry(w: number, h: number, depth: number): THREE.ExtrudeGeometry {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const s = new THREE.Shape();
+  s.moveTo(-hw * 0.92, hh);
+  s.quadraticCurveTo(0, hh * 1.07, hw * 0.92, hh);
+  s.quadraticCurveTo(hw, hh * 0.96, hw, hh * 0.62);
+  s.bezierCurveTo(hw, -hh * 0.12, hw * 0.55, -hh * 0.72, 0, -hh);
+  s.bezierCurveTo(-hw * 0.55, -hh * 0.72, -hw, -hh * 0.12, -hw, hh * 0.62);
+  s.quadraticCurveTo(-hw, hh * 0.96, -hw * 0.92, hh);
+
+  const bevel = Math.min(depth * 0.28, w * 0.035);
+  const innerD = Math.max(0.004, depth - bevel * 2);
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: innerD,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 2,
+    curveSegments: 12
+  });
+  geo.translate(0, 0, -innerD * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Creates a curved crescent battle-axe head facing along X, depth along Z. */
+function createAxeHeadGeometry(spanX: number, spanZ: number, thickness: number): THREE.ExtrudeGeometry {
+  const hx = spanX * 0.5;
+  const hz = spanZ * 0.5;
+  const s = new THREE.Shape();
+  s.moveTo(-hx, -hz);
+  s.quadraticCurveTo(-hx * 0.4, -hz * 0.35, 0, -hz * 0.32);
+  s.quadraticCurveTo(hx * 0.4, -hz * 0.35, hx, -hz);
+  s.quadraticCurveTo(hx * 1.18, 0, hx, hz);
+  s.quadraticCurveTo(hx * 0.4, hz * 0.35, 0, hz * 0.32);
+  s.quadraticCurveTo(-hx * 0.4, hz * 0.35, -hx, hz);
+  s.quadraticCurveTo(-hx * 1.18, 0, -hx, -hz);
+
+  const bevel = Math.min(thickness * 0.32, 0.008);
+  const innerD = Math.max(0.004, thickness - bevel * 2);
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: innerD,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 2,
+    curveSegments: 10
+  });
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, innerD * 0.5, 0);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export interface GearAnchorSet {
@@ -220,6 +598,8 @@ export interface BuiltGearRefs {
 /**
  * Builds and attaches all equipped armor, clothes, backpacks, gloves, belts, shoes,
  * and weapons onto either our procedural Humanoid rig OR an auto-fitted Tripo3D/GLB rig.
+ * Renders contoured beveled fallback geometry synchronously and asynchronously hot-swaps
+ * real Sculta-forged PBR GLBs from `/api/providers/sculta/gear/:slot/:item` when available.
  */
 export function attachFullGearLoadout(
   anchors: GearAnchorSet,
@@ -236,6 +616,7 @@ export function attachFullGearLoadout(
   const metal = gear.metalColor || '#94a3b8';
   const leather = '#6b4226';
   const darkLeather = '#3f2414';
+  const soleDark = '#1c1917';
 
   const register = (parent: THREE.Object3D | undefined, g: THREE.Group) => {
     if (!parent) return;
@@ -244,347 +625,1280 @@ export function attachFullGearLoadout(
     groups.push(g);
   };
 
+  // ==========================================================================
   // 1. HEADGEAR (helm, hood, visor, wizard_hat, horned_helm, crown)
+  // ==========================================================================
   if (gear.head !== 'none' && anchors.head) {
     const g = new THREE.Group();
     g.name = 'gear_head';
     const r = 0.125 * scale;
     const yOff = isExternalGlb ? 0.02 * scale : r * 0.96;
 
+    let scultaBounds = { w: r * 2.5, h: r * 2.5, d: r * 2.6 };
+    let scultaOffset: [number, number, number] = [0, yOff + r * 0.25, 0];
+
     if (gear.head === 'helm') {
-      const dome = gearMesh(new THREE.SphereGeometry(r * 1.18, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), metal, style, { metalness: 0.85, roughness: 0.22 });
-      dome.position.y = yOff + r * 0.08;
-      const visor = gearMesh(new THREE.BoxGeometry(r * 1.6, r * 0.42, r * 0.65), '#334155', style, { metalness: 0.8, roughness: 0.3 });
-      visor.position.set(0, yOff + r * 0.04, r * 0.72);
-      const crest = gearMesh(new THREE.BoxGeometry(r * 0.22, r * 0.55, r * 1.5), accent, style, { roughness: 0.55 });
-      crest.position.set(0, yOff + r * 1.15, -r * 0.05);
-      g.add(dome, visor, crest);
-    } else if (gear.head === 'horned_helm') {
-      const dome = gearMesh(new THREE.SphereGeometry(r * 1.16, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), metal, style, { metalness: 0.82, roughness: 0.28 });
-      dome.position.y = yOff + r * 0.08;
-      const band = gearMesh(new THREE.TorusGeometry(r * 1.14, r * 0.1, 6, 16), accent, style, { metalness: 0.7 });
-      band.rotation.x = Math.PI / 2;
-      band.position.y = yOff + r * 0.1;
-      for (const s of [-1, 1]) {
-        const horn = gearMesh(new THREE.ConeGeometry(r * 0.22, r * 1.15, 7), '#e7e5e4', style, { roughness: 0.6 });
-        horn.position.set(s * r * 1.25, yOff + r * 0.65, 0);
-        horn.rotation.z = -s * 0.75;
-        g.add(horn);
-      }
-      g.add(dome, band);
-    } else if (gear.head === 'wizard_hat') {
-      const brim = gearMesh(new THREE.CylinderGeometry(r * 1.95, r * 2.05, r * 0.14, 16), primary, style, { roughness: 0.8 });
-      brim.position.y = yOff + r * 0.68;
-      const band = gearMesh(new THREE.CylinderGeometry(r * 1.05, r * 1.12, r * 0.24, 14), accent, style, { roughness: 0.5 });
-      band.position.y = yOff + r * 0.82;
-      const cone = gearMesh(new THREE.ConeGeometry(r * 1.05, r * 2.5, 14), primary, style, { roughness: 0.8 });
-      cone.position.set(0, yOff + r * 2.0, -r * 0.14);
-      cone.rotation.x = -0.18;
-      g.add(brim, band, cone);
-    } else if (gear.head === 'hood') {
-      const cowl = gearMesh(new THREE.ConeGeometry(r * 1.45, r * 2.15, 12), primary, style, { roughness: 0.85 });
-      cowl.position.set(0, yOff + r * 0.28, -r * 0.18);
-      cowl.rotation.x = -0.24;
-      g.add(cowl);
-    } else if (gear.head === 'visor') {
-      const frame = gearMesh(new THREE.BoxGeometry(r * 1.72, r * 0.48, r * 0.72), '#0f172a', style, { metalness: 0.7, roughness: 0.25 });
-      frame.position.set(0, yOff + r * 0.08, r * 0.65);
-      const lens = gearMesh(new THREE.BoxGeometry(r * 1.62, r * 0.34, r * 0.24), accent, style, {
-        emissive: accent,
-        emissiveIntensity: 0.9,
-        roughness: 0.1
-      });
-      lens.position.set(0, yOff + r * 0.08, r * 0.95);
-      g.add(frame, lens);
-    } else if (gear.head === 'crown') {
-      const ring = gearMesh(new THREE.TorusGeometry(r * 0.92, r * 0.1, 6, 16), '#f59e0b', style, { metalness: 0.9, roughness: 0.18 });
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = yOff + r * 0.85;
-      g.add(ring);
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        const tip = gearMesh(new THREE.ConeGeometry(r * 0.14, r * 0.42, 4), '#fbbf24', style, { metalness: 0.9, roughness: 0.18 });
-        tip.position.set(Math.cos(a) * r * 0.92, yOff + r * 1.1, Math.sin(a) * r * 0.92);
-        g.add(tip);
-      }
-    }
-    register(anchors.head, g);
-  }
-
-  // 2. SHOULDERS / PAULDRONS
-  if (gear.shoulders !== 'none') {
-    for (const [side, anchor] of [
-      [1, anchors.shoulderL],
-      [-1, anchors.shoulderR]
-    ] as const) {
-      if (!anchor) continue;
-      const g = new THREE.Group();
-      g.name = side > 0 ? 'gear_shoulder_l' : 'gear_shoulder_r';
-
-      if (gear.shoulders === 'steel_pauldrons' || gear.shoulders === 'spiked_pauldrons') {
-        const shell = gearMesh(
-          new THREE.SphereGeometry(0.098 * scale, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
-          metal,
-          style,
-          { metalness: 0.84, roughness: 0.24 }
-        );
-        shell.position.set(side * 0.02 * scale, 0.03 * scale, 0);
-        shell.rotation.z = -side * 0.35;
-        const rim = gearMesh(new THREE.TorusGeometry(0.095 * scale, 0.012 * scale, 6, 14), accent, style, { metalness: 0.75 });
-        rim.rotation.x = Math.PI / 2;
-        rim.rotation.y = side * 0.35;
-        rim.position.set(side * 0.02 * scale, 0.015 * scale, 0);
-        g.add(shell, rim);
-
-        if (gear.shoulders === 'spiked_pauldrons') {
-          const spike = gearMesh(new THREE.ConeGeometry(0.022 * scale, 0.11 * scale, 6), metal, style, { metalness: 0.88, roughness: 0.2 });
-          spike.position.set(side * 0.07 * scale, 0.12 * scale, 0);
-          spike.rotation.z = -side * 0.45;
-          g.add(spike);
-        }
-      } else if (gear.shoulders === 'leather_mantle') {
-        const pad = gearMesh(new THREE.CylinderGeometry(0.085 * scale, 0.105 * scale, 0.08 * scale, 10), leather, style, { roughness: 0.8 });
-        pad.position.set(side * 0.015 * scale, 0.015 * scale, 0);
-        pad.rotation.z = -side * 0.3;
-        g.add(pad);
-      } else if (gear.shoulders === 'cyber_pads') {
-        const plate = gearMesh(new THREE.BoxGeometry(0.14 * scale, 0.08 * scale, 0.14 * scale), '#1e293b', style, { metalness: 0.7, roughness: 0.3 });
-        plate.position.set(side * 0.03 * scale, 0.04 * scale, 0);
-        plate.rotation.z = -side * 0.22;
-        const glow = gearMesh(new THREE.BoxGeometry(0.145 * scale, 0.02 * scale, 0.09 * scale), accent, style, { emissive: accent, emissiveIntensity: 1.0 });
-        glow.position.set(side * 0.03 * scale, 0.055 * scale, 0.02 * scale);
-        g.add(plate, glow);
-      }
-      register(anchor, g);
-    }
-  }
-
-  // 3. TORSO ARMOR & CLOTHING OVERLAY
-  if (gear.torso !== 'none' && anchors.chest) {
-    const g = new THREE.Group();
-    g.name = 'gear_torso';
-    const yBase = isExternalGlb ? 0 : 0.15 * scale;
-    const expand = isExternalGlb ? 1.18 : 1.05;
-
-    if (gear.torso === 'cuirass') {
-      const breastplate = gearMesh(
-        new THREE.CylinderGeometry(0.16 * scale * expand, 0.132 * scale * expand, 0.32 * scale, 12),
+      // Contoured sallet/knight helm dome with flared nape & brow rim
+      const dome = gearMesh(
+        createContouredLathe(
+          [
+            [r * 1.18, -r * 0.14],
+            [r * 1.15, r * 0.12],
+            [r * 1.14, r * 0.45],
+            [r * 1.02, r * 0.82],
+            [r * 0.72, r * 1.08],
+            [r * 0.3, r * 1.2],
+            [0.0, r * 1.23]
+          ],
+          18,
+          0.95,
+          1.06
+        ),
         metal,
         style,
-        { metalness: 0.85, roughness: 0.22 }
+        { metalness: 0.86, roughness: 0.22 }
       );
-      breastplate.position.y = yBase;
-      const emblem = gearMesh(new THREE.OctahedronGeometry(0.052 * scale, 0), accent, style, { metalness: 0.85, roughness: 0.2 });
-      emblem.position.set(0, yBase + 0.05 * scale, 0.16 * scale * expand);
-      emblem.scale.set(1, 1.35, 0.35);
-      g.add(breastplate, emblem);
-    } else if (gear.torso === 'ranger_coat') {
-      const coat = gearMesh(
-        new THREE.CylinderGeometry(0.158 * scale * expand, 0.165 * scale * expand, 0.36 * scale, 12),
+      dome.position.y = yOff;
+
+      const browRim = gearMesh(
+        new THREE.TorusGeometry(r * 1.14, r * 0.065, 8, 20),
+        accent,
+        style,
+        { metalness: 0.82, roughness: 0.24 }
+      );
+      browRim.rotation.x = Math.PI / 2;
+      browRim.scale.set(0.95, 1.06, 1);
+      browRim.position.y = yOff + r * 0.18;
+
+      const visor = gearMesh(
+        createBeveledPlate(r * 1.62, r * 0.46, r * 0.42, r * 0.14, r * 0.05),
+        '#334155',
+        style,
+        { metalness: 0.82, roughness: 0.28 }
+      );
+      visor.position.set(0, yOff + r * 0.04, r * 0.92);
+
+      const slit = gearMesh(
+        createBeveledPlate(r * 1.18, r * 0.11, r * 0.08, r * 0.04, r * 0.015),
+        '#09090b',
+        style,
+        { metalness: 0.2, roughness: 0.9 }
+      );
+      slit.position.set(0, yOff + r * 0.08, r * 1.12);
+
+      const crest = gearMesh(
+        createBeveledPlate(r * 0.18, r * 0.56, r * 1.52, r * 0.16, r * 0.04),
+        accent,
+        style,
+        { metalness: 0.45, roughness: 0.42 }
+      );
+      crest.position.set(0, yOff + r * 1.18, -r * 0.06);
+
+      g.add(dome, browRim, visor, slit, crest);
+      scultaBounds = { w: r * 2.45, h: r * 2.75, d: r * 2.65 };
+      scultaOffset = [0, yOff + r * 0.35, 0];
+    } else if (gear.head === 'horned_helm') {
+      const dome = gearMesh(
+        createContouredLathe(
+          [
+            [r * 1.14, 0],
+            [r * 1.15, r * 0.3],
+            [r * 1.04, r * 0.72],
+            [r * 0.74, r * 1.04],
+            [r * 0.32, r * 1.16],
+            [0.0, r * 1.2]
+          ],
+          18,
+          0.96,
+          1.04
+        ),
+        metal,
+        style,
+        { metalness: 0.84, roughness: 0.28 }
+      );
+      dome.position.y = yOff + r * 0.04;
+
+      const band = gearMesh(
+        new THREE.TorusGeometry(r * 1.14, r * 0.085, 8, 20),
+        accent,
+        style,
+        { metalness: 0.78, roughness: 0.28 }
+      );
+      band.rotation.x = Math.PI / 2;
+      band.scale.set(0.96, 1.04, 1);
+      band.position.y = yOff + r * 0.12;
+
+      const nasal = gearMesh(
+        createBeveledPlate(r * 0.22, r * 0.62, r * 0.08, r * 0.05, r * 0.018),
+        metal,
+        style,
+        { metalness: 0.86, roughness: 0.24 }
+      );
+      nasal.position.set(0, yOff - r * 0.1, r * 1.14);
+
+      for (const s of [-1, 1]) {
+        const curve = new THREE.QuadraticBezierCurve3(
+          new THREE.Vector3(s * r * 1.02, yOff + r * 0.36, 0),
+          new THREE.Vector3(s * r * 1.65, yOff + r * 0.56, r * 0.05),
+          new THREE.Vector3(s * r * 1.48, yOff + r * 1.32, r * 0.18)
+        );
+        const hornTube = new THREE.TubeGeometry(curve, 12, r * 0.15, 8, false);
+        // Taper horn radius smoothly along the curve
+        const pos = hornTube.attributes.position;
+        const p = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          const ringIdx = Math.floor(i / 9);
+          const t = ringIdx / 12;
+          const centerPt = curve.getPoint(t);
+          p.fromBufferAttribute(pos, i).sub(centerPt).multiplyScalar(1 - t * 0.86).add(centerPt);
+          pos.setXYZ(i, p.x, p.y, p.z);
+        }
+        hornTube.computeVertexNormals();
+        const horn = gearMesh(hornTube, '#e7e5e4', style, { roughness: 0.56, metalness: 0.06 });
+        const collar = gearMesh(
+          new THREE.TorusGeometry(r * 0.18, r * 0.045, 6, 12),
+          accent,
+          style,
+          { metalness: 0.8, roughness: 0.28 }
+        );
+        collar.position.set(s * r * 1.04, yOff + r * 0.37, 0);
+        collar.rotation.y = Math.PI / 2;
+        g.add(horn, collar);
+      }
+      g.add(dome, band, nasal);
+      scultaBounds = { w: r * 3.5, h: r * 2.5, d: r * 2.5 };
+      scultaOffset = [0, yOff + r * 0.4, 0];
+    } else if (gear.head === 'wizard_hat') {
+      const hatLathe = gearMesh(
+        createContouredLathe(
+          [
+            [r * 1.98, r * 0.62],
+            [r * 2.04, r * 0.68],
+            [r * 1.94, r * 0.74],
+            [r * 1.24, r * 0.78],
+            [r * 1.06, r * 0.92],
+            [r * 0.92, r * 1.35],
+            [r * 0.68, r * 1.88],
+            [r * 0.4, r * 2.48],
+            [r * 0.16, r * 3.0],
+            [0.0, r * 3.22]
+          ],
+          20
+        ),
         primary,
         style,
         { roughness: 0.82 }
       );
-      coat.position.y = yBase - 0.02 * scale;
-      const collar = gearMesh(new THREE.TorusGeometry(0.125 * scale, 0.028 * scale, 6, 12), leather, style, { roughness: 0.85 });
-      collar.rotation.x = Math.PI / 2;
-      collar.position.y = yBase + 0.15 * scale;
-      const strap = gearMesh(new THREE.BoxGeometry(0.04 * scale, 0.38 * scale, 0.32 * scale * expand), darkLeather, style, { roughness: 0.8 });
-      strap.position.y = yBase;
-      strap.rotation.z = 0.42;
-      g.add(coat, collar, strap);
-    } else if (gear.torso === 'mage_robe') {
-      const robe = gearMesh(
-        new THREE.CylinderGeometry(0.155 * scale * expand, 0.21 * scale * expand, 0.48 * scale, 12),
+      hatLathe.position.set(0, yOff, -r * 0.04);
+      hatLathe.rotation.x = -0.1;
+
+      const sash = gearMesh(
+        createContouredLathe(
+          [
+            [r * 1.12, r * 0.78],
+            [r * 1.04, r * 1.04]
+          ],
+          18
+        ),
+        accent,
+        style,
+        { roughness: 0.48, metalness: 0.2 }
+      );
+      sash.position.copy(hatLathe.position);
+      sash.rotation.copy(hatLathe.rotation);
+
+      const buckle = gearMesh(
+        createBeveledPlate(r * 0.42, r * 0.32, r * 0.08, r * 0.06, r * 0.02),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.2 }
+      );
+      buckle.position.set(0, yOff + r * 0.9, r * 1.04);
+
+      g.add(hatLathe, sash, buckle);
+      scultaBounds = { w: r * 4.0, h: r * 3.4, d: r * 4.0 };
+      scultaOffset = [0, yOff + r * 1.5, -r * 0.05];
+    } else if (gear.head === 'hood') {
+      const cowl = gearMesh(
+        createContouredLathe(
+          [
+            [r * 1.36, -r * 0.48],
+            [r * 1.34, r * 0.06],
+            [r * 1.28, r * 0.56],
+            [r * 1.05, r * 1.04],
+            [r * 0.52, r * 1.38],
+            [0.0, r * 1.54]
+          ],
+          16,
+          0.98,
+          1.12
+        ),
         primary,
         style,
-        { roughness: 0.78 }
+        { roughness: 0.86 }
       );
-      robe.position.y = yBase - 0.08 * scale;
-      const stole = gearMesh(new THREE.BoxGeometry(0.085 * scale, 0.48 * scale, 0.34 * scale * expand), accent, style, { roughness: 0.55 });
-      stole.position.y = yBase - 0.08 * scale;
-      g.add(robe, stole);
-    } else if (gear.torso === 'chainmail') {
-      const hauberk = gearMesh(
-        new THREE.CylinderGeometry(0.156 * scale * expand, 0.145 * scale * expand, 0.38 * scale, 10),
-        '#64748b',
+      cowl.position.set(0, yOff + r * 0.02, -r * 0.14);
+      cowl.rotation.x = -0.18;
+
+      const trim = gearMesh(
+        new THREE.TorusGeometry(r * 1.18, r * 0.08, 8, 18),
+        accent,
         style,
-        { metalness: 0.72, roughness: 0.48 }
+        { roughness: 0.72 }
       );
-      hauberk.position.y = yBase - 0.02 * scale;
-      g.add(hauberk);
-    } else if (gear.torso === 'exo_vest') {
-      const vest = gearMesh(new THREE.BoxGeometry(0.32 * scale * expand, 0.32 * scale, 0.26 * scale * expand), '#1e293b', style, { metalness: 0.65, roughness: 0.35 });
-      vest.position.y = yBase;
-      const core = gearMesh(new THREE.CylinderGeometry(0.045 * scale, 0.045 * scale, 0.03 * scale, 12), accent, style, {
-        emissive: accent,
-        emissiveIntensity: 1.2
-      });
-      core.rotation.x = Math.PI / 2;
-      core.position.set(0, yBase + 0.03 * scale, 0.135 * scale * expand);
-      g.add(vest, core);
+      trim.position.set(0, yOff + r * 0.18, r * 0.52);
+      trim.rotation.x = 0.25;
+      g.add(cowl, trim);
+      scultaBounds = { w: r * 2.6, h: r * 2.6, d: r * 2.8 };
+      scultaOffset = [0, yOff + r * 0.25, -r * 0.1];
+    } else if (gear.head === 'visor') {
+      // Sleek wrap-around curved cyberpunk visor + glowing holographic lens
+      const visorBand = gearMesh(
+        new THREE.CylinderGeometry(r * 1.14, r * 1.12, r * 0.44, 18, 1, false, -0.95, 1.9),
+        '#0f172a',
+        style,
+        { metalness: 0.76, roughness: 0.24 }
+      );
+      visorBand.position.set(0, yOff + r * 0.12, 0);
+
+      const lens = gearMesh(
+        new THREE.CylinderGeometry(r * 1.18, r * 1.16, r * 0.26, 18, 1, true, -0.86, 1.72),
+        accent,
+        style,
+        { emissive: accent, emissiveIntensity: 1.05, roughness: 0.08, metalness: 0.2 }
+      );
+      lens.position.set(0, yOff + r * 0.12, 0);
+
+      for (const s of [-1, 1]) {
+        const pod = gearMesh(
+          new THREE.CylinderGeometry(r * 0.24, r * 0.24, r * 0.14, 12),
+          '#1e293b',
+          style,
+          { metalness: 0.78, roughness: 0.28 }
+        );
+        pod.rotation.z = Math.PI / 2;
+        pod.position.set(s * r * 1.04, yOff + r * 0.12, r * 0.18);
+        g.add(pod);
+      }
+      g.add(visorBand, lens);
+      scultaBounds = { w: r * 2.25, h: r * 0.78, d: r * 1.75 };
+      scultaOffset = [0, yOff + r * 0.12, r * 0.32];
+    } else if (gear.head === 'crown') {
+      const band = gearMesh(
+        createContouredLathe(
+          [
+            [r * 0.92, r * 0.72],
+            [r * 0.96, r * 0.86],
+            [r * 1.02, r * 1.02],
+            [r * 0.96, r * 1.04],
+            [r * 0.88, r * 0.74]
+          ],
+          20
+        ),
+        '#f59e0b',
+        style,
+        { metalness: 0.92, roughness: 0.18 }
+      );
+      band.position.y = yOff;
+      g.add(band);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const tip = gearMesh(
+          new THREE.ConeGeometry(r * 0.13, r * 0.42, 4),
+          '#fbbf24',
+          style,
+          { metalness: 0.92, roughness: 0.18 }
+        );
+        tip.position.set(Math.cos(a) * r * 0.97, yOff + r * 1.2, Math.sin(a) * r * 0.97);
+        tip.rotation.y = -a;
+        const gem = gearMesh(
+          new THREE.OctahedronGeometry(r * 0.085, 0),
+          accent,
+          style,
+          { emissive: accent, emissiveIntensity: 0.55, roughness: 0.12 }
+        );
+        gem.position.set(Math.cos(a) * r * 1.0, yOff + r * 0.88, Math.sin(a) * r * 1.0);
+        g.add(tip, gem);
+      }
+      scultaBounds = { w: r * 2.1, h: r * 1.0, d: r * 2.1 };
+      scultaOffset = [0, yOff + r * 0.95, 0];
     }
-    // Note: when gear.torso === 'tunic' on an external Tripo3D GLB, preserve the model's native PBR clothing cleanly.
-    if (g.children.length > 0) {
-      register(anchors.chest, g);
+
+    register(anchors.head, g);
+    tryMountScultaGear(g, 'head', gear.head, {
+      primary,
+      accent,
+      metal,
+      targetBounds: scultaBounds,
+      offset: scultaOffset,
+      style
+    });
+  }
+
+  // ==========================================================================
+  // 2. SHOULDERS / PAULDRONS
+  // ==========================================================================
+  if (gear.shoulders !== 'none') {
+    for (const [sign, side, anchor] of [
+      [1, 'l', anchors.shoulderL],
+      [-1, 'r', anchors.shoulderR]
+    ] as const) {
+      if (!anchor) continue;
+      const g = new THREE.Group();
+      g.name = side === 'l' ? 'gear_shoulder_l' : 'gear_shoulder_r';
+
+      if (gear.shoulders === 'steel_pauldrons' || gear.shoulders === 'spiked_pauldrons') {
+        const upperShell = gearMesh(
+          new THREE.SphereGeometry(0.1 * scale, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+          metal,
+          style,
+          { metalness: 0.86, roughness: 0.22 }
+        );
+        upperShell.scale.set(1.06, 0.88, 1.08);
+        upperShell.position.set(sign * 0.022 * scale, 0.032 * scale, 0);
+        upperShell.rotation.z = -sign * 0.36;
+
+        const lowerLame = gearMesh(
+          new THREE.SphereGeometry(0.094 * scale, 14, 8, 0, Math.PI * 2, Math.PI * 0.28, Math.PI * 0.34),
+          metal,
+          style,
+          { metalness: 0.84, roughness: 0.25 }
+        );
+        lowerLame.scale.set(1.04, 0.92, 1.06);
+        lowerLame.position.set(sign * 0.036 * scale, -0.012 * scale, 0);
+        lowerLame.rotation.z = -sign * 0.42;
+
+        const rim = gearMesh(
+          new THREE.TorusGeometry(0.098 * scale, 0.011 * scale, 8, 18),
+          accent,
+          style,
+          { metalness: 0.8, roughness: 0.24 }
+        );
+        rim.rotation.x = Math.PI / 2;
+        rim.rotation.y = sign * 0.36;
+        rim.position.set(sign * 0.024 * scale, 0.018 * scale, 0);
+        g.add(upperShell, lowerLame, rim);
+
+        if (gear.shoulders === 'spiked_pauldrons') {
+          const collar = gearMesh(
+            new THREE.CylinderGeometry(0.026 * scale, 0.034 * scale, 0.018 * scale, 10),
+            accent,
+            style,
+            { metalness: 0.82, roughness: 0.26 }
+          );
+          collar.position.set(sign * 0.056 * scale, 0.088 * scale, 0);
+          collar.rotation.z = -sign * 0.45;
+          const spike = gearMesh(
+            new THREE.ConeGeometry(0.021 * scale, 0.105 * scale, 8),
+            metal,
+            style,
+            { metalness: 0.9, roughness: 0.18 }
+          );
+          spike.position.set(sign * 0.082 * scale, 0.132 * scale, 0);
+          spike.rotation.z = -sign * 0.45;
+          g.add(collar, spike);
+        }
+      } else if (gear.shoulders === 'leather_mantle') {
+        const pad = gearMesh(
+          createContouredLathe(
+            [
+              [0.108 * scale, -0.036 * scale],
+              [0.102 * scale, 0.0],
+              [0.084 * scale, 0.038 * scale],
+              [0.045 * scale, 0.058 * scale],
+              [0.0, 0.062 * scale]
+            ],
+            16,
+            1.02,
+            1.1
+          ),
+          leather,
+          style,
+          { roughness: 0.82, metalness: 0.05 }
+        );
+        pad.position.set(sign * 0.018 * scale, 0.014 * scale, 0);
+        pad.rotation.z = -sign * 0.32;
+        const trim = gearMesh(
+          new THREE.TorusGeometry(0.104 * scale, 0.009 * scale, 6, 16),
+          darkLeather,
+          style,
+          { roughness: 0.85 }
+        );
+        trim.rotation.x = Math.PI / 2;
+        trim.rotation.y = sign * 0.32;
+        trim.position.set(sign * 0.026 * scale, -0.018 * scale, 0);
+        g.add(pad, trim);
+      } else if (gear.shoulders === 'cyber_pads') {
+        const plate = gearMesh(
+          createBeveledPlate(0.145 * scale, 0.072 * scale, 0.145 * scale, 0.024 * scale, 0.012 * scale),
+          '#1e293b',
+          style,
+          { metalness: 0.72, roughness: 0.28 }
+        );
+        plate.position.set(sign * 0.028 * scale, 0.038 * scale, 0);
+        plate.rotation.z = -sign * 0.28;
+        const glow = gearMesh(
+          createBeveledPlate(0.142 * scale, 0.018 * scale, 0.072 * scale, 0.006 * scale, 0.003 * scale),
+          accent,
+          style,
+          { emissive: accent, emissiveIntensity: 1.05, roughness: 0.15 }
+        );
+        glow.position.set(sign * 0.036 * scale, 0.054 * scale, 0.018 * scale);
+        glow.rotation.z = -sign * 0.28;
+        g.add(plate, glow);
+      }
+
+      register(anchor, g);
+      tryMountScultaGear(g, 'shoulders', gear.shoulders, {
+        primary,
+        accent,
+        metal,
+        side,
+        targetBounds: {
+          w: 0.2 * scale,
+          h: (gear.shoulders === 'spiked_pauldrons' ? 0.22 : 0.16) * scale,
+          d: 0.2 * scale
+        },
+        offset: [sign * 0.025 * scale, 0.03 * scale, 0],
+        style
+      });
     }
   }
 
+  // ==========================================================================
+  // 3. TORSO ARMOR & CLOTHING OVERLAY
+  // ==========================================================================
+  if (gear.torso !== 'none' && anchors.chest) {
+    const g = new THREE.Group();
+    g.name = 'gear_torso';
+    const yBase = isExternalGlb ? 0 : 0.15 * scale;
+    const expand = isExternalGlb ? 1.15 : 1.05;
+
+    if (gear.torso === 'cuirass') {
+      // Anatomically contoured elliptical steel breastplate with waist taper & gorget lip
+      const breastplate = gearMesh(
+        createContouredLathe(
+          [
+            [0.148 * scale * expand, -0.16 * scale],
+            [0.132 * scale * expand, -0.11 * scale],
+            [0.138 * scale * expand, -0.02 * scale],
+            [0.162 * scale * expand, 0.08 * scale],
+            [0.154 * scale * expand, 0.145 * scale],
+            [0.116 * scale * expand, 0.172 * scale]
+          ],
+          20,
+          1.08,
+          0.86
+        ),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.2 }
+      );
+      breastplate.position.y = yBase;
+
+      const gorget = gearMesh(
+        new THREE.TorusGeometry(0.118 * scale * expand, 0.016 * scale, 8, 18),
+        accent,
+        style,
+        { metalness: 0.84, roughness: 0.22 }
+      );
+      gorget.rotation.x = Math.PI / 2;
+      gorget.scale.set(1.06, 0.88, 1);
+      gorget.position.y = yBase + 0.165 * scale;
+
+      const emblem = gearMesh(
+        createBeveledPlate(0.088 * scale, 0.11 * scale, 0.026 * scale, 0.016 * scale, 0.008 * scale),
+        accent,
+        style,
+        { metalness: 0.88, roughness: 0.2 }
+      );
+      emblem.position.set(0, yBase + 0.055 * scale, 0.142 * scale * expand);
+      emblem.rotation.z = Math.PI / 4;
+
+      g.add(breastplate, gorget, emblem);
+    } else if (gear.torso === 'ranger_coat') {
+      const coat = gearMesh(
+        createContouredLathe(
+          [
+            [0.172 * scale * expand, -0.2 * scale],
+            [0.148 * scale * expand, -0.08 * scale],
+            [0.156 * scale * expand, 0.07 * scale],
+            [0.152 * scale * expand, 0.155 * scale],
+            [0.122 * scale * expand, 0.178 * scale]
+          ],
+          18,
+          1.06,
+          0.88
+        ),
+        primary,
+        style,
+        { roughness: 0.84 }
+      );
+      coat.position.y = yBase;
+
+      const collar = gearMesh(
+        new THREE.TorusGeometry(0.126 * scale * expand, 0.024 * scale, 8, 18),
+        leather,
+        style,
+        { roughness: 0.85 }
+      );
+      collar.rotation.x = Math.PI / 2;
+      collar.scale.set(1.04, 0.9, 1);
+      collar.position.y = yBase + 0.16 * scale;
+
+      const strap = gearMesh(
+        createBeveledPlate(0.044 * scale, 0.37 * scale, 0.305 * scale * expand, 0.012 * scale, 0.005 * scale),
+        darkLeather,
+        style,
+        { roughness: 0.82 }
+      );
+      strap.position.y = yBase;
+      strap.rotation.z = 0.42;
+
+      const strapBuckle = gearMesh(
+        createBeveledPlate(0.048 * scale, 0.042 * scale, 0.018 * scale, 0.006 * scale, 0.004 * scale),
+        accent,
+        style,
+        { metalness: 0.85, roughness: 0.24 }
+      );
+      strapBuckle.position.set(-0.025 * scale, yBase + 0.04 * scale, 0.148 * scale * expand);
+      strapBuckle.rotation.z = 0.42;
+
+      g.add(coat, collar, strap, strapBuckle);
+    } else if (gear.torso === 'mage_robe') {
+      const robe = gearMesh(
+        createContouredLathe(
+          [
+            [0.215 * scale * expand, -0.32 * scale],
+            [0.172 * scale * expand, -0.14 * scale],
+            [0.148 * scale * expand, 0.02 * scale],
+            [0.158 * scale * expand, 0.13 * scale],
+            [0.122 * scale * expand, 0.17 * scale]
+          ],
+          18,
+          1.05,
+          0.9
+        ),
+        primary,
+        style,
+        { roughness: 0.8 }
+      );
+      robe.position.y = yBase;
+
+      const stole = gearMesh(
+        createBeveledPlate(0.088 * scale, 0.47 * scale, 0.32 * scale * expand, 0.014 * scale, 0.006 * scale),
+        accent,
+        style,
+        { roughness: 0.52, metalness: 0.18 }
+      );
+      stole.position.y = yBase - 0.075 * scale;
+
+      const brooch = gearMesh(
+        new THREE.OctahedronGeometry(0.032 * scale, 0),
+        metal,
+        style,
+        { metalness: 0.9, roughness: 0.18 }
+      );
+      brooch.scale.set(1, 1.2, 0.45);
+      brooch.position.set(0, yBase + 0.125 * scale, 0.145 * scale * expand);
+      g.add(robe, stole, brooch);
+    } else if (gear.torso === 'chainmail') {
+      const hauberk = gearMesh(
+        createContouredLathe(
+          [
+            [0.158 * scale * expand, -0.21 * scale],
+            [0.142 * scale * expand, -0.06 * scale],
+            [0.158 * scale * expand, 0.09 * scale],
+            [0.146 * scale * expand, 0.155 * scale],
+            [0.118 * scale * expand, 0.175 * scale]
+          ],
+          18,
+          1.06,
+          0.88
+        ),
+        '#64748b',
+        style,
+        { metalness: 0.76, roughness: 0.44 }
+      );
+      hauberk.position.y = yBase;
+
+      const neckTrim = gearMesh(
+        new THREE.TorusGeometry(0.118 * scale * expand, 0.015 * scale, 6, 16),
+        darkLeather,
+        style,
+        { roughness: 0.82 }
+      );
+      neckTrim.rotation.x = Math.PI / 2;
+      neckTrim.scale.set(1.05, 0.88, 1);
+      neckTrim.position.y = yBase + 0.165 * scale;
+      g.add(hauberk, neckTrim);
+    } else if (gear.torso === 'exo_vest') {
+      const frontPlate = gearMesh(
+        createBeveledPlate(0.28 * scale * expand, 0.31 * scale, 0.065 * scale, 0.036 * scale, 0.014 * scale),
+        '#1e293b',
+        style,
+        { metalness: 0.72, roughness: 0.3 }
+      );
+      frontPlate.position.set(0, yBase + 0.01 * scale, 0.11 * scale * expand);
+
+      const backPlate = gearMesh(
+        createBeveledPlate(0.26 * scale * expand, 0.3 * scale, 0.06 * scale, 0.034 * scale, 0.014 * scale),
+        '#1e293b',
+        style,
+        { metalness: 0.72, roughness: 0.3 }
+      );
+      backPlate.position.set(0, yBase + 0.01 * scale, -0.11 * scale * expand);
+
+      const cummerbund = gearMesh(
+        createContouredLathe(
+          [
+            [0.146 * scale * expand, -0.14 * scale],
+            [0.148 * scale * expand, 0.02 * scale]
+          ],
+          16,
+          1.06,
+          0.84
+        ),
+        '#0f172a',
+        style,
+        { metalness: 0.55, roughness: 0.42 }
+      );
+      cummerbund.position.y = yBase;
+
+      const bezel = gearMesh(
+        new THREE.TorusGeometry(0.048 * scale, 0.01 * scale, 8, 16),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.22 }
+      );
+      bezel.position.set(0, yBase + 0.04 * scale, 0.145 * scale * expand);
+
+      const core = gearMesh(
+        new THREE.CylinderGeometry(0.042 * scale, 0.042 * scale, 0.02 * scale, 16),
+        accent,
+        style,
+        { emissive: accent, emissiveIntensity: 1.25, roughness: 0.12 }
+      );
+      core.rotation.x = Math.PI / 2;
+      core.position.set(0, yBase + 0.04 * scale, 0.144 * scale * expand);
+
+      g.add(frontPlate, backPlate, cummerbund, bezel, core);
+    }
+
+    // Note: when gear.torso === 'tunic' on an external Tripo3D GLB, preserve the model's native PBR clothing cleanly.
+    if (g.children.length > 0) {
+      register(anchors.chest, g);
+      tryMountScultaGear(g, 'torso', gear.torso, {
+        primary,
+        accent,
+        metal,
+        targetBounds: {
+          w: 0.44 * scale * expand,
+          h: (gear.torso === 'mage_robe' ? 0.62 : 0.5) * scale,
+          d: 0.36 * scale * expand
+        },
+        offset: [0, yBase - (gear.torso === 'mage_robe' ? 0.11 : 0.06) * scale, 0.015 * scale],
+        style
+      });
+    }
+  }
+
+  // ==========================================================================
   // 4. BACK SLOT (backpack, cape, quiver, jetpack, bedroll_pack)
+  // ==========================================================================
   const effectiveBack = gear.back !== 'none' ? gear.back : gear.cape ? 'cape' : 'none';
   if (effectiveBack !== 'none' && anchors.back) {
     const g = new THREE.Group();
     g.name = 'gear_back';
     const zFlush = isExternalGlb ? -0.055 * scale : -0.1 * scale;
+
+    let scultaBounds = { w: 0.32 * scale, h: 0.44 * scale, d: 0.22 * scale };
+    let scultaOffset: [number, number, number] = [0, -0.02 * scale, zFlush];
+
     if (effectiveBack === 'backpack' || effectiveBack === 'bedroll_pack') {
-      const body = gearMesh(new THREE.BoxGeometry(0.28 * scale, 0.36 * scale, 0.16 * scale), leather, style, { roughness: 0.85 });
-      body.position.set(0, -0.06 * scale, zFlush);
-      const flap = gearMesh(new THREE.BoxGeometry(0.29 * scale, 0.09 * scale, 0.17 * scale), darkLeather, style, { roughness: 0.82 });
-      flap.position.set(0, 0.11 * scale, zFlush);
-      const pocket = gearMesh(new THREE.BoxGeometry(0.19 * scale, 0.15 * scale, 0.065 * scale), darkLeather, style, { roughness: 0.85 });
-      pocket.position.set(0, -0.11 * scale, zFlush - 0.095 * scale);
-      const buckleL = gearMesh(new THREE.BoxGeometry(0.032 * scale, 0.042 * scale, 0.02 * scale), accent, style, { metalness: 0.85, roughness: 0.25 });
-      buckleL.position.set(-0.075 * scale, 0.04 * scale, zFlush - 0.095 * scale);
-      const buckleR = buckleL.clone();
-      buckleR.position.x = 0.075 * scale;
-      g.add(body, flap, pocket, buckleL, buckleR);
+      // Sculpted rounded pack body + contoured overhanging lid flap + rounded utility pocket + straps & buckles
+      const body = gearMesh(
+        createBeveledPlate(0.275 * scale, 0.345 * scale, 0.155 * scale, 0.048 * scale, 0.02 * scale, 0.022 * scale, 3),
+        leather,
+        style,
+        { roughness: 0.84, metalness: 0.04 }
+      );
+      body.position.set(0, -0.055 * scale, zFlush);
 
-      // Rolled sleeping mat on top
-      const bedroll = gearMesh(new THREE.CylinderGeometry(0.056 * scale, 0.056 * scale, 0.34 * scale, 10), primary, style, { roughness: 0.88 });
-      bedroll.rotation.z = Math.PI / 2;
-      bedroll.position.set(0, 0.19 * scale, zFlush);
-      g.add(bedroll);
-    } else if (effectiveBack === 'quiver') {
-      const tube = gearMesh(new THREE.CylinderGeometry(0.058 * scale, 0.042 * scale, 0.44 * scale, 10), leather, style, { roughness: 0.82 });
-      tube.position.set(0.08 * scale, 0.02 * scale, zFlush);
-      tube.rotation.z = -0.32;
-      g.add(tube);
-      for (let i = -1; i <= 1; i++) {
-        const fletch = gearMesh(new THREE.ConeGeometry(0.022 * scale, 0.09 * scale, 4), accent, style);
-        fletch.position.set((0.14 + i * 0.025) * scale, 0.25 * scale, zFlush + i * 0.015 * scale);
-        fletch.rotation.z = -0.32;
-        g.add(fletch);
-      }
-    } else if (effectiveBack === 'jetpack') {
-      const chassis = gearMesh(new THREE.BoxGeometry(0.28 * scale, 0.34 * scale, 0.14 * scale), '#334155', style, { metalness: 0.78, roughness: 0.25 });
-      chassis.position.set(0, -0.02 * scale, zFlush);
-      g.add(chassis);
-      for (const sx of [-0.085, 0.085]) {
-        const tank = gearMesh(new THREE.CylinderGeometry(0.052 * scale, 0.048 * scale, 0.36 * scale, 10), metal, style, { metalness: 0.82, roughness: 0.2 });
-        tank.position.set(sx * scale, -0.03 * scale, zFlush - 0.04 * scale);
-        const nozzle = gearMesh(new THREE.ConeGeometry(0.045 * scale, 0.11 * scale, 8), accent, style, {
-          emissive: accent,
-          emissiveIntensity: 1.3
-        });
-        nozzle.rotation.x = Math.PI;
-        nozzle.position.set(sx * scale, -0.26 * scale, zFlush - 0.04 * scale);
-        g.add(tank, nozzle);
-      }
-    } else if (effectiveBack === 'cape') {
-      const capeMesh = gearMesh(new THREE.BoxGeometry(0.42 * scale, 0.92 * scale, 0.024 * scale), primary, style, { roughness: 0.85 });
-      capeMesh.position.set(0, -0.38 * scale, zFlush + 0.02 * scale);
-      capeMesh.rotation.x = 0.15;
-      const clasp = gearMesh(new THREE.BoxGeometry(0.38 * scale, 0.04 * scale, 0.04 * scale), accent, style, { metalness: 0.8 });
-      clasp.position.set(0, 0.06 * scale, zFlush + 0.04 * scale);
-      g.add(capeMesh, clasp);
-    }
-    register(anchors.back, g);
-  }
+      const flap = gearMesh(
+        createBeveledPlate(0.285 * scale, 0.105 * scale, 0.17 * scale, 0.036 * scale, 0.016 * scale, 0.016 * scale, 3),
+        darkLeather,
+        style,
+        { roughness: 0.82 }
+      );
+      flap.position.set(0, 0.095 * scale, zFlush - 0.005 * scale);
 
-  // 5. BELT / WAIST
-  if (gear.belt !== 'none' && anchors.hips) {
-    const g = new THREE.Group();
-    g.name = 'gear_belt';
-    const beltBand = gearMesh(new THREE.CylinderGeometry(0.142 * scale, 0.145 * scale, 0.065 * scale, 14), darkLeather, style, { roughness: 0.75 });
-    beltBand.position.y = 0.06 * scale;
-    const buckle = gearMesh(new THREE.BoxGeometry(0.075 * scale, 0.075 * scale, 0.04 * scale), accent, style, { metalness: 0.85, roughness: 0.22 });
-    buckle.position.set(0, 0.06 * scale, 0.14 * scale);
-    g.add(beltBand, buckle);
+      const pocket = gearMesh(
+        createBeveledPlate(0.185 * scale, 0.14 * scale, 0.068 * scale, 0.028 * scale, 0.012 * scale, 0.012 * scale, 2),
+        darkLeather,
+        style,
+        { roughness: 0.85 }
+      );
+      pocket.position.set(0, -0.105 * scale, zFlush - 0.092 * scale);
 
-    if (gear.belt === 'utility_belt' || gear.belt === 'ammo_belt') {
-      for (const sx of [-0.145, 0.145]) {
-        const pouch = gearMesh(
-          new THREE.BoxGeometry(0.055 * scale, 0.095 * scale, 0.085 * scale),
-          gear.belt === 'ammo_belt' ? '#334155' : leather,
+      for (const sx of [-0.072, 0.072]) {
+        const strap = gearMesh(
+          createBeveledPlate(0.024 * scale, 0.24 * scale, 0.014 * scale, 0.004 * scale, 0.003 * scale),
+          darkLeather,
           style,
           { roughness: 0.8 }
         );
-        pouch.position.set(sx * scale, 0.045 * scale, 0.03 * scale);
-        g.add(pouch);
+        strap.position.set(sx * scale, 0.01 * scale, zFlush - 0.082 * scale);
+
+        const buckle = gearMesh(
+          createBeveledPlate(0.032 * scale, 0.038 * scale, 0.018 * scale, 0.006 * scale, 0.004 * scale),
+          accent,
+          style,
+          { metalness: 0.86, roughness: 0.24 }
+        );
+        buckle.position.set(sx * scale, 0.032 * scale, zFlush - 0.088 * scale);
+        g.add(strap, buckle);
       }
-    } else if (gear.belt === 'knight_belt') {
-      for (const sx of [-0.12, 0.12]) {
-        const tasset = gearMesh(new THREE.BoxGeometry(0.11 * scale, 0.19 * scale, 0.04 * scale), metal, style, { metalness: 0.84, roughness: 0.24 });
-        tasset.position.set(sx * scale, -0.06 * scale, 0.11 * scale);
-        g.add(tasset);
+
+      // Contoured rolled sleeping mat with retaining leather rings
+      const bedroll = gearMesh(
+        createContouredLathe(
+          [
+            [0.01 * scale, -0.168 * scale],
+            [0.052 * scale, -0.16 * scale],
+            [0.056 * scale, -0.09 * scale],
+            [0.054 * scale, 0.0],
+            [0.056 * scale, 0.09 * scale],
+            [0.052 * scale, 0.16 * scale],
+            [0.01 * scale, 0.168 * scale]
+          ],
+          16
+        ),
+        primary,
+        style,
+        { roughness: 0.88 }
+      );
+      bedroll.rotation.z = Math.PI / 2;
+      bedroll.position.set(0, 0.175 * scale, zFlush);
+
+      for (const sx of [-0.08, 0.08]) {
+        const ring = gearMesh(
+          new THREE.TorusGeometry(0.056 * scale, 0.007 * scale, 6, 16),
+          darkLeather,
+          style,
+          { roughness: 0.8 }
+        );
+        ring.rotation.y = Math.PI / 2;
+        ring.position.set(sx * scale, 0.175 * scale, zFlush);
+        g.add(ring);
       }
+      g.add(body, flap, pocket, bedroll);
+      scultaBounds = { w: 0.33 * scale, h: 0.46 * scale, d: 0.24 * scale };
+      scultaOffset = [0, -0.01 * scale, zFlush - 0.01 * scale];
+    } else if (effectiveBack === 'quiver') {
+      const tube = gearMesh(
+        createContouredLathe(
+          [
+            [0.01 * scale, -0.22 * scale],
+            [0.04 * scale, -0.2 * scale],
+            [0.048 * scale, 0.0],
+            [0.058 * scale, 0.19 * scale],
+            [0.064 * scale, 0.215 * scale],
+            [0.052 * scale, 0.22 * scale]
+          ],
+          16,
+          1.0,
+          0.86
+        ),
+        leather,
+        style,
+        { roughness: 0.82 }
+      );
+      tube.position.set(0.08 * scale, 0.02 * scale, zFlush);
+      tube.rotation.z = -0.32;
+
+      const lip = gearMesh(
+        new THREE.TorusGeometry(0.06 * scale, 0.01 * scale, 6, 16),
+        darkLeather,
+        style,
+        { roughness: 0.78 }
+      );
+      lip.rotation.x = Math.PI / 2;
+      lip.position.set(0.145 * scale, 0.21 * scale, zFlush);
+      lip.rotation.y = 0.32;
+      g.add(tube, lip);
+
+      for (let i = -1; i <= 1; i++) {
+        const shaft = gearMesh(
+          new THREE.CylinderGeometry(0.005 * scale, 0.005 * scale, 0.16 * scale, 6),
+          '#a16207',
+          style,
+          { roughness: 0.75 }
+        );
+        shaft.position.set((0.145 + i * 0.02) * scale, 0.24 * scale, zFlush + i * 0.012 * scale);
+        shaft.rotation.z = -0.32;
+        const fletch = gearMesh(
+          new THREE.ConeGeometry(0.018 * scale, 0.075 * scale, 4),
+          accent,
+          style,
+          { roughness: 0.65 }
+        );
+        fletch.position.set((0.165 + i * 0.02) * scale, 0.3 * scale, zFlush + i * 0.012 * scale);
+        fletch.rotation.z = -0.32;
+        g.add(shaft, fletch);
+      }
+      scultaBounds = { w: 0.25 * scale, h: 0.54 * scale, d: 0.16 * scale };
+      scultaOffset = [0.07 * scale, 0.05 * scale, zFlush];
+    } else if (effectiveBack === 'jetpack') {
+      const chassis = gearMesh(
+        createBeveledPlate(0.26 * scale, 0.31 * scale, 0.12 * scale, 0.036 * scale, 0.014 * scale),
+        '#334155',
+        style,
+        { metalness: 0.8, roughness: 0.25 }
+      );
+      chassis.position.set(0, -0.02 * scale, zFlush);
+      g.add(chassis);
+
+      for (const sx of [-0.088, 0.088]) {
+        const tank = gearMesh(
+          createContouredLathe(
+            [
+              [0.038 * scale, -0.18 * scale],
+              [0.052 * scale, -0.14 * scale],
+              [0.054 * scale, 0.12 * scale],
+              [0.044 * scale, 0.165 * scale],
+              [0.018 * scale, 0.185 * scale],
+              [0.0, 0.19 * scale]
+            ],
+            16
+          ),
+          metal,
+          style,
+          { metalness: 0.85, roughness: 0.2 }
+        );
+        tank.position.set(sx * scale, -0.02 * scale, zFlush - 0.035 * scale);
+
+        const bell = gearMesh(
+          createContouredLathe(
+            [
+              [0.048 * scale, -0.07 * scale],
+              [0.034 * scale, -0.02 * scale],
+              [0.028 * scale, 0.01 * scale]
+            ],
+            14
+          ),
+          '#1e293b',
+          style,
+          { metalness: 0.82, roughness: 0.3 }
+        );
+        bell.position.set(sx * scale, -0.2 * scale, zFlush - 0.035 * scale);
+
+        const plume = gearMesh(
+          new THREE.ConeGeometry(0.036 * scale, 0.095 * scale, 10),
+          accent,
+          style,
+          { emissive: accent, emissiveIntensity: 1.35, roughness: 0.1 }
+        );
+        plume.rotation.x = Math.PI;
+        plume.position.set(sx * scale, -0.275 * scale, zFlush - 0.035 * scale);
+        g.add(tank, bell, plume);
+      }
+      scultaBounds = { w: 0.34 * scale, h: 0.46 * scale, d: 0.22 * scale };
+      scultaOffset = [0, -0.04 * scale, zFlush - 0.02 * scale];
+    } else if (effectiveBack === 'cape') {
+      // Tapered sculpted cloth cape (narrow at shoulders, gracefully flared at hem)
+      const capeShape = new THREE.Shape();
+      capeShape.moveTo(-0.18 * scale, 0.45 * scale);
+      capeShape.lineTo(0.18 * scale, 0.45 * scale);
+      capeShape.quadraticCurveTo(0.24 * scale, 0.0, 0.29 * scale, -0.46 * scale);
+      capeShape.quadraticCurveTo(0, -0.5 * scale, -0.29 * scale, -0.46 * scale);
+      capeShape.quadraticCurveTo(-0.24 * scale, 0.0, -0.18 * scale, 0.45 * scale);
+
+      const capeGeo = new THREE.ExtrudeGeometry(capeShape, {
+        depth: 0.016 * scale,
+        bevelEnabled: true,
+        bevelThickness: 0.005 * scale,
+        bevelSize: 0.005 * scale,
+        bevelSegments: 2,
+        curveSegments: 10
+      });
+      capeGeo.translate(0, 0, -0.008 * scale);
+      capeGeo.computeVertexNormals();
+
+      const capeMesh = gearMesh(capeGeo, primary, style, { roughness: 0.85 });
+      capeMesh.position.set(0, -0.37 * scale, zFlush + 0.01 * scale);
+      capeMesh.rotation.x = 0.14;
+
+      const claspBar = gearMesh(
+        createBeveledPlate(0.36 * scale, 0.036 * scale, 0.032 * scale, 0.01 * scale, 0.006 * scale),
+        accent,
+        style,
+        { metalness: 0.84, roughness: 0.24 }
+      );
+      claspBar.position.set(0, 0.07 * scale, zFlush + 0.04 * scale);
+
+      for (const sx of [-0.15, 0.15]) {
+        const medallion = gearMesh(
+          new THREE.CylinderGeometry(0.026 * scale, 0.026 * scale, 0.016 * scale, 12),
+          accent,
+          style,
+          { metalness: 0.88, roughness: 0.2 }
+        );
+        medallion.rotation.x = Math.PI / 2;
+        medallion.position.set(sx * scale, 0.07 * scale, zFlush + 0.055 * scale);
+        g.add(medallion);
+      }
+      g.add(capeMesh, claspBar);
+      scultaBounds = { w: 0.56 * scale, h: 0.96 * scale, d: 0.2 * scale };
+      scultaOffset = [0, -0.38 * scale, zFlush + 0.01 * scale];
     }
-    register(anchors.hips, g);
+
+    register(anchors.back, g);
+    tryMountScultaGear(g, 'back', effectiveBack, {
+      primary,
+      accent,
+      metal,
+      targetBounds: scultaBounds,
+      offset: scultaOffset,
+      style
+    });
   }
 
-  // 6. GLOVES / GAUNTLETS
+  // ==========================================================================
+  // 5. BELT / WAIST
+  // ==========================================================================
+  if (gear.belt !== 'none' && anchors.hips) {
+    const g = new THREE.Group();
+    g.name = 'gear_belt';
+
+    // Anatomically elliptical waist belt band
+    const beltBand = gearMesh(
+      createContouredLathe(
+        [
+          [0.144 * scale, -0.032 * scale],
+          [0.148 * scale, 0.0],
+          [0.142 * scale, 0.032 * scale]
+        ],
+        20,
+        1.06,
+        0.88
+      ),
+      darkLeather,
+      style,
+      { roughness: 0.78, metalness: 0.06 }
+    );
+    beltBand.position.y = 0.055 * scale;
+
+    const buckleFrame = gearMesh(
+      createBeveledPlate(0.072 * scale, 0.068 * scale, 0.026 * scale, 0.012 * scale, 0.006 * scale),
+      accent,
+      style,
+      { metalness: 0.88, roughness: 0.2 }
+    );
+    buckleFrame.position.set(0, 0.055 * scale, 0.132 * scale);
+
+    const buckleCore = gearMesh(
+      createBeveledPlate(0.038 * scale, 0.038 * scale, 0.03 * scale, 0.006 * scale, 0.003 * scale),
+      darkLeather,
+      style,
+      { roughness: 0.82 }
+    );
+    buckleCore.position.set(0, 0.055 * scale, 0.133 * scale);
+    g.add(beltBand, buckleFrame, buckleCore);
+
+    if (gear.belt === 'utility_belt' || gear.belt === 'ammo_belt') {
+      const pouchCol = gear.belt === 'ammo_belt' ? '#334155' : leather;
+      for (const sx of [-0.15, 0.15]) {
+        const pouch = gearMesh(
+          createBeveledPlate(0.052 * scale, 0.092 * scale, 0.08 * scale, 0.014 * scale, 0.007 * scale),
+          pouchCol,
+          style,
+          { roughness: gear.belt === 'ammo_belt' ? 0.55 : 0.82, metalness: gear.belt === 'ammo_belt' ? 0.45 : 0.05 }
+        );
+        pouch.position.set(sx * scale, 0.042 * scale, 0.028 * scale);
+
+        const flap = gearMesh(
+          createBeveledPlate(0.056 * scale, 0.032 * scale, 0.084 * scale, 0.01 * scale, 0.005 * scale),
+          darkLeather,
+          style,
+          { roughness: 0.8 }
+        );
+        flap.position.set(sx * scale, 0.078 * scale, 0.028 * scale);
+
+        const clasp = gearMesh(
+          new THREE.SphereGeometry(0.008 * scale, 8, 6),
+          accent,
+          style,
+          { metalness: 0.88, roughness: 0.22 }
+        );
+        clasp.position.set((sx + Math.sign(sx) * 0.028) * scale, 0.068 * scale, 0.028 * scale);
+        g.add(pouch, flap, clasp);
+      }
+    } else if (gear.belt === 'knight_belt') {
+      for (const sx of [-0.115, 0.115]) {
+        for (let lame = 0; lame < 2; lame++) {
+          const tasset = gearMesh(
+            createBeveledPlate(
+              (0.112 - lame * 0.012) * scale,
+              0.095 * scale,
+              0.024 * scale,
+              0.018 * scale,
+              0.006 * scale
+            ),
+            metal,
+            style,
+            { metalness: 0.86, roughness: 0.22 }
+          );
+          tasset.position.set(sx * scale, (-0.012 - lame * 0.078) * scale, (0.112 - lame * 0.006) * scale);
+          tasset.rotation.y = Math.sign(sx) * 0.28;
+          tasset.rotation.x = -0.08;
+          g.add(tasset);
+        }
+      }
+    }
+
+    register(anchors.hips, g);
+    tryMountScultaGear(g, 'belt', gear.belt, {
+      primary,
+      accent,
+      metal,
+      targetBounds: {
+        w: 0.36 * scale,
+        h: (gear.belt === 'knight_belt' ? 0.26 : 0.13) * scale,
+        d: 0.31 * scale
+      },
+      offset: [0, (gear.belt === 'knight_belt' ? 0.01 : 0.055) * scale, 0],
+      style
+    });
+  }
+
+  // ==========================================================================
+  // 6. GLOVES / GAUNTLETS — Sculpted Contoured Forearm Vambrace + Knuckle Shield
+  // ==========================================================================
   if (gear.gloves !== 'none') {
-    for (const [side, anchor] of [
-      ['l', anchors.wristL],
-      ['r', anchors.wristR]
+    for (const [sign, side, anchor] of [
+      [1, 'l', anchors.wristL],
+      [-1, 'r', anchors.wristR]
     ] as const) {
       if (!anchor) continue;
       const g = new THREE.Group();
       g.name = `gear_gloves_${side}`;
       const isSteel = gear.gloves === 'steel_gauntlets';
       const isCyber = gear.gloves === 'cyber_gloves';
-      const col = isSteel ? metal : isCyber ? '#1e293b' : gear.gloves === 'mage_wraps' ? primary : leather;
+      const isMage = gear.gloves === 'mage_wraps';
 
-      const cuff = gearMesh(new THREE.CylinderGeometry(0.052 * scale, 0.046 * scale, 0.11 * scale, 10), col, style, {
-        metalness: isSteel ? 0.85 : isCyber ? 0.65 : 0.1,
-        roughness: isSteel ? 0.24 : 0.72
-      });
-      cuff.position.y = 0.045 * scale;
-      const mitt = gearMesh(new THREE.BoxGeometry(0.086 * scale, 0.092 * scale, 0.048 * scale), col, style, {
-        metalness: isSteel ? 0.85 : 0.15,
-        roughness: isSteel ? 0.24 : 0.7
-      });
-      mitt.position.y = -0.042 * scale;
-      g.add(cuff, mitt);
+      const mainCol = isSteel ? metal : isCyber ? '#1e293b' : isMage ? primary : leather;
+      const trimCol = isSteel ? accent : isCyber ? '#0f172a' : isMage ? accent : darkLeather;
+      const mainMatOpts = {
+        metalness: isSteel ? 0.88 : isCyber ? 0.68 : 0.06,
+        roughness: isSteel ? 0.22 : isCyber ? 0.32 : isMage ? 0.82 : 0.76
+      };
 
-      if (isCyber || gear.gloves === 'mage_wraps') {
-        const strip = gearMesh(new THREE.BoxGeometry(0.09 * scale, 0.022 * scale, 0.052 * scale), accent, style, {
-          emissive: accent,
-          emissiveIntensity: 0.9
-        });
-        strip.position.y = -0.03 * scale;
-        g.add(strip);
+      // (1) Contoured tapered LatheGeometry forearm vambrace (r ~ 0.042m wrist -> 0.052m forearm)
+      const vambrace = gearMesh(
+        createContouredLathe(
+          [
+            [0.041 * scale, -0.006 * scale],
+            [0.042 * scale, 0.012 * scale],
+            [0.046 * scale, 0.048 * scale],
+            [0.05 * scale, 0.082 * scale],
+            [0.052 * scale, 0.106 * scale],
+            [0.047 * scale, 0.112 * scale]
+          ],
+          18,
+          1.02,
+          0.86
+        ),
+        mainCol,
+        style,
+        mainMatOpts
+      );
+
+      // (2) Sculpted flared cuff band at top of forearm vambrace
+      const cuffBand = gearMesh(
+        createContouredLathe(
+          [
+            [0.051 * scale, 0.092 * scale],
+            [0.055 * scale, 0.104 * scale],
+            [0.054 * scale, 0.118 * scale],
+            [0.046 * scale, 0.118 * scale]
+          ],
+          18,
+          1.03,
+          0.88
+        ),
+        trimCol,
+        style,
+        {
+          metalness: isSteel ? 0.82 : isCyber ? 0.6 : 0.08,
+          roughness: isSteel ? 0.26 : 0.72
+        }
+      );
+
+      // (3) Snug wrist cinch strap + small metallic clasp buckle
+      const wristStrap = gearMesh(
+        new THREE.TorusGeometry(0.0435 * scale, 0.0055 * scale, 8, 18),
+        isSteel ? darkLeather : trimCol,
+        style,
+        { roughness: 0.75, metalness: isCyber ? 0.5 : 0.1 }
+      );
+      wristStrap.rotation.x = Math.PI / 2;
+      wristStrap.scale.set(1.03, 0.88, 1);
+      wristStrap.position.y = 0.014 * scale;
+
+      const strapBuckle = gearMesh(
+        createBeveledPlate(0.014 * scale, 0.018 * scale, 0.012 * scale, 0.003 * scale, 0.002 * scale),
+        accent,
+        style,
+        { metalness: 0.88, roughness: 0.22 }
+      );
+      strapBuckle.position.set(sign * 0.045 * scale, 0.014 * scale, 0.006 * scale);
+
+      // (4) Tapered contoured metacarpal hand shell (elliptical squash so it hugs palm/knuckles)
+      const handShell = gearMesh(
+        createContouredLathe(
+          [
+            [0.036 * scale, -0.068 * scale],
+            [0.043 * scale, -0.048 * scale],
+            [0.044 * scale, -0.02 * scale],
+            [0.041 * scale, 0.002 * scale]
+          ],
+          16,
+          1.0,
+          0.66
+        ),
+        mainCol,
+        style,
+        mainMatOpts
+      );
+
+      // (5) Beveled dorsal knuckle guard shield protecting the back of the hand
+      const knuckleShield = gearMesh(
+        createBeveledPlate(0.022 * scale, 0.044 * scale, 0.056 * scale, 0.008 * scale, 0.004 * scale),
+        isSteel ? metal : isCyber ? '#0f172a' : trimCol,
+        style,
+        {
+          metalness: isSteel ? 0.9 : isCyber ? 0.75 : 0.15,
+          roughness: isSteel ? 0.18 : isCyber ? 0.26 : 0.68
+        }
+      );
+      knuckleShield.position.set(sign * 0.034 * scale, -0.042 * scale, 0.004 * scale);
+      knuckleShield.rotation.z = -sign * 0.12;
+
+      g.add(vambrace, cuffBand, wristStrap, strapBuckle, handShell, knuckleShield);
+
+      // Style-specific accents
+      if (isCyber) {
+        const energyStrip = gearMesh(
+          createBeveledPlate(0.01 * scale, 0.088 * scale, 0.014 * scale, 0.003 * scale, 0.002 * scale),
+          accent,
+          style,
+          { emissive: accent, emissiveIntensity: 1.15, roughness: 0.12 }
+        );
+        energyStrip.position.set(sign * 0.048 * scale, 0.052 * scale, 0.004 * scale);
+        const knuckleGlow = gearMesh(
+          createBeveledPlate(0.01 * scale, 0.014 * scale, 0.046 * scale, 0.003 * scale, 0.002 * scale),
+          accent,
+          style,
+          { emissive: accent, emissiveIntensity: 1.1, roughness: 0.12 }
+        );
+        knuckleGlow.position.set(sign * 0.043 * scale, -0.05 * scale, 0.004 * scale);
+        g.add(energyStrip, knuckleGlow);
+      } else if (isMage) {
+        for (let w = 0; w < 3; w++) {
+          const wrapBand = gearMesh(
+            new THREE.TorusGeometry((0.043 + w * 0.0035) * scale, 0.005 * scale, 6, 16),
+            accent,
+            style,
+            { emissive: accent, emissiveIntensity: 0.45, roughness: 0.5 }
+          );
+          wrapBand.rotation.x = Math.PI / 2 + 0.16;
+          wrapBand.scale.set(1.03, 0.88, 1);
+          wrapBand.position.y = (0.028 + w * 0.026) * scale;
+          g.add(wrapBand);
+        }
+      } else if (isSteel) {
+        const ridge = gearMesh(
+          createBeveledPlate(0.012 * scale, 0.072 * scale, 0.016 * scale, 0.004 * scale, 0.002 * scale),
+          accent,
+          style,
+          { metalness: 0.9, roughness: 0.18 }
+        );
+        ridge.position.set(sign * 0.049 * scale, 0.056 * scale, 0);
+        g.add(ridge);
       }
+
       register(anchor, g);
+      tryMountScultaGear(g, 'gloves', gear.gloves, {
+        primary,
+        accent,
+        metal,
+        side,
+        targetBounds: { w: 0.11 * scale, h: 0.19 * scale, d: 0.105 * scale },
+        offset: [0, 0.022 * scale, 0],
+        style
+      });
     }
   }
 
+  // ==========================================================================
   // 7. LEG ARMOR (plate_greaves)
+  // ==========================================================================
   if (gear.legs === 'plate_greaves') {
-    for (const [side, anchor] of [
-      ['l', anchors.kneeL],
-      ['r', anchors.kneeR]
+    for (const [sign, side, anchor] of [
+      [1, 'l', anchors.kneeL],
+      [-1, 'r', anchors.kneeR]
     ] as const) {
       if (!anchor) continue;
       const g = new THREE.Group();
       g.name = `gear_legs_${side}`;
-      const kneeCop = gearMesh(new THREE.SphereGeometry(0.068 * scale, 8, 8), metal, style, { metalness: 0.85, roughness: 0.22 });
-      kneeCop.position.set(0, 0, 0.035 * scale);
-      const shinGuard = gearMesh(new THREE.CylinderGeometry(0.066 * scale, 0.056 * scale, 0.28 * scale, 10), metal, style, {
-        metalness: 0.84,
-        roughness: 0.24
-      });
-      shinGuard.position.y = -0.17 * scale;
-      g.add(kneeCop, shinGuard);
+
+      const kneeCop = gearMesh(
+        new THREE.SphereGeometry(0.068 * scale, 12, 10),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.2 }
+      );
+      kneeCop.scale.set(0.95, 1.05, 0.82);
+      kneeCop.position.set(0, 0.005 * scale, 0.036 * scale);
+
+      const kneeWing = gearMesh(
+        createBeveledPlate(0.044 * scale, 0.052 * scale, 0.016 * scale, 0.012 * scale, 0.004 * scale),
+        accent,
+        style,
+        { metalness: 0.84, roughness: 0.24 }
+      );
+      kneeWing.position.set(sign * 0.058 * scale, 0.005 * scale, 0.015 * scale);
+      kneeWing.rotation.y = sign * 0.65;
+
+      const shinGuard = gearMesh(
+        createContouredLathe(
+          [
+            [0.052 * scale, -0.31 * scale],
+            [0.056 * scale, -0.22 * scale],
+            [0.066 * scale, -0.1 * scale],
+            [0.064 * scale, -0.02 * scale]
+          ],
+          16,
+          0.95,
+          1.05
+        ),
+        metal,
+        style,
+        { metalness: 0.86, roughness: 0.22 }
+      );
+      g.add(kneeCop, kneeWing, shinGuard);
       register(anchor, g);
     }
   }
 
-  // 8. SHOES / FOOTWEAR OVERLAY (boots, sabatons, cyber_boots, fur_boots)
+  // ==========================================================================
+  // 8. FOOTWEAR — Anatomically Contoured Multi-Part Sculpted Boots (Grounded at Y=0)
+  // ==========================================================================
   if (gear.footwear !== 'barefoot') {
-    for (const [side, anchor] of [
-      ['l', anchors.ankleL],
-      ['r', anchors.ankleR]
+    for (const [sign, side, anchor] of [
+      [1, 'l', anchors.ankleL],
+      [-1, 'r', anchors.ankleR]
     ] as const) {
       if (!anchor) continue;
       const g = new THREE.Group();
@@ -592,131 +1906,704 @@ export function attachFullGearLoadout(
       const isSteel = gear.footwear === 'sabatons';
       const isCyber = gear.footwear === 'cyber_boots';
       const isFur = gear.footwear === 'fur_boots';
-      const shoeCol = isSteel ? metal : isCyber ? '#0f172a' : leather;
 
-      const bootUpper = gearMesh(new THREE.BoxGeometry(0.102 * scale, 0.075 * scale, 0.215 * scale), shoeCol, style, {
-        metalness: isSteel ? 0.85 : isCyber ? 0.55 : 0.08,
-        roughness: isSteel ? 0.24 : 0.72
-      });
-      bootUpper.position.set(0, -0.025 * scale, 0.052 * scale);
+      const upperCol = isSteel ? metal : isCyber ? '#0f172a' : leather;
+      const upperMatOpts = {
+        metalness: isSteel ? 0.88 : isCyber ? 0.62 : 0.06,
+        roughness: isSteel ? 0.22 : isCyber ? 0.34 : 0.74
+      };
 
-      const cuffCol = isFur ? '#e7e5e4' : isCyber ? accent : darkLeather;
-      const cuff = gearMesh(new THREE.CylinderGeometry(0.066 * scale, 0.062 * scale, 0.085 * scale, 10), cuffCol, style, {
-        roughness: isFur ? 0.95 : 0.6,
-        emissive: isCyber ? accent : undefined,
-        emissiveIntensity: isCyber ? 0.65 : 0
-      });
-      cuff.position.set(0, 0.055 * scale, 0);
-      g.add(bootUpper, cuff);
+      // Sole bottom rests at y = -0.062 * scale (aligned to Y = 0.000 on grounded ankle anchor!)
+      const soleBottomY = -0.062 * scale;
+      const bootWidth = 0.098 * scale;
+      const heelLen = 0.058 * scale;
+      const toeLen = 0.168 * scale;
+
+      // (1) ExtrudeGeometry contoured anatomical foot sole & tread
+      const sole = gearMesh(
+        createExtrudedFootPart(bootWidth * 1.04, heelLen, toeLen, 0.017 * scale, 0.004 * scale, 0.003 * scale),
+        isSteel ? '#334155' : soleDark,
+        style,
+        { metalness: isSteel ? 0.65 : 0.08, roughness: isSteel ? 0.42 : 0.88 }
+      );
+      sole.position.set(0, soleBottomY, 0);
+
+      // Distinct raised heel lug under rear sole
+      const heelLug = gearMesh(
+        createBeveledPlate(bootWidth * 0.72, 0.012 * scale, 0.056 * scale, 0.014 * scale, 0.003 * scale),
+        soleDark,
+        style,
+        { roughness: 0.9 }
+      );
+      heelLug.position.set(0, soleBottomY + 0.006 * scale, -0.026 * scale);
+
+      // (2) Tapered contoured foot vamp (smoothly inset above sole)
+      const vamp = gearMesh(
+        createExtrudedFootPart(bootWidth * 0.94, heelLen * 0.92, toeLen * 0.84, 0.042 * scale, 0.009 * scale, 0.008 * scale),
+        upperCol,
+        style,
+        upperMatOpts
+      );
+      vamp.position.set(0, soleBottomY + 0.014 * scale, 0);
+
+      // (3) Beveled arched toe cap
+      const toeCap = gearMesh(
+        new THREE.SphereGeometry(0.044 * scale, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        isSteel ? metal : isCyber ? '#1e293b' : darkLeather,
+        style,
+        {
+          metalness: isSteel ? 0.9 : isCyber ? 0.68 : 0.08,
+          roughness: isSteel ? 0.18 : isCyber ? 0.28 : 0.72
+        }
+      );
+      toeCap.scale.set(1.02, 0.78, 1.32);
+      toeCap.position.set(0, soleBottomY + 0.016 * scale, 0.105 * scale);
+
+      // Sculpted sloped instep / tongue bridge joining ankle shaft to vamp
+      const instep = gearMesh(
+        createBeveledPlate(0.058 * scale, 0.068 * scale, 0.026 * scale, 0.016 * scale, 0.006 * scale),
+        upperCol,
+        style,
+        upperMatOpts
+      );
+      instep.position.set(0, soleBottomY + 0.068 * scale, 0.05 * scale);
+      instep.rotation.x = -0.68;
+
+      // (4) Sculpted heel counter reinforcing the Achilles cup
+      const heelCounter = gearMesh(
+        createContouredLathe(
+          [
+            [0.042 * scale, 0.0],
+            [0.045 * scale, 0.022 * scale],
+            [0.043 * scale, 0.054 * scale],
+            [0.038 * scale, 0.066 * scale]
+          ],
+          14,
+          0.92,
+          1.08
+        ),
+        isSteel ? metal : darkLeather,
+        style,
+        { metalness: isSteel ? 0.86 : 0.08, roughness: isSteel ? 0.24 : 0.78 }
+      );
+      heelCounter.position.set(0, soleBottomY + 0.014 * scale, -0.012 * scale);
+
+      // (5) Contoured LatheGeometry ankle/calf shaft (narrow ankle -> gently flared calf opening)
+      const shaft = gearMesh(
+        createContouredLathe(
+          [
+            [0.052 * scale, -0.008 * scale],
+            [0.049 * scale, 0.028 * scale],
+            [0.054 * scale, 0.072 * scale],
+            [0.06 * scale, 0.116 * scale],
+            [0.055 * scale, 0.122 * scale]
+          ],
+          18,
+          0.92,
+          1.06
+        ),
+        upperCol,
+        style,
+        upperMatOpts
+      );
+      shaft.position.set(0, 0, -0.004 * scale);
+
+      // Top cuff collar (fur trim, cyber neon ring, armored rim, or folded leather cuff)
+      const cuffCol = isFur ? '#e7e5e4' : isCyber ? accent : isSteel ? accent : darkLeather;
+      const cuffProfile: Array<[number, number]> = isFur
+        ? [
+            [0.058 * scale, 0.095 * scale],
+            [0.069 * scale, 0.112 * scale],
+            [0.067 * scale, 0.136 * scale],
+            [0.056 * scale, 0.144 * scale]
+          ]
+        : [
+            [0.058 * scale, 0.102 * scale],
+            [0.064 * scale, 0.114 * scale],
+            [0.063 * scale, 0.13 * scale],
+            [0.055 * scale, 0.132 * scale]
+          ];
+      const cuff = gearMesh(
+        createContouredLathe(cuffProfile, 18, 0.94, 1.06),
+        cuffCol,
+        style,
+        {
+          metalness: isSteel ? 0.84 : isCyber ? 0.45 : 0.04,
+          roughness: isFur ? 0.96 : isSteel ? 0.24 : isCyber ? 0.2 : 0.78,
+          emissive: isCyber ? accent : undefined,
+          emissiveIntensity: isCyber ? 0.85 : 0
+        }
+      );
+      cuff.position.set(0, 0, -0.004 * scale);
+
+      // (6) Metallic ankle strap + lateral buckle
+      const ankleStrap = gearMesh(
+        new THREE.TorusGeometry(0.051 * scale, 0.006 * scale, 8, 18),
+        isSteel ? darkLeather : isCyber ? '#1e293b' : darkLeather,
+        style,
+        { roughness: 0.74, metalness: isCyber ? 0.5 : 0.1 }
+      );
+      ankleStrap.rotation.x = Math.PI / 2;
+      ankleStrap.scale.set(0.95, 1.08, 1);
+      ankleStrap.position.set(0, 0.024 * scale, -0.002 * scale);
+
+      const ankleBuckle = gearMesh(
+        createBeveledPlate(0.012 * scale, 0.022 * scale, 0.024 * scale, 0.004 * scale, 0.002 * scale),
+        accent,
+        style,
+        { metalness: 0.9, roughness: 0.2 }
+      );
+      ankleBuckle.position.set(sign * 0.05 * scale, 0.024 * scale, 0.006 * scale);
+
+      g.add(sole, heelLug, vamp, toeCap, instep, heelCounter, shaft, cuff, ankleStrap, ankleBuckle);
+
+      if (isCyber) {
+        // Illuminated cyber heel/sole accent strip
+        const soleGlow = gearMesh(
+          createBeveledPlate(bootWidth * 0.98, 0.008 * scale, 0.145 * scale, 0.016 * scale, 0.002 * scale),
+          accent,
+          style,
+          { emissive: accent, emissiveIntensity: 1.05, roughness: 0.15 }
+        );
+        soleGlow.position.set(0, soleBottomY + 0.015 * scale, 0.042 * scale);
+        g.add(soleGlow);
+      } else if (isSteel) {
+        // Articulated sabaton instep plate lames
+        for (let i = 0; i < 2; i++) {
+          const lame = gearMesh(
+            createBeveledPlate((0.088 - i * 0.008) * scale, 0.014 * scale, 0.032 * scale, 0.006 * scale, 0.003 * scale),
+            metal,
+            style,
+            { metalness: 0.9, roughness: 0.18 }
+          );
+          lame.position.set(0, soleBottomY + (0.048 - i * 0.01) * scale, (0.056 + i * 0.034) * scale);
+          lame.rotation.x = 0.22;
+          g.add(lame);
+        }
+      }
+
       register(anchor, g);
+      tryMountScultaGear(g, 'footwear', gear.footwear, {
+        primary,
+        accent,
+        metal,
+        side,
+        targetBounds: { w: 0.135 * scale, h: 0.24 * scale, d: 0.3 * scale },
+        offset: [0, soleBottomY, 0.075 * scale],
+        alignY: 'bottom',
+        style
+      });
     }
   }
 
+  // ==========================================================================
   // 9. MAIN HAND WEAPONS
+  // ==========================================================================
   if (gear.mainHand !== 'none' && anchors.handR) {
     const g = new THREE.Group();
     g.name = 'gear_main_hand';
+
+    let scultaTargetGroup = g;
+    let scultaBounds = { w: 0.22 * scale, h: 0.14 * scale, d: 1.05 * scale };
+    let scultaOffset: [number, number, number] = [0, 0, 0.45 * scale];
+    let preserveChildren: THREE.Object3D[] | undefined;
 
     if (gear.mainHand === 'sword' || gear.mainHand === 'greatsword' || gear.mainHand === 'dagger') {
       const isGreat = gear.mainHand === 'greatsword';
       const isDag = gear.mainHand === 'dagger';
       const bladeLen = (isGreat ? 1.25 : isDag ? 0.36 : 0.85) * scale;
-      const handle = gearMesh(new THREE.CylinderGeometry(0.016 * scale, 0.016 * scale, (isGreat ? 0.3 : 0.2) * scale, 8), darkLeather, style, { roughness: 0.8 });
-      handle.rotation.x = Math.PI / 2;
-      const guard = gearMesh(new THREE.BoxGeometry((isGreat ? 0.28 : isDag ? 0.11 : 0.18) * scale, 0.035 * scale, 0.035 * scale), accent, style, { metalness: 0.82, roughness: 0.25 });
-      guard.position.z = (isGreat ? 0.15 : 0.1) * scale;
-      const blade = gearMesh(new THREE.BoxGeometry((isGreat ? 0.085 : isDag ? 0.036 : 0.055) * scale, 0.016 * scale, bladeLen), '#e2e8f0', style, { metalness: 0.9, roughness: 0.16 });
-      blade.position.z = (isGreat ? 0.15 : 0.1) * scale + bladeLen * 0.5;
-      const trailMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.0, side: THREE.DoubleSide });
+      const gripLen = (isGreat ? 0.28 : isDag ? 0.14 : 0.2) * scale;
+      const guardZ = gripLen * 0.52;
+
+      // Sculpted pommel + tapered wrapped grip
+      const grip = gearMesh(
+        createContouredLathe(
+          [
+            [0.014 * scale, -gripLen * 0.5],
+            [0.017 * scale, 0],
+            [0.015 * scale, gripLen * 0.5]
+          ],
+          12
+        ),
+        darkLeather,
+        style,
+        { roughness: 0.82 }
+      );
+      grip.rotation.x = Math.PI / 2;
+
+      const pommel = gearMesh(
+        new THREE.OctahedronGeometry((isGreat ? 0.032 : isDag ? 0.02 : 0.026) * scale, 1),
+        accent,
+        style,
+        { metalness: 0.88, roughness: 0.2 }
+      );
+      pommel.position.z = -gripLen * 0.58;
+
+      const guardW = (isGreat ? 0.29 : isDag ? 0.11 : 0.19) * scale;
+      const guard = gearMesh(
+        createBeveledPlate(guardW, 0.032 * scale, 0.036 * scale, 0.012 * scale, 0.006 * scale),
+        accent,
+        style,
+        { metalness: 0.86, roughness: 0.22 }
+      );
+      guard.position.z = guardZ;
+
+      // True tapered diamond-cross-section pointed steel blade
+      const bladeW = (isGreat ? 0.082 : isDag ? 0.036 : 0.056) * scale;
+      const bladeT = (isGreat ? 0.022 : isDag ? 0.012 : 0.016) * scale;
+      const blade = gearMesh(
+        createPointedBladeGeometry(bladeW, bladeT, bladeLen),
+        '#e2e8f0',
+        style,
+        { metalness: 0.92, roughness: 0.14 }
+      );
+      blade.position.z = guardZ + 0.01 * scale;
+
+      const trailMat = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide
+      });
       const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.32 * scale, bladeLen), trailMat);
-      trail.position.set(0, 0.08 * scale, blade.position.z);
+      trail.position.set(0, 0.08 * scale, guardZ + bladeLen * 0.5);
       trail.rotation.x = Math.PI / 2;
-      g.add(handle, guard, blade, trail);
+
+      g.add(grip, pommel, guard, blade, trail);
       refs.hitTrailMesh = trail;
+      preserveChildren = [trail];
+
+      const totalLen = gripLen + bladeLen + 0.06 * scale;
+      scultaBounds = { w: guardW * 1.05, h: 0.09 * scale, d: totalLen };
+      scultaOffset = [0, 0, totalLen * 0.5 - gripLen * 0.6];
     } else if (gear.mainHand === 'battle_axe') {
-      const haft = gearMesh(new THREE.CylinderGeometry(0.02 * scale, 0.022 * scale, 1.05 * scale, 8), leather, style, { roughness: 0.82 });
+      const haft = gearMesh(
+        createContouredLathe(
+          [
+            [0.018 * scale, -0.22 * scale],
+            [0.022 * scale, 0.25 * scale],
+            [0.025 * scale, 0.78 * scale],
+            [0.016 * scale, 0.92 * scale]
+          ],
+          12
+        ),
+        leather,
+        style,
+        { roughness: 0.82 }
+      );
       haft.rotation.x = Math.PI / 2;
-      haft.position.z = 0.38 * scale;
-      const head = gearMesh(new THREE.BoxGeometry(0.34 * scale, 0.03 * scale, 0.22 * scale), metal, style, { metalness: 0.88, roughness: 0.2 });
-      head.position.z = 0.78 * scale;
-      g.add(haft, head);
+
+      const collar = gearMesh(
+        new THREE.CylinderGeometry(0.03 * scale, 0.028 * scale, 0.14 * scale, 10),
+        accent,
+        style,
+        { metalness: 0.84, roughness: 0.25 }
+      );
+      collar.rotation.x = Math.PI / 2;
+      collar.position.z = 0.74 * scale;
+
+      const head = gearMesh(
+        createAxeHeadGeometry(0.34 * scale, 0.24 * scale, 0.028 * scale),
+        metal,
+        style,
+        { metalness: 0.9, roughness: 0.18 }
+      );
+      head.position.z = 0.75 * scale;
+      g.add(haft, collar, head);
+
+      scultaBounds = { w: 0.36 * scale, h: 0.09 * scale, d: 1.15 * scale };
+      scultaOffset = [0, 0, 0.38 * scale];
     } else if (gear.mainHand === 'war_hammer') {
-      const haft = gearMesh(new THREE.CylinderGeometry(0.022 * scale, 0.024 * scale, 1.15 * scale, 8), leather, style, { roughness: 0.82 });
+      const haft = gearMesh(
+        createContouredLathe(
+          [
+            [0.02 * scale, -0.24 * scale],
+            [0.023 * scale, 0.35 * scale],
+            [0.026 * scale, 0.92 * scale],
+            [0.016 * scale, 1.04 * scale]
+          ],
+          12
+        ),
+        leather,
+        style,
+        { roughness: 0.82 }
+      );
       haft.rotation.x = Math.PI / 2;
-      haft.position.z = 0.42 * scale;
-      const block = gearMesh(new THREE.BoxGeometry(0.28 * scale, 0.16 * scale, 0.18 * scale), metal, style, { metalness: 0.86, roughness: 0.24 });
-      block.position.z = 0.88 * scale;
-      g.add(haft, block);
+
+      const headBlock = gearMesh(
+        createBeveledPlate(0.28 * scale, 0.145 * scale, 0.155 * scale, 0.022 * scale, 0.012 * scale),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.22 }
+      );
+      headBlock.position.z = 0.86 * scale;
+
+      const band = gearMesh(
+        createBeveledPlate(0.09 * scale, 0.158 * scale, 0.166 * scale, 0.016 * scale, 0.008 * scale),
+        accent,
+        style,
+        { metalness: 0.86, roughness: 0.24 }
+      );
+      band.position.z = 0.86 * scale;
+      g.add(haft, headBlock, band);
+
+      scultaBounds = { w: 0.3 * scale, h: 0.18 * scale, d: 1.24 * scale };
+      scultaOffset = [0, 0, 0.42 * scale];
     } else if (gear.mainHand === 'bow') {
       const bowGroup = new THREE.Group();
-      const bowArc = gearMesh(new THREE.TorusGeometry(0.58 * scale, 0.02 * scale, 8, 20, Math.PI * 1.1), '#92400e', style, { roughness: 0.65 });
-      bowArc.rotation.z = -Math.PI * 0.55;
-      bowArc.rotation.y = Math.PI / 2;
-      const stringPts = [new THREE.Vector3(0, 0.56 * scale, 0), new THREE.Vector3(0, 0, -0.08 * scale), new THREE.Vector3(0, -0.56 * scale, 0)];
-      const bowString = new THREE.Line(new THREE.BufferGeometry().setFromPoints(stringPts), new THREE.LineBasicMaterial({ color: '#f8fafc' }));
-      const arrow = gearMesh(new THREE.CylinderGeometry(0.006 * scale, 0.006 * scale, 0.72 * scale, 6), '#cbd5e1', style, { metalness: 0.5 });
+      bowGroup.name = 'gear_main_hand_bow';
+      // Graceful recurve bow profile
+      const bowCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.58 * scale, -0.02 * scale),
+        new THREE.Vector3(0, 0.42 * scale, 0.11 * scale),
+        new THREE.Vector3(0, 0.18 * scale, 0.17 * scale),
+        new THREE.Vector3(0, 0, 0.15 * scale),
+        new THREE.Vector3(0, -0.18 * scale, 0.17 * scale),
+        new THREE.Vector3(0, -0.42 * scale, 0.11 * scale),
+        new THREE.Vector3(0, -0.58 * scale, -0.02 * scale)
+      ]);
+      const bowLimb = gearMesh(new THREE.TubeGeometry(bowCurve, 28, 0.017 * scale, 8, false), '#92400e', style, {
+        roughness: 0.62
+      });
+      const gripWrap = gearMesh(
+        new THREE.CylinderGeometry(0.022 * scale, 0.022 * scale, 0.12 * scale, 10),
+        darkLeather,
+        style,
+        { roughness: 0.85 }
+      );
+      gripWrap.position.set(0, 0, 0.15 * scale);
+
+      const stringPts = [
+        new THREE.Vector3(0, 0.58 * scale, -0.02 * scale),
+        new THREE.Vector3(0, 0, -0.06 * scale),
+        new THREE.Vector3(0, -0.58 * scale, -0.02 * scale)
+      ];
+      const bowString = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(stringPts),
+        new THREE.LineBasicMaterial({ color: '#f8fafc' })
+      );
+      const arrow = gearMesh(
+        new THREE.CylinderGeometry(0.0055 * scale, 0.0055 * scale, 0.72 * scale, 6),
+        '#cbd5e1',
+        style,
+        { metalness: 0.5 }
+      );
       arrow.rotation.x = Math.PI / 2;
       arrow.position.z = 0.25 * scale;
-      bowGroup.add(bowArc, bowString, arrow);
+
+      bowGroup.add(bowLimb, gripWrap, bowString, arrow);
       refs.bowString = bowString;
       refs.arrow = arrow;
       register(anchors.handL ?? anchors.handR, bowGroup);
+
+      scultaTargetGroup = bowGroup;
+      scultaBounds = { w: 0.08 * scale, h: 1.2 * scale, d: 0.28 * scale };
+      scultaOffset = [0, 0, 0.08 * scale];
+      preserveChildren = [bowString, arrow];
     } else if (gear.mainHand === 'rifle') {
-      const body = gearMesh(new THREE.BoxGeometry(0.055 * scale, 0.095 * scale, 0.58 * scale), '#334155', style, { metalness: 0.6, roughness: 0.35 });
+      const body = gearMesh(
+        createBeveledPlate(0.054 * scale, 0.092 * scale, 0.56 * scale, 0.016 * scale, 0.008 * scale),
+        '#334155',
+        style,
+        { metalness: 0.68, roughness: 0.32 }
+      );
       body.position.z = 0.22 * scale;
-      const barrel = gearMesh(new THREE.CylinderGeometry(0.015 * scale, 0.015 * scale, 0.42 * scale, 8), '#0f172a', style, { metalness: 0.85, roughness: 0.25 });
+
+      const barrel = gearMesh(
+        createContouredLathe(
+          [
+            [0.016 * scale, 0],
+            [0.014 * scale, 0.36 * scale],
+            [0.02 * scale, 0.39 * scale],
+            [0.018 * scale, 0.43 * scale]
+          ],
+          12
+        ),
+        '#0f172a',
+        style,
+        { metalness: 0.86, roughness: 0.24 }
+      );
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.02 * scale, 0.64 * scale);
-      const mag = gearMesh(new THREE.BoxGeometry(0.036 * scale, 0.16 * scale, 0.075 * scale), '#1e293b', style, { metalness: 0.5 });
-      mag.position.set(0, -0.1 * scale, 0.28 * scale);
+      barrel.position.set(0, 0.018 * scale, 0.46 * scale);
+
+      const mag = gearMesh(
+        createBeveledPlate(0.034 * scale, 0.155 * scale, 0.068 * scale, 0.008 * scale, 0.004 * scale),
+        '#1e293b',
+        style,
+        { metalness: 0.55, roughness: 0.38 }
+      );
+      mag.position.set(0, -0.095 * scale, 0.28 * scale);
       mag.rotation.x = 0.2;
-      g.add(body, barrel, mag);
+
+      const scope = gearMesh(
+        new THREE.CylinderGeometry(0.016 * scale, 0.018 * scale, 0.16 * scale, 10),
+        '#0f172a',
+        style,
+        { metalness: 0.8, roughness: 0.25 }
+      );
+      scope.rotation.x = Math.PI / 2;
+      scope.position.set(0, 0.072 * scale, 0.24 * scale);
+
+      const opticGlow = gearMesh(
+        new THREE.CylinderGeometry(0.012 * scale, 0.012 * scale, 0.008 * scale, 10),
+        accent,
+        style,
+        { emissive: accent, emissiveIntensity: 1.2, roughness: 0.1 }
+      );
+      opticGlow.rotation.x = Math.PI / 2;
+      opticGlow.position.set(0, 0.072 * scale, 0.322 * scale);
+
+      g.add(body, barrel, mag, scope, opticGlow);
+      scultaBounds = { w: 0.09 * scale, h: 0.26 * scale, d: 0.94 * scale };
+      scultaOffset = [0, 0, 0.36 * scale];
     } else if (gear.mainHand === 'staff') {
-      const pole = gearMesh(new THREE.CylinderGeometry(0.018 * scale, 0.022 * scale, 1.85 * scale, 8), '#78350f', style, { roughness: 0.75 });
+      const pole = gearMesh(
+        createContouredLathe(
+          [
+            [0.018 * scale, -0.62 * scale],
+            [0.02 * scale, 0.25 * scale],
+            [0.024 * scale, 1.12 * scale],
+            [0.036 * scale, 1.22 * scale],
+            [0.022 * scale, 1.25 * scale]
+          ],
+          12
+        ),
+        '#78350f',
+        style,
+        { roughness: 0.74 }
+      );
       pole.rotation.x = Math.PI / 2;
-      pole.position.z = 0.35 * scale;
-      const orb = gearMesh(new THREE.IcosahedronGeometry(0.085 * scale, 1), accent, style, { emissive: accent, emissiveIntensity: 1.0, roughness: 0.1 });
-      orb.position.z = 1.32 * scale;
-      g.add(pole, orb);
+
+      const cradle = gearMesh(
+        new THREE.TorusGeometry(0.092 * scale, 0.012 * scale, 8, 18),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.22 }
+      );
+      cradle.position.z = 1.33 * scale;
+
+      const orb = gearMesh(
+        new THREE.IcosahedronGeometry(0.074 * scale, 1),
+        accent,
+        style,
+        { emissive: accent, emissiveIntensity: 1.15, roughness: 0.1 }
+      );
+      orb.position.z = 1.33 * scale;
+      g.add(pole, cradle, orb);
+
+      scultaBounds = { w: 0.2 * scale, h: 0.2 * scale, d: 1.98 * scale };
+      scultaOffset = [0, 0, 0.38 * scale];
     }
 
     if (gear.mainHand !== 'bow') {
       register(anchors.handR, g);
     }
+
+    tryMountScultaGear(scultaTargetGroup, 'mainHand', gear.mainHand, {
+      primary,
+      accent,
+      metal,
+      targetBounds: scultaBounds,
+      offset: scultaOffset,
+      preserveChildren,
+      style
+    });
   }
 
+  // ==========================================================================
   // 10. OFF HAND (shield, buckler, torch, off_dagger, spellbook)
+  // ==========================================================================
   if (gear.offHand !== 'none' && anchors.handL) {
     const g = new THREE.Group();
     g.name = 'gear_off_hand';
-    if (gear.offHand === 'shield' || gear.offHand === 'buckler') {
-      const rad = gear.offHand === 'buckler' ? 0.2 * scale : 0.34 * scale;
-      const sh = gearMesh(new THREE.CylinderGeometry(rad, rad * 0.88, 0.045 * scale, 12), primary, style, { metalness: 0.68, roughness: 0.28 });
-      sh.rotation.x = Math.PI / 2;
-      sh.position.set(0.04 * scale, 0, 0.06 * scale);
-      const boss = gearMesh(new THREE.SphereGeometry(rad * 0.28, 8, 8), accent, style, { metalness: 0.85, roughness: 0.2 });
-      boss.position.set(0.04 * scale, 0, 0.085 * scale);
-      g.add(sh, boss);
+
+    let scultaBounds = { w: 0.45 * scale, h: 0.58 * scale, d: 0.14 * scale };
+    let scultaOffset: [number, number, number] = [0.04 * scale, 0, 0.06 * scale];
+
+    if (gear.offHand === 'shield') {
+      // Sculpted beveled medieval heater shield + metallic trim + domed boss
+      const board = gearMesh(
+        createHeaterShieldGeometry(0.46 * scale, 0.62 * scale, 0.036 * scale),
+        primary,
+        style,
+        { metalness: 0.45, roughness: 0.38 }
+      );
+      board.position.set(0.04 * scale, -0.02 * scale, 0.06 * scale);
+
+      const boss = gearMesh(
+        new THREE.SphereGeometry(0.088 * scale, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        accent,
+        style,
+        { metalness: 0.88, roughness: 0.18 }
+      );
+      boss.rotation.x = Math.PI / 2;
+      boss.position.set(0.04 * scale, 0.04 * scale, 0.074 * scale);
+
+      const trimBar = gearMesh(
+        createBeveledPlate(0.44 * scale, 0.045 * scale, 0.042 * scale, 0.01 * scale, 0.006 * scale),
+        metal,
+        style,
+        { metalness: 0.86, roughness: 0.22 }
+      );
+      trimBar.position.set(0.04 * scale, 0.25 * scale, 0.062 * scale);
+
+      g.add(board, boss, trimBar);
+      scultaBounds = { w: 0.48 * scale, h: 0.64 * scale, d: 0.15 * scale };
+      scultaOffset = [0.04 * scale, -0.02 * scale, 0.06 * scale];
+    } else if (gear.offHand === 'buckler') {
+      const dish = gearMesh(
+        createContouredLathe(
+          [
+            [0.0, 0.038 * scale],
+            [0.065 * scale, 0.03 * scale],
+            [0.145 * scale, 0.015 * scale],
+            [0.205 * scale, 0.0],
+            [0.212 * scale, -0.01 * scale],
+            [0.195 * scale, -0.018 * scale]
+          ],
+          20
+        ),
+        primary,
+        style,
+        { metalness: 0.74, roughness: 0.26 }
+      );
+      dish.rotation.x = Math.PI / 2;
+      dish.position.set(0.04 * scale, 0, 0.065 * scale);
+
+      const rim = gearMesh(
+        new THREE.TorusGeometry(0.206 * scale, 0.014 * scale, 8, 22),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.2 }
+      );
+      rim.position.set(0.04 * scale, 0, 0.06 * scale);
+
+      const boss = gearMesh(
+        new THREE.SphereGeometry(0.064 * scale, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        accent,
+        style,
+        { metalness: 0.88, roughness: 0.2 }
+      );
+      boss.rotation.x = Math.PI / 2;
+      boss.position.set(0.04 * scale, 0, 0.088 * scale);
+
+      g.add(dish, rim, boss);
+      scultaBounds = { w: 0.44 * scale, h: 0.44 * scale, d: 0.13 * scale };
+      scultaOffset = [0.04 * scale, 0, 0.065 * scale];
     } else if (gear.offHand === 'torch') {
-      const stick = gearMesh(new THREE.CylinderGeometry(0.018 * scale, 0.014 * scale, 0.42 * scale, 8), '#78350f', style);
-      const flame = gearMesh(new THREE.ConeGeometry(0.055 * scale, 0.14 * scale, 8), '#fb923c', style, { emissive: '#f97316', emissiveIntensity: 1.4 });
-      flame.position.y = 0.25 * scale;
-      g.add(stick, flame);
+      const stick = gearMesh(
+        createContouredLathe(
+          [
+            [0.013 * scale, -0.21 * scale],
+            [0.017 * scale, 0.08 * scale],
+            [0.024 * scale, 0.18 * scale],
+            [0.042 * scale, 0.22 * scale],
+            [0.034 * scale, 0.23 * scale]
+          ],
+          12
+        ),
+        '#78350f',
+        style,
+        { roughness: 0.78 }
+      );
+      const brazierRing = gearMesh(
+        new THREE.TorusGeometry(0.042 * scale, 0.008 * scale, 6, 14),
+        '#334155',
+        style,
+        { metalness: 0.8, roughness: 0.35 }
+      );
+      brazierRing.rotation.x = Math.PI / 2;
+      brazierRing.position.y = 0.22 * scale;
+
+      const flameOuter = gearMesh(
+        new THREE.ConeGeometry(0.052 * scale, 0.145 * scale, 10),
+        '#fb923c',
+        style,
+        { emissive: '#f97316', emissiveIntensity: 1.45, roughness: 0.15 }
+      );
+      flameOuter.position.y = 0.285 * scale;
+
+      const flameCore = gearMesh(
+        new THREE.ConeGeometry(0.028 * scale, 0.09 * scale, 8),
+        '#fef08a',
+        style,
+        { emissive: '#fde047', emissiveIntensity: 1.7, roughness: 0.1 }
+      );
+      flameCore.position.y = 0.265 * scale;
+
+      g.add(stick, brazierRing, flameOuter, flameCore);
+      scultaBounds = { w: 0.13 * scale, h: 0.56 * scale, d: 0.13 * scale };
+      scultaOffset = [0, 0.06 * scale, 0];
     } else if (gear.offHand === 'off_dagger') {
-      const blade = gearMesh(new THREE.BoxGeometry(0.036 * scale, 0.014 * scale, 0.34 * scale), '#e2e8f0', style, { metalness: 0.9, roughness: 0.15 });
-      blade.position.z = 0.22 * scale;
-      const hilt = gearMesh(new THREE.BoxGeometry(0.11 * scale, 0.03 * scale, 0.03 * scale), accent, style, { metalness: 0.8 });
-      hilt.position.z = 0.06 * scale;
-      g.add(blade, hilt);
+      const grip = gearMesh(
+        new THREE.CylinderGeometry(0.013 * scale, 0.015 * scale, 0.13 * scale, 10),
+        darkLeather,
+        style,
+        { roughness: 0.82 }
+      );
+      grip.rotation.x = Math.PI / 2;
+      const hilt = gearMesh(
+        createBeveledPlate(0.115 * scale, 0.026 * scale, 0.028 * scale, 0.008 * scale, 0.004 * scale),
+        accent,
+        style,
+        { metalness: 0.86, roughness: 0.22 }
+      );
+      hilt.position.z = 0.068 * scale;
+      const blade = gearMesh(
+        createPointedBladeGeometry(0.036 * scale, 0.013 * scale, 0.34 * scale),
+        '#e2e8f0',
+        style,
+        { metalness: 0.92, roughness: 0.15 }
+      );
+      blade.position.z = 0.078 * scale;
+      g.add(grip, hilt, blade);
+      scultaBounds = { w: 0.13 * scale, h: 0.06 * scale, d: 0.48 * scale };
+      scultaOffset = [0, 0, 0.18 * scale];
     } else if (gear.offHand === 'spellbook') {
-      const cover = gearMesh(new THREE.BoxGeometry(0.2 * scale, 0.05 * scale, 0.26 * scale), primary, style, { roughness: 0.7 });
-      const pages = gearMesh(new THREE.BoxGeometry(0.18 * scale, 0.038 * scale, 0.24 * scale), '#fef3c7', style, { roughness: 0.9 });
-      pages.position.x = 0.012 * scale;
-      const rune = gearMesh(new THREE.OctahedronGeometry(0.035 * scale, 0), accent, style, { emissive: accent, emissiveIntensity: 1.1 });
-      rune.position.y = 0.04 * scale;
-      g.add(cover, pages, rune);
+      const cover = gearMesh(
+        createBeveledPlate(0.2 * scale, 0.052 * scale, 0.265 * scale, 0.016 * scale, 0.008 * scale),
+        primary,
+        style,
+        { roughness: 0.72 }
+      );
+      const pages = gearMesh(
+        createBeveledPlate(0.178 * scale, 0.036 * scale, 0.242 * scale, 0.006 * scale, 0.003 * scale),
+        '#fef3c7',
+        style,
+        { roughness: 0.92 }
+      );
+      pages.position.x = 0.014 * scale;
+
+      const clasp = gearMesh(
+        createBeveledPlate(0.026 * scale, 0.056 * scale, 0.042 * scale, 0.005 * scale, 0.003 * scale),
+        metal,
+        style,
+        { metalness: 0.88, roughness: 0.22 }
+      );
+      clasp.position.set(0.095 * scale, 0, 0);
+
+      const rune = gearMesh(
+        new THREE.OctahedronGeometry(0.034 * scale, 0),
+        accent,
+        style,
+        { emissive: accent, emissiveIntensity: 1.2, roughness: 0.12 }
+      );
+      rune.scale.set(1, 0.45, 1.15);
+      rune.position.y = 0.036 * scale;
+      g.add(cover, pages, clasp, rune);
+      scultaBounds = { w: 0.22 * scale, h: 0.09 * scale, d: 0.28 * scale };
+      scultaOffset = [0, 0, 0];
     }
+
     register(anchors.handL, g);
+    tryMountScultaGear(g, 'offHand', gear.offHand, {
+      primary,
+      accent,
+      metal,
+      targetBounds: scultaBounds,
+      offset: scultaOffset,
+      style
+    });
   }
 
   return refs;

@@ -25,11 +25,11 @@ COPY apps ./apps
 
 RUN pnpm --filter @modelscaper/artifact build
 
-# Minimal runtime server deps for Studio auth (WebAuthn Passkeys + TOTP QR; SQLite & scrypt/AES/TOTP are native Node 26 built-ins)
+# Minimal runtime server deps for Studio auth + GitHub Copilot SDK (SQLite & scrypt/AES/TOTP are native Node 26 built-ins)
 FROM node:26.15.1-trixie-slim AS studio-server-deps
 WORKDIR /deps
-RUN printf '{"name":"modelscaper-studio-runtime","private":true,"type":"module","dependencies":{"@simplewebauthn/server":"14.2.1","qrcode":"1.5.4"}}\n' > package.json \
-  && npm install --omit=dev --no-audit --no-fund
+RUN printf '{"name":"modelscaper-studio-runtime","private":true,"type":"module","dependencies":{"@simplewebauthn/server":"14.2.1","qrcode":"1.5.4","@github/copilot-sdk":"1.0.34"}}\n' > package.json \
+  && npm install --omit=dev --ignore-scripts --no-audit --no-fund
 
 # Built-in Google GNM V4 (Apache 2.0) CPU NumPy runtime + pre-warmed checkpoints & default Body/Head V4 GLBs (zero external API keys required)
 FROM node:26.15.1-trixie-slim AS gnm-builder
@@ -51,7 +51,7 @@ RUN apt-get update \
 COPY workers/gnm/gnm_service.py /opt/gnm/gnm_service.py
 RUN /opt/gnm/.venv/bin/python /opt/gnm/gnm_service.py --variant all --out-dir /opt/gnm/builtin-generated
 
-# Target 1: Hardened ModelScaper Studio Web App + Built-in Google GNM V4 + Auth DB + API/MCP Gateway (Node.js 26.15.1 LTS, non-root)
+# Target 1: Hardened ModelScaper Studio Web App + Built-in Google GNM V4 + Headless Agent CLIs + Auth DB + API/MCP Gateway (Node.js 26.15.1 LTS, non-root)
 FROM node:26.15.1-trixie-slim AS studio
 WORKDIR /app
 ENV NODE_ENV=production \
@@ -63,20 +63,28 @@ ENV NODE_ENV=production \
     GNM_PYTHON=/opt/gnm/.venv/bin/python \
     GNM_SCRIPT=/app/workers/gnm/gnm_service.py \
     GNM_CACHE_DIR=/opt/gnm/cache \
+    CLAUDE_CONFIG_DIR=/data/cli/claude \
+    COPILOT_HOME=/data/cli/copilot \
+    COPILOT_AUTO_UPDATE=false \
     PUBLIC_URL=https://modelscaper.lab60.andreaswiren.se \
-    MCP_UPSTREAM_URL=http://mcp:3001
+    MCP_UPSTREAM_URL=http://mcp:3001 \
+    SCULTA_UPSTREAM_URL=http://sculta:3002
 
 RUN apt-get update \
   && apt-get upgrade -y --no-install-recommends \
-  && apt-get install -y --no-install-recommends python3 ca-certificates \
+  && apt-get install -y --no-install-recommends python3 curl ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
-  && mkdir -p /data/generated /app/builtin-generated /app/workers/gnm /opt/gnm \
+  && npm install -g --no-audit --no-fund @anthropic-ai/claude-code @github/copilot \
+  && (curl -fsSL https://antigravity.google/cli/install.sh | HOME=/usr/local bash || true) \
+  && if [ -x /usr/local/.local/bin/agy ]; then ln -sf /usr/local/.local/bin/agy /usr/local/bin/agy; fi \
+  && mkdir -p /data/generated /data/cli/claude /data/cli/copilot /app/builtin-generated /app/workers/gnm /app/workers/sculta /opt/gnm \
   && chown -R node:node /app /data /opt/gnm
 
 COPY --chown=node:node --from=gnm-builder /opt/gnm/.venv /opt/gnm/.venv
 COPY --chown=node:node --from=gnm-builder /opt/gnm/cache /opt/gnm/cache
 COPY --chown=node:node --from=gnm-builder /opt/gnm/builtin-generated ./builtin-generated
 COPY --chown=node:node workers/gnm/gnm_service.py ./workers/gnm/gnm_service.py
+COPY --chown=node:node workers/sculta/gearRecipes.mjs ./workers/sculta/gearRecipes.mjs
 RUN /opt/gnm/.venv/bin/python -c "import numpy, scipy, pygltflib, trimesh, gnm.shape.gnm_numpy; print('GNM V4 built-in runtime OK')"
 
 COPY --chown=node:node --from=studio-server-deps /deps/node_modules ./apps/artifact/node_modules
@@ -113,3 +121,26 @@ EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "apps/mcp/src/server.ts", "--http", "--port", "3001"]
+
+# Target 3: Isolated Sculta v0.5.1 (GPL-3.0, https://github.com/wrong-nebula/sculta) Pure-Rust CSG/CAD Sidecar
+FROM debian:trixie-slim AS sculta
+ARG TARGETARCH
+RUN apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
+  && apt-get install -y --no-install-recommends curl ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && case "${TARGETARCH}" in \
+       amd64|"") SCULTA_TARGET="x86_64-musl" ;; \
+       arm64)    SCULTA_TARGET="aarch64-musl" ;; \
+       *)        echo "Unsupported arch: ${TARGETARCH}" && exit 1 ;; \
+     esac \
+  && curl -fsSL "https://github.com/wrong-nebula/sculta/releases/download/v0.5.1/sculta-server-linux-${SCULTA_TARGET}.tar.gz" \
+     | tar -xz -C /usr/local/bin \
+  && chmod +x /usr/local/bin/sculta-server \
+  && useradd -r -u 10001 -s /usr/sbin/nologin sculta
+
+USER sculta
+EXPOSE 3002
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3002/health || exit 1
+CMD ["/usr/local/bin/sculta-server", "--bind", "0.0.0.0:3002", "--workers", "4"]

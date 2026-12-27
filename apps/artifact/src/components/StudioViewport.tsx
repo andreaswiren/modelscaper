@@ -205,13 +205,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     z: 1.5,
     yaw: Math.PI,
     vy: 0,
+    grounded: true,
     crouching: false,
     slashTimer: 0,
     keys: new Set<string>()
   });
 
   const timeRef = useRef(0);
+  const autoRunTimeRef = useRef(0);
   const lipTimeRef = useRef(0);
+  const prevCourseModeRef = useRef<'off' | 'auto_run' | 'manual'>('off');
 
   useImperativeHandle(ref, () => ({
     getActiveExportObject: () => activeGroupRef.current,
@@ -317,7 +320,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
               0.06;
             evaluateHumanoidPose(charRef.current, clipId, sampleTime, st.clipVariant, impactRef.current, baseHipY);
           } else if (externalGlbRef.current) {
-            externalGlbRef.current.applyProceduralMixamoPose(clipId, sampleTime);
+            externalGlbRef.current.sampleClipAtTime(clipId, sampleTime);
             externalGlbRef.current.syncAnchorsToBones();
           } else if (quadRef.current) {
             evaluateQuadrupedPose(quadRef.current, st.spec.activeClipId, sampleTime, 1);
@@ -366,15 +369,21 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         return;
       }
       const ps = playStateRef.current;
-      if (action === 'jump' && ps.y <= 0.01) ps.vy = 5.4;
+      if (action === 'jump' && (ps.grounded || ps.y <= 0.02)) {
+        ps.vy = st.overlays.obstacleCourseMode === 'manual' ? 6.5 : 5.6;
+        ps.grounded = false;
+      }
       if (action === 'crouch') ps.crouching = !ps.crouching;
       if (action === 'slash' || action === 'shoot') ps.slashTimer = 0.65;
       if (action === 'reset') {
+        const isCourseManual = st.overlays.obstacleCourseMode === 'manual';
         ps.x = 0;
         ps.y = 0;
-        ps.z = 1.5;
-        ps.yaw = Math.PI;
+        ps.z = isCourseManual ? 0.4 : 1.5;
+        ps.yaw = isCourseManual ? 0 : Math.PI;
         ps.vy = 0;
+        ps.grounded = true;
+        ps.crouching = false;
       }
       if (action === 'interact') {
         onPlayInteract?.('Interacted with nearest dungeon object (door / lever / chest).');
@@ -543,8 +552,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         }
         return;
       }
-      if (k === ' ' && playStateRef.current.y <= 0.01) {
-        playStateRef.current.vy = 5.4;
+      if (k === ' ' && (playStateRef.current.grounded || playStateRef.current.y <= 0.02)) {
+        playStateRef.current.vy = ov.obstacleCourseMode === 'manual' ? 6.5 : 5.6;
+        playStateRef.current.grounded = false;
       }
       if (k === 'c') {
         playStateRef.current.crouching = !playStateRef.current.crouching;
@@ -554,6 +564,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
       if (k === 'e') {
         onPlayInteract?.('Triggered interact (door / lever / chest).');
+      }
+      if (k === 'r' && ov.obstacleCourseMode === 'manual') {
+        playStateRef.current.x = 0;
+        playStateRef.current.y = 0;
+        playStateRef.current.z = 0.4;
+        playStateRef.current.yaw = 0;
+        playStateRef.current.vy = 0;
+        playStateRef.current.grounded = true;
+        playStateRef.current.crouching = false;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -578,9 +597,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       const st = stateRef.current;
 
+      const forcePlayback =
+        st.overlays.obstacleCourseMode === 'auto_run' ||
+        st.overlays.obstacleCourseMode === 'manual' ||
+        st.overlays.platformerMode !== 'off' ||
+        st.overlays.playMode;
+
       if (st.scrubTimeSec !== null) {
         timeRef.current = st.scrubTimeSec;
-      } else if (st.playing) {
+      } else if (st.playing || forcePlayback) {
         timeRef.current += dt;
       }
 
@@ -674,60 +699,131 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           }
         }
       } else if (st.overlays.obstacleCourseMode === 'auto_run' && courseRef.current && activeCharRoot) {
-        const sample = courseRef.current.sampleAutoRun(evalTime);
+        if (st.scrubTimeSec === null) {
+          autoRunTimeRef.current += dt * (st.clipVariant.speed ?? 1);
+        }
+        const sample = courseRef.current.sampleAutoRun(autoRunTimeRef.current);
         effectiveClip = sample.clipId;
         activeCharRoot.position.set(0, sample.y, sample.z);
         activeCharRoot.rotation.y = 0; // faces +Z down the obstacle track
-        controls.target.lerp(new THREE.Vector3(0, sample.y + 1.0, sample.z + 0.6), 0.14);
-        const desiredCam = new THREE.Vector3(3.6, sample.y + 2.35, sample.z - 2.6);
-        camera.position.lerp(desiredCam, 0.08);
+        controls.target.lerp(new THREE.Vector3(0, sample.y + 1.05, sample.z + 1.15), 0.14);
+        // Side-3/4 chase camera outside beam width (x = 3.35) so it never clips into overhead beams or arches
+        const desiredCam = new THREE.Vector3(3.35, sample.y + 2.25, sample.z - 2.95);
+        camera.position.lerp(desiredCam, 0.1);
         if (lastCourseZoneRef.current !== sample.zoneLabel) {
           lastCourseZoneRef.current = sample.zoneLabel;
           onCourseZoneChange?.(sample.zoneLabel);
         }
       } else if ((st.overlays.playMode || st.overlays.obstacleCourseMode === 'manual') && activeCharRoot) {
+        const isCourseManual = st.overlays.obstacleCourseMode === 'manual' && courseRef.current !== null;
         const ps = playStateRef.current;
         const keys = ps.keys;
         let mx = 0;
         let mz = 0;
-        if (keys.has('w') || keys.has('arrowup')) mz += st.overlays.obstacleCourseMode === 'manual' ? 1 : -1;
-        if (keys.has('s') || keys.has('arrowdown')) mz += st.overlays.obstacleCourseMode === 'manual' ? -1 : 1;
-        if (keys.has('a') || keys.has('arrowleft')) mx -= 1;
-        if (keys.has('d') || keys.has('arrowright')) mx += 1;
+        if (isCourseManual) {
+          // Track-relative controls with chase camera behind runner looking +Z:
+          // W = +Z forward, S = -Z back, A = +X screen-left, D = -X screen-right
+          if (keys.has('w') || keys.has('arrowup')) mz += 1;
+          if (keys.has('s') || keys.has('arrowdown')) mz -= 1;
+          if (keys.has('a') || keys.has('arrowleft')) mx += 1;
+          if (keys.has('d') || keys.has('arrowright')) mx -= 1;
+        } else {
+          if (keys.has('w') || keys.has('arrowup')) mz -= 1;
+          if (keys.has('s') || keys.has('arrowdown')) mz += 1;
+          if (keys.has('a') || keys.has('arrowleft')) mx -= 1;
+          if (keys.has('d') || keys.has('arrowright')) mx += 1;
+        }
 
         const moving = mx !== 0 || mz !== 0;
         const sprinting = keys.has('shift');
-        const speed = ps.crouching ? 2.2 : sprinting ? 6.2 : 3.8;
+        const isCrouching = ps.crouching || keys.has('control');
+        const speed = isCrouching ? (sprinting ? 4.4 : 2.6) : sprinting ? 6.6 : 4.2;
+
+        const prevX = ps.x;
+        const prevZ = ps.z;
+        let nextX = ps.x;
+        let nextZ = ps.z;
 
         if (moving) {
           const len = Math.hypot(mx, mz);
-          const maxX = st.overlays.obstacleCourseMode === 'manual' ? 2.1 : 4.4;
-          const minZ = st.overlays.obstacleCourseMode === 'manual' ? -1.0 : -14.5;
-          const maxZ = st.overlays.obstacleCourseMode === 'manual' ? 35.0 : 3.6;
-          ps.x = THREE.MathUtils.clamp(ps.x + (mx / len) * speed * dt, -maxX, maxX);
-          ps.z = THREE.MathUtils.clamp(ps.z + (mz / len) * speed * dt, minZ, maxZ);
+          nextX = ps.x + (mx / len) * speed * dt;
+          nextZ = ps.z + (mz / len) * speed * dt;
           ps.yaw = Math.atan2(mx, mz);
         }
-        ps.vy -= 14.5 * dt;
-        ps.y = Math.max(0, ps.y + ps.vy * dt);
-        if (ps.y <= 0.001) ps.vy = 0;
 
-        if (ps.slashTimer > 0) {
-          ps.slashTimer = Math.max(0, ps.slashTimer - dt);
-          effectiveClip = 'sword_slash_r';
-        } else if (ps.y > 0.15) {
-          effectiveClip = 'jump_running';
-        } else if (ps.crouching) {
-          effectiveClip = moving ? 'slide' : 'crouch_idle';
-        } else if (moving) {
-          effectiveClip = sprinting ? 'sprint' : 'run';
+        if (isCourseManual && courseRef.current) {
+          ps.vy -= 15.5 * dt;
+          const nextY = ps.y + ps.vy * dt;
+          const col = courseRef.current.sampleCourseGroundAndObstacles(
+            nextX,
+            nextZ,
+            nextY,
+            ps.vy,
+            isCrouching,
+            prevX,
+            prevZ
+          );
+          ps.x = col.x;
+          ps.y = col.y;
+          ps.z = col.z;
+          ps.vy = col.vy;
+          ps.grounded = col.grounded;
+
+          if (lastCourseZoneRef.current !== col.zoneLabel) {
+            lastCourseZoneRef.current = col.zoneLabel;
+            onCourseZoneChange?.(col.zoneLabel);
+          }
+
+          if (ps.slashTimer > 0) {
+            ps.slashTimer = Math.max(0, ps.slashTimer - dt);
+            effectiveClip = 'sword_slash_r';
+          } else if (!ps.grounded && ps.vy < -3.2 && ps.y > col.groundY + 0.35) {
+            effectiveClip = 'long_fall';
+          } else if (!ps.grounded && ps.y > col.groundY + 0.14) {
+            effectiveClip = 'jump_running';
+          } else if (isCrouching) {
+            effectiveClip = moving ? (sprinting || col.underBeam ? 'slide' : 'crouch_walk') : 'crouch_idle';
+          } else if (moving) {
+            effectiveClip = sprinting ? 'sprint' : 'run';
+          } else if (col.finished) {
+            effectiveClip = 'celebrate';
+          } else {
+            effectiveClip = 'idle';
+          }
+
+          activeCharRoot.position.set(ps.x, ps.y, ps.z);
+          activeCharRoot.rotation.y = ps.yaw;
+          controls.target.lerp(new THREE.Vector3(ps.x, ps.y + 1.1, ps.z + 1.8), 0.14);
+          camera.position.lerp(new THREE.Vector3(ps.x * 0.65 + 0.55, ps.y + 2.45, ps.z - 4.4), 0.1);
         } else {
-          effectiveClip = 'idle';
-        }
+          ps.x = THREE.MathUtils.clamp(nextX, -4.4, 4.4);
+          ps.z = THREE.MathUtils.clamp(nextZ, -14.5, 3.6);
+          ps.vy -= 14.5 * dt;
+          ps.y = Math.max(0, ps.y + ps.vy * dt);
+          if (ps.y <= 0.001) {
+            ps.vy = 0;
+            ps.grounded = true;
+          } else {
+            ps.grounded = false;
+          }
 
-        activeCharRoot.position.set(ps.x, ps.y, ps.z);
-        activeCharRoot.rotation.y = ps.yaw;
-        controls.target.lerp(new THREE.Vector3(ps.x, ps.y + 1.0, ps.z), 0.14);
+          if (ps.slashTimer > 0) {
+            ps.slashTimer = Math.max(0, ps.slashTimer - dt);
+            effectiveClip = 'sword_slash_r';
+          } else if (ps.y > 0.15) {
+            effectiveClip = 'jump_running';
+          } else if (isCrouching) {
+            effectiveClip = moving ? 'slide' : 'crouch_idle';
+          } else if (moving) {
+            effectiveClip = sprinting ? 'sprint' : 'run';
+          } else {
+            effectiveClip = 'idle';
+          }
+
+          activeCharRoot.position.set(ps.x, ps.y, ps.z);
+          activeCharRoot.rotation.y = ps.yaw;
+          controls.target.lerp(new THREE.Vector3(ps.x, ps.y + 1.0, ps.z), 0.14);
+        }
       } else if (activeCharRoot) {
         activeCharRoot.position.set(0, 0, 0);
         activeCharRoot.rotation.y = 0;
@@ -773,11 +869,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
 
       if (externalGlbRef.current) {
-        if (externalGlbRef.current.mixer && st.playing) {
-          externalGlbRef.current.mixer.update(dt * (st.clipVariant.speed ?? 1));
-        } else {
-          externalGlbRef.current.applyProceduralMixamoPose(effectiveClip, evalTime);
-        }
+        const shouldAnimate = (st.playing || forcePlayback) && st.scrubTimeSec === null;
+        externalGlbRef.current.updateAnimation(
+          dt,
+          effectiveClip,
+          evalTime,
+          st.clipVariant.speed ?? 1,
+          shouldAnimate
+        );
         const autoBlink = Math.sin(timeRef.current * 0.9) > 0.985 ? 1 : 0;
         const blink = Math.max(st.overlays.blinkAmount, autoBlink);
         let jawOpen = 0;
@@ -957,7 +1056,33 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       const builtCourse = buildStrideObstacleCourse(spec.style);
       courseRef.current = builtCourse;
       scene.add(builtCourse.group);
+      if (prevCourseModeRef.current !== overlays.obstacleCourseMode) {
+        lastCourseZoneRef.current = '';
+        if (overlays.obstacleCourseMode === 'auto_run') {
+          autoRunTimeRef.current = 0;
+          if (cameraRef.current && controlsRef.current) {
+            cameraRef.current.position.set(3.35, 2.25, -2.95);
+            controlsRef.current.target.set(0, 1.05, 1.15);
+            controlsRef.current.update();
+          }
+        } else if (overlays.obstacleCourseMode === 'manual') {
+          playStateRef.current.x = 0;
+          playStateRef.current.y = 0;
+          playStateRef.current.z = 0.4;
+          playStateRef.current.yaw = 0;
+          playStateRef.current.vy = 0;
+          playStateRef.current.grounded = true;
+          playStateRef.current.crouching = false;
+          playStateRef.current.slashTimer = 0;
+          if (cameraRef.current && controlsRef.current) {
+            cameraRef.current.position.set(0.55, 2.45, -4.0);
+            controlsRef.current.target.set(0, 1.1, 2.2);
+            controlsRef.current.update();
+          }
+        }
+      }
     }
+    prevCourseModeRef.current = overlays.obstacleCourseMode;
 
     // Mount/unmount 5-Room Dungeon World independently so it works with bundled Tripo3D GLBs too!
     if (dungeonRef.current) {

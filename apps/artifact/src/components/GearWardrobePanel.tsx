@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Backpack, Palette, Shield, Shirt, Swords } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Backpack, Hammer, Palette, Shield, Shirt, Swords } from 'lucide-react';
 import type { AssetSpec, GearSlots, HandPoseId } from '@modelscaper/schema';
+import * as ModelScaperCore from '@modelscaper/core';
 import { GEAR_LOADOUT_PRESETS } from '@modelscaper/core';
 import {
   Badge,
@@ -10,13 +11,28 @@ import {
   CardHeader,
   CardTitle,
   Label,
-  Separator
+  Separator,
+  Switch
 } from '@/components/ui';
 import { cn } from '@/lib/utils';
+
+type ScultaCoreGearApi = {
+  isScultaGearEnabled?: () => boolean;
+  setScultaGearEnabled?: (enabled: boolean) => void;
+};
+
+const scultaCoreGearApi = ModelScaperCore as unknown as ScultaCoreGearApi;
+
+interface ScultaWardrobeStatus {
+  available: boolean;
+  version?: string;
+}
 
 interface GearWardrobePanelProps {
   spec: AssetSpec;
   onChangeGear: (patch: Partial<GearSlots>, reason: string, autoHandPose?: HandPoseId) => void;
+  scultaEnabled?: boolean;
+  onToggleSculta?: (enabled: boolean) => void;
 }
 
 type SlotKey =
@@ -165,8 +181,52 @@ function getAutoHandPose(mainHand?: string): HandPoseId | undefined {
   return 'relaxed';
 }
 
-export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({ spec, onChangeGear }) => {
+export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({
+  spec,
+  onChangeGear,
+  scultaEnabled: scultaEnabledProp,
+  onToggleSculta
+}) => {
   const [selectedSlot, setSelectedSlot] = useState<SlotKey>('back');
+  const [scultaStatus, setScultaStatus] = useState<ScultaWardrobeStatus | null>(null);
+  const [internalScultaEnabled, setInternalScultaEnabled] = useState<boolean>(
+    () => scultaCoreGearApi.isScultaGearEnabled?.() ?? true
+  );
+
+  const scultaEnabled = scultaEnabledProp ?? internalScultaEnabled;
+
+  useEffect(() => {
+    let active = true;
+    const checkSculta = async () => {
+      try {
+        const res = await fetch('/api/providers/sculta/status');
+        if (!active) return;
+        if (res.ok) {
+          const json = (await res.json()) as ScultaWardrobeStatus;
+          setScultaStatus(json);
+        } else {
+          setScultaStatus({ available: false });
+        }
+      } catch {
+        if (active) setScultaStatus({ available: false });
+      }
+    };
+    void checkSculta();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleSculta = (checked: boolean) => {
+    setInternalScultaEnabled(checked);
+    scultaCoreGearApi.setScultaGearEnabled?.(checked);
+    onToggleSculta?.(checked);
+  };
+
+  const scultaVersion = (scultaStatus?.version ?? '0.5.1').replace(/^v/i, '');
+  const scultaSubtitle = `Gloves, boots, armor & weapons forged as watertight PBR GLBs via Sculta v${scultaVersion}`;
+  const isForgingActive = Boolean(scultaStatus?.available) && scultaEnabled;
+
   const g = spec.gear;
   const activeDef = SLOT_DEFINITIONS.find((s) => s.key === selectedSlot) ?? SLOT_DEFINITIONS[0];
 
@@ -178,6 +238,65 @@ export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({ spec, onCh
 
   return (
     <div className="flex flex-col gap-2">
+      {/* Sculta Forged Armor Status Strip */}
+      <Card
+        className={cn(
+          'transition-colors',
+          isForgingActive ? 'border-amber-500/40 bg-amber-500/[0.04]' : 'border-border/80'
+        )}
+        title={scultaSubtitle}
+      >
+        <CardContent className="flex flex-col gap-1.5 pt-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Hammer
+                className={cn(
+                  'h-3 w-3 shrink-0',
+                  isForgingActive ? 'text-amber-400' : 'text-muted-foreground'
+                )}
+              />
+              <span className="truncate text-[11px] font-semibold text-foreground">
+                Sculta Forged Armor
+              </span>
+            </div>
+            <Switch
+              id="gear-sculta-forging-switch"
+              checked={scultaEnabled}
+              onCheckedChange={handleToggleSculta}
+              aria-label="Toggle Sculta CSG Armor Forging"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <Badge
+              variant={
+                scultaStatus === null
+                  ? 'secondary'
+                  : isForgingActive
+                    ? 'success'
+                    : scultaStatus.available
+                      ? 'warning'
+                      : 'secondary'
+              }
+              className="max-w-full truncate"
+            >
+              {scultaStatus === null
+                ? 'Checking Sculta...'
+                : isForgingActive
+                  ? 'Sculta CSG Forging Active'
+                  : scultaStatus.available
+                    ? 'Procedural Fallback (Paused)'
+                    : 'Sculta Offline · Procedural'}
+            </Badge>
+            <span className="text-[10px] font-medium tabular-nums text-muted-foreground">
+              v{scultaVersion}
+            </span>
+          </div>
+          <p className="text-[10px] leading-snug text-muted-foreground">
+            {scultaSubtitle}
+          </p>
+        </CardContent>
+      </Card>
+
       {/* Standard Gear Kits */}
       <Card>
         <CardHeader>

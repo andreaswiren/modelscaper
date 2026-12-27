@@ -109,14 +109,58 @@ export class Tripo3DAdapter implements AssetProviderAdapter {
   }
 
   async testConnection(config: ProviderInstanceConfig): Promise<ProviderConnectionTestResult> {
+    const started = Date.now();
     const check = this.validateConfig(config);
     if (!check.valid) {
       return { ok: false, latencyMs: 0, message: check.errors.join(' '), mode: 'config_validated' };
     }
+    const baseUrl = ((config.settings.regionEndpoint as string) || config.baseUrl || this.meta.defaultBaseUrl).replace(/\/$/, '');
+    const apiKey = (config.secrets.apiKey || '').trim();
+
+    if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      try {
+        const res = await fetch('/api/providers/tripo3d/status', {
+          headers: {
+            'X-Tripo-Api-Key': apiKey,
+            'X-Tripo-Base-Url': baseUrl
+          },
+          credentials: 'same-origin'
+        });
+        const latencyMs = Math.max(1, Date.now() - started);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            configured?: boolean;
+            balance?: { data?: { balance?: number; frozen?: number } } | null;
+            balanceError?: string | null;
+          };
+          if (data.balanceError) {
+            return {
+              ok: false,
+              latencyMs,
+              message: `Tripo3D rejected key: ${data.balanceError}`,
+              mode: 'live'
+            };
+          }
+          const bal = data.balance?.data?.balance;
+          return {
+            ok: true,
+            latencyMs,
+            message:
+              typeof bal === 'number'
+                ? `Live Tripo3D key verified (${baseUrl}) — Balance: ${bal.toLocaleString()} credits.`
+                : `Tripo3D REST v3 configured (${baseUrl}). Ready for approved server-proxied jobs.`,
+            mode: typeof bal === 'number' ? 'live' : 'config_validated'
+          };
+        }
+      } catch {
+        // fallback to offline config validation
+      }
+    }
+
     return {
       ok: true,
-      latencyMs: 0,
-      message: `Tripo3D REST v3 configured (${(config.settings.regionEndpoint as string) || config.baseUrl}). Ready for approved server-proxied jobs.`,
+      latencyMs: Date.now() - started,
+      message: `Tripo3D REST v3 configured (${baseUrl}). Ready for approved server-proxied jobs.`,
       mode: 'config_validated'
     };
   }

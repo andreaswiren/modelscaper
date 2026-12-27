@@ -10,23 +10,32 @@ import {
   KeyRound,
   Loader2,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Terminal,
   Trash2,
   XCircle
 } from 'lucide-react';
 import {
   createLlmProviderConfig,
+  fetchHeadlessCliStatus,
+  fetchLiveProviderModels,
+  getEffectiveTransport,
   getModelsForProvider,
   globalTokenLedger,
   isLlmProviderConfigured,
   LLM_MODEL_CATALOG,
   LLM_PROVIDER_META,
   testLlmProviderConnection,
+  type HeadlessCliStatusResponse,
   type LlmAgentRole,
   type LlmConnectionTestResult,
+  type LlmModelSpec,
   type LlmProviderId,
   type LlmProviderKeyConfig,
+  type LlmReasoningEffort,
+  type LlmTransportMode,
   type ScopedThresholdCaps,
   type ThresholdPolicy,
   type TokenUsageLedger
@@ -58,12 +67,20 @@ export interface AiProvidersSettingsTabProps {
 }
 
 const PROVIDER_IDS: LlmProviderId[] = [
+  'claude_code_cli',
+  'github_copilot',
+  'antigravity_cli',
   'anthropic',
   'openai',
-  'github_copilot',
   'openrouter',
   'custom_openai'
 ];
+
+const TRANSPORT_LABELS: Record<LlmTransportMode, string> = {
+  copilot_sdk: 'GitHub Copilot SDK (@github/copilot-sdk)',
+  cli_headless: 'Headless CLI Subprocess (-p --output-format json)',
+  http_api: 'Direct HTTPS REST API'
+};
 
 function parseOptionalCap(raw: string): number | null {
   const trimmed = raw.trim();
@@ -89,12 +106,22 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   const [showKeySecret, setShowKeySecret] = useState<Record<string, boolean>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, LlmConnectionTestResult>>({});
-  const [addProviderType, setAddProviderType] = useState<LlmProviderId>('anthropic');
+  const [addProviderType, setAddProviderType] = useState<LlmProviderId>('claude_code_cli');
+
+  // Headless CLI & SDK runtime status
+  const [cliStatus, setCliStatus] = useState<HeadlessCliStatusResponse | null>(null);
+  const [loadingCliStatus, setLoadingCliStatus] = useState(false);
+
+  // Live synced models per provider profile ID
+  const [liveModelsByProfile, setLiveModelsByProfile] = useState<Record<string, LlmModelSpec[]>>({});
+  const [liveSyncStatus, setLiveSyncStatus] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const [fetchingModelsId, setFetchingModelsId] = useState<string | null>(null);
+  const [modelSearch, setModelSearch] = useState('');
 
   // Threshold editors
   const [selectedCapKeyId, setSelectedCapKeyId] = useState<string>(providers[0]?.id ?? '');
   const [selectedCapModelId, setSelectedCapModelId] = useState<string>(
-    LLM_MODEL_CATALOG[0]?.id ?? 'claude-sonnet-4-20250514'
+    LLM_MODEL_CATALOG[0]?.id ?? 'claude-sonnet-5-6'
   );
 
   // Usage log filters
@@ -104,6 +131,20 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   // Reactive ledger subscription
   const [tick, setTick] = useState(0);
   useEffect(() => ledger.subscribe(() => setTick((t) => t + 1)), [ledger]);
+
+  const refreshCliStatus = async (force = false) => {
+    setLoadingCliStatus(true);
+    try {
+      const st = await fetchHeadlessCliStatus(force);
+      if (st) setCliStatus(st);
+    } finally {
+      setLoadingCliStatus(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshCliStatus(false);
+  }, []);
 
   const selectedProvider = useMemo(
     () => providers.find((p) => p.id === selectedKeyId) ?? providers[0],
@@ -131,7 +172,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
     const meta = LLM_PROVIDER_META[addProviderType];
     const count = providers.filter((p) => p.providerId === addProviderType).length + 1;
     const created = createLlmProviderConfig(addProviderType, {
-      label: `${meta.name} Key #${count}`,
+      label: `${meta.name} #${count}`,
       enabled: true
     });
     onChangeProviders([...providers, created]);
@@ -152,6 +193,37 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
       setTestResults((prev) => ({ ...prev, [cfg.id]: res }));
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleFetchLiveModels = async (cfg: LlmProviderKeyConfig) => {
+    setFetchingModelsId(cfg.id);
+    try {
+      const res = await fetchLiveProviderModels(cfg);
+      if (res.ok && res.models.length > 0) {
+        setLiveModelsByProfile((prev) => ({ ...prev, [cfg.id]: res.models }));
+        setLiveSyncStatus((prev) => ({
+          ...prev,
+          [cfg.id]: { ok: true, message: `Synced ${res.models.length} live models (${res.source || 'live'}).` }
+        }));
+      } else if (res.ok) {
+        setLiveSyncStatus((prev) => ({
+          ...prev,
+          [cfg.id]: { ok: true, message: res.message || 'Using built-in Dec 2026 catalog.' }
+        }));
+      } else {
+        setLiveSyncStatus((prev) => ({
+          ...prev,
+          [cfg.id]: { ok: false, message: res.error || 'Live model sync failed.' }
+        }));
+      }
+    } catch (err) {
+      setLiveSyncStatus((prev) => ({
+        ...prev,
+        [cfg.id]: { ok: false, message: (err as Error).message }
+      }));
+    } finally {
+      setFetchingModelsId(null);
     }
   };
 
@@ -198,8 +270,35 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
   };
 
   const selectedMeta = selectedProvider ? LLM_PROVIDER_META[selectedProvider.providerId] : undefined;
-  const selectedModels = selectedProvider ? getModelsForProvider(selectedProvider.providerId) : [];
-  const activeModelSpec = selectedModels.find((m) => m.id === selectedProvider?.defaultModel);
+  const selectedTransport = selectedProvider ? getEffectiveTransport(selectedProvider) : 'http_api';
+  const isHeadlessRunner = selectedTransport === 'cli_headless' || selectedTransport === 'copilot_sdk';
+
+  const mergedModels = useMemo(() => {
+    if (!selectedProvider) return [];
+    const builtIn = getModelsForProvider(selectedProvider.providerId);
+    const live = liveModelsByProfile[selectedProvider.id] ?? [];
+    const seen = new Set<string>();
+    const combined: LlmModelSpec[] = [];
+    for (const m of [...builtIn, ...live]) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      combined.push(m);
+    }
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return combined;
+    return combined.filter(
+      (m) => m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)
+    );
+  }, [selectedProvider, liveModelsByProfile, modelSearch]);
+
+  const activeModelSpec = mergedModels.find((m) => m.id === selectedProvider?.defaultModel);
+  const selectedCliEntry =
+    selectedProvider &&
+    (selectedProvider.providerId === 'claude_code_cli' ||
+      selectedProvider.providerId === 'github_copilot' ||
+      selectedProvider.providerId === 'antigravity_cli')
+      ? cliStatus?.[selectedProvider.providerId]
+      : undefined;
 
   const keyCapTarget = selectedCapKeyId || providers[0]?.id || '';
   const currentKeyCap = thresholdPolicy.perKeyLimits[keyCapTarget] ?? {};
@@ -217,7 +316,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
           <TabsTrigger value="keys" className="px-2.5">
             <KeyRound className="h-3 w-3" />
             <span>
-              LLM API Keys ({providers.filter((p) => isLlmProviderConfigured(p)).length}/{providers.length})
+              AI Runners &amp; Keys ({providers.filter((p) => isLlmProviderConfigured(p)).length}/{providers.length})
             </span>
           </TabsTrigger>
           <TabsTrigger value="thresholds" className="px-2.5">
@@ -249,24 +348,68 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
         </div>
       </div>
 
-      {/* ================= SUB-TAB 1: LLM API KEYS ================= */}
-      <TabsContent value="keys" className="mt-0">
-        <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-[230px_1fr]">
+      {/* ================= SUB-TAB 1: AI RUNNERS & LLM API KEYS ================= */}
+      <TabsContent value="keys" className="mt-0 flex flex-col gap-2.5">
+        {/* Live Headless CLI / SDK Runtime Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/60 px-2.5 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Terminal className="h-3.5 w-3.5 text-sky-400" />
+            <span className="font-medium text-foreground">Headless Agent Runtimes:</span>
+            <Badge variant={cliStatus?.claude_code_cli.installed ? 'success' : 'secondary'}>
+              claude CLI: {cliStatus?.claude_code_cli.installed ? cliStatus.claude_code_cli.version : 'not detected'}
+            </Badge>
+            <Badge
+              variant={
+                cliStatus?.github_copilot.sdkInstalled || cliStatus?.github_copilot.installed
+                  ? 'success'
+                  : 'secondary'
+              }
+            >
+              Copilot:{' '}
+              {cliStatus?.github_copilot.sdkInstalled
+                ? 'SDK Ready'
+                : cliStatus?.github_copilot.installed
+                  ? cliStatus.github_copilot.version
+                  : 'not detected'}
+            </Badge>
+            <Badge variant={cliStatus?.antigravity_cli.installed ? 'success' : 'secondary'}>
+              agy CLI: {cliStatus?.antigravity_cli.installed ? cliStatus.antigravity_cli.version : 'not detected'}
+            </Badge>
+          </div>
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={loadingCliStatus}
+            onClick={() => void refreshCliStatus(true)}
+            title="Re-scan installed headless CLI binaries & SDK"
+          >
+            <RefreshCw className={cn('h-3 w-3', loadingCliStatus && 'animate-spin')} />
+            Rescan
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-[240px_1fr]">
           <div className="flex flex-col gap-1.5">
             {providers.map((p) => {
               const active = selectedProvider?.id === p.id;
               const ready = isLlmProviderConfigured(p);
               const meta = LLM_PROVIDER_META[p.providerId];
+              const tr = getEffectiveTransport(p);
+              if (!meta) return null;
               return (
                 <div
                   key={p.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => setSelectedKeyId(p.id)}
+                  onClick={() => {
+                    setSelectedKeyId(p.id);
+                    setModelSearch('');
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setSelectedKeyId(p.id);
+                      setModelSearch('');
                     }
                   }}
                   className={cn(
@@ -279,11 +422,13 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="truncate text-xs font-semibold text-foreground">{p.label}</span>
                     <Badge variant={ready ? 'success' : p.enabled ? 'warning' : 'secondary'}>
-                      {ready ? 'Ready' : p.enabled ? 'Needs Key' : 'Off'}
+                      {ready ? (tr === 'copilot_sdk' ? 'SDK' : tr === 'cli_headless' ? 'CLI' : 'Ready') : p.enabled ? 'Needs Key' : 'Off'}
                     </Badge>
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    <Badge variant="info">{meta.name}</Badge>
+                    <Badge variant={tr === 'http_api' ? 'info' : 'purple'}>
+                      {tr === 'copilot_sdk' ? 'Copilot SDK' : tr === 'cli_headless' ? 'Headless CLI' : meta.name}
+                    </Badge>
                     <Badge variant="secondary" className="max-w-full truncate font-mono text-[9.5px]">
                       {p.defaultModel}
                     </Badge>
@@ -294,7 +439,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
 
             <Card className="mt-1">
               <CardHeader className="pb-1">
-                <CardTitle>Add Another Key Profile</CardTitle>
+                <CardTitle>Add Runner / Key Profile</CardTitle>
               </CardHeader>
               <CardContent className="flex-row items-center gap-1.5">
                 <NativeSelect
@@ -340,8 +485,8 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                         variant="destructive"
                         size="iconXs"
                         onClick={() => handleDeleteProvider(selectedProvider.id)}
-                        title="Remove LLM key profile"
-                        aria-label="Remove LLM key profile"
+                        title="Remove provider profile"
+                        aria-label="Remove provider profile"
                       >
                         <Trash2 className="h-3 w-3" />
                       </Button>
@@ -351,9 +496,110 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
               </CardHeader>
 
               <CardContent className="gap-2.5">
+                {/* Transport selector when provider supports multiple runtimes (e.g. GitHub Copilot SDK / CLI / HTTP API) */}
+                {selectedMeta.supportedTransports.length > 1 && (
+                  <div className="flex flex-col gap-1">
+                    <Label>Execution Transport</Label>
+                    <NativeSelect
+                      value={selectedTransport}
+                      onChange={(e) =>
+                        updateProvider(selectedProvider.id, (prev) => ({
+                          ...prev,
+                          transport: e.target.value as LlmTransportMode
+                        }))
+                      }
+                    >
+                      {selectedMeta.supportedTransports.map((tr) => (
+                        <option key={tr} value={tr}>
+                          {TRANSPORT_LABELS[tr]}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                )}
+
+                {/* Headless CLI status & config strip */}
+                {isHeadlessRunner && (
+                  <div className="flex flex-col gap-2 rounded-md border border-sky-500/30 bg-sky-500/8 px-2.5 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                        <Terminal className="h-3.5 w-3.5 text-sky-400" />
+                        {selectedTransport === 'copilot_sdk'
+                          ? 'Programmatic @github/copilot-sdk (auto-falls back to headless copilot CLI)'
+                          : `Headless CLI Mode (${selectedProvider.cliBinary || selectedMeta.defaultCliBinary} -p --output-format json)`}
+                      </span>
+                      {selectedCliEntry && (
+                        <Badge
+                          variant={
+                            selectedCliEntry.installed || (selectedTransport === 'copilot_sdk' && selectedCliEntry.sdkInstalled)
+                              ? 'success'
+                              : 'warning'
+                          }
+                        >
+                          {selectedTransport === 'copilot_sdk' && selectedCliEntry.sdkInstalled
+                            ? '@github/copilot-sdk installed'
+                            : selectedCliEntry.installed
+                              ? `${selectedCliEntry.version || 'CLI ready'}`
+                              : 'Binary not found on server'}
+                        </Badge>
+                      )}
+                    </div>
+                    {selectedCliEntry && !selectedCliEntry.installed && !(selectedTransport === 'copilot_sdk' && selectedCliEntry.sdkInstalled) && (
+                      <div className="font-mono text-[10px] text-amber-300">
+                        Install on host/container: {selectedCliEntry.installHint}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="flex flex-col gap-1">
+                        <Label>CLI Binary</Label>
+                        <Input
+                          value={selectedProvider.cliBinary ?? selectedMeta.defaultCliBinary ?? ''}
+                          placeholder={selectedMeta.defaultCliBinary}
+                          onChange={(e) =>
+                            updateProvider(selectedProvider.id, (prev) => ({ ...prev, cliBinary: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label>Reasoning Effort</Label>
+                        <NativeSelect
+                          value={selectedProvider.reasoningEffort ?? 'high'}
+                          onChange={(e) =>
+                            updateProvider(selectedProvider.id, (prev) => ({
+                              ...prev,
+                              reasoningEffort: e.target.value as LlmReasoningEffort
+                            }))
+                          }
+                        >
+                          <option value="low">Low (Fast)</option>
+                          <option value="medium">Medium</option>
+                          <option value="high">High (Default)</option>
+                          <option value="xhigh">Extra High (Max)</option>
+                        </NativeSelect>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label>Extra CLI Flags (Optional)</Label>
+                        <Input
+                          value={selectedProvider.cliArgs ?? ''}
+                          placeholder={
+                            selectedProvider.providerId === 'claude_code_cli'
+                              ? '--bare --max-turns 3'
+                              : selectedProvider.providerId === 'github_copilot'
+                                ? '--assisted-approval'
+                                : '--mode auto'
+                          }
+                          onChange={(e) =>
+                            updateProvider(selectedProvider.id, (prev) => ({ ...prev, cliArgs: e.target.value }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
-                    <Label>Key Profile Label</Label>
+                    <Label>Profile Label</Label>
                     <Input
                       value={selectedProvider.label}
                       onChange={(e) =>
@@ -363,7 +609,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   </div>
                   <div className="flex flex-col gap-1">
                     <Label className="flex items-center justify-between">
-                      <span>Base URL</span>
+                      <span>{isHeadlessRunner ? 'Catalog / API Base URL' : 'Base URL'}</span>
                       <a
                         href={selectedMeta.docsUrl}
                         target="_blank"
@@ -384,7 +630,9 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
-                    <Label>API Key {selectedMeta.requiresApiKey ? '*' : '(Optional)'}</Label>
+                    <Label>
+                      {isHeadlessRunner ? 'Auth Token Override (Optional)' : `API Key ${selectedMeta.requiresApiKey ? '*' : '(Optional)'}`}
+                    </Label>
                     <div className="flex items-center gap-1">
                       <Input
                         type={showKeySecret[selectedProvider.id] ? 'text' : 'password'}
@@ -423,43 +671,59 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <Label>Default Model</Label>
-                    {selectedModels.length > 0 ? (
-                      <NativeSelect
-                        value={selectedProvider.defaultModel}
-                        onChange={(e) =>
-                          updateProvider(selectedProvider.id, (prev) => ({
-                            ...prev,
-                            defaultModel: e.target.value
-                          }))
-                        }
+                    <div className="flex items-center justify-between gap-1">
+                      <Label>Default Model ({mergedModels.length})</Label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={fetchingModelsId === selectedProvider.id}
+                        onClick={() => void handleFetchLiveModels(selectedProvider)}
+                        title="Fetch all live models from provider API / CLI"
                       >
-                        {selectedModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.displayName} (${m.pricing.inputPer1MUsd}/${m.pricing.outputPer1MUsd} per 1M)
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    ) : (
-                      <Input
-                        value={selectedProvider.defaultModel}
-                        onChange={(e) =>
+                        <RefreshCw
+                          className={cn('h-2.5 w-2.5', fetchingModelsId === selectedProvider.id && 'animate-spin')}
+                        />
+                        Fetch Live Models
+                      </Button>
+                    </div>
+                    <NativeSelect
+                      value={
+                        mergedModels.some((m) => m.id === selectedProvider.defaultModel)
+                          ? selectedProvider.defaultModel
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
                           updateProvider(selectedProvider.id, (prev) => ({
                             ...prev,
                             defaultModel: e.target.value
-                          }))
+                          }));
                         }
-                      />
-                    )}
+                      }}
+                    >
+                      {!mergedModels.some((m) => m.id === selectedProvider.defaultModel) && (
+                        <option value="__custom__">Custom: {selectedProvider.defaultModel}</option>
+                      )}
+                      {mergedModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.displayName}
+                          {m.pricing.inputPer1MUsd > 0
+                            ? ` ($${m.pricing.inputPer1MUsd}/$${m.pricing.outputPer1MUsd})`
+                            : ''}
+                        </option>
+                      ))}
+                    </NativeSelect>
                   </div>
                 </div>
 
-                {selectedProvider.providerId === 'custom_openai' && (
+                {/* Live Model Search (when many models synced) + Universal Custom Model ID input */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
-                    <Label>Custom Model ID Override (Ollama / vLLM / LiteLLM)</Label>
+                    <Label>Custom Model ID Override (Any Frontier / Preview ID)</Label>
                     <Input
                       value={selectedProvider.defaultModel}
-                      placeholder="e.g. qwen2.5:14b or meta-llama/Llama-3.3-70B-Instruct"
+                      placeholder="e.g. gpt-6.3-astra, claude-opus-5-6, gemini-neon"
                       onChange={(e) =>
                         updateProvider(selectedProvider.id, (prev) => ({
                           ...prev,
@@ -468,6 +732,23 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                       }
                     />
                   </div>
+                  <div className="flex flex-col gap-1">
+                    <Label>Filter Live Model Catalog</Label>
+                    <Input
+                      value={modelSearch}
+                      placeholder="Search synced models (astra, claude, gemini, llama...)"
+                      onChange={(e) => setModelSearch(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {liveSyncStatus[selectedProvider.id] && (
+                  <Badge
+                    variant={liveSyncStatus[selectedProvider.id].ok ? 'success' : 'warning'}
+                    className="w-fit max-w-full whitespace-normal py-0.5 text-[10.5px]"
+                  >
+                    {liveSyncStatus[selectedProvider.id].message}
+                  </Badge>
                 )}
 
                 {/* Model Pricing & Capabilities Card */}
@@ -501,6 +782,8 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                       <>
                         <Loader2 className="h-3 w-3 animate-spin" /> Testing…
                       </>
+                    ) : isHeadlessRunner ? (
+                      'Test Headless Runner'
                     ) : (
                       'Test Connection'
                     )}

@@ -2,16 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Box,
   Check,
   CheckCircle2,
-  Cpu,
   Eye,
   EyeOff,
   Fingerprint,
-  Gamepad2,
-  KeyRound,
-  Layers,
   Loader2,
   Lock,
   ShieldCheck,
@@ -19,7 +14,6 @@ import {
 } from 'lucide-react';
 import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/browser';
 import {
-  Badge,
   Button,
   Input,
   Label,
@@ -128,41 +122,6 @@ function validateAccountFields(fields: {
   return null;
 }
 
-const STUDIO_CAPABILITIES = [
-  {
-    title: 'Built-in Google GNM V4',
-    detail: 'Apache 2.0 local CPU · 6 live facial morphs',
-    tag: 'AI MESH',
-    icon: Cpu,
-    accent: 'text-sky-400',
-    iconBg: 'bg-sky-500/12 border-sky-500/25'
-  },
-  {
-    title: 'Bundled 66-Bone Mixamo Rigs',
-    detail: 'Male & Female base meshes · modular gear',
-    tag: 'RIGGING',
-    icon: Layers,
-    accent: 'text-indigo-400',
-    iconBg: 'bg-indigo-500/12 border-indigo-500/25'
-  },
-  {
-    title: 'Super Dario 2.5D & 5-Room 3D Worlds',
-    detail: 'PBR procedural textures · instant QuickPlay',
-    tag: 'WORLDS',
-    icon: Gamepad2,
-    accent: 'text-emerald-400',
-    iconBg: 'bg-emerald-500/12 border-emerald-500/25'
-  },
-  {
-    title: 'Zero-Trust Security & 33-Tool MCP',
-    detail: 'WebAuthn Passkeys · TOTP 2FA · Audit & Alerts',
-    tag: 'SECURITY',
-    icon: ShieldCheck,
-    accent: 'text-cyan-400',
-    iconBg: 'bg-cyan-500/12 border-cyan-500/25'
-  }
-] as const;
-
 export const AuthGate: React.FC<AuthGateProps> = ({ authState, onAuthenticated }) => {
   const webAuthnSupported = useMemo(() => {
     try {
@@ -171,8 +130,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({ authState, onAuthenticated }
       return false;
     }
   }, []);
-
-  const studioTitle = authState.studioTitle?.trim() || 'ModelScaper';
 
   // Active mode in normal auth flow
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
@@ -407,42 +364,36 @@ export const AuthGate: React.FC<AuthGateProps> = ({ authState, onAuthenticated }
   const regPasswordsMismatch = regConfirmPassword.length > 0 && regPassword !== regConfirmPassword;
 
   const headingTitle = authState.setupRequired
-    ? 'Initialize Studio Admin'
+    ? 'Initial setup'
     : mfaChallenge
-      ? 'Two-Factor Verification'
+      ? 'Verification'
       : isRegisterMode
-        ? 'Create your account'
-        : 'Sign in to your studio';
+        ? 'Create account'
+        : 'Sign in';
 
   const headingSubtitle = authState.setupRequired
-    ? 'Create the first administrator account to secure this studio instance.'
+    ? 'Create the administrator account.'
     : mfaChallenge
-      ? `Confirm your identity for ${mfaChallenge.userHint.displayName} (@${mfaChallenge.userHint.username}).`
+      ? `Enter a verification code for ${mfaChallenge.userHint.username}.`
       : isRegisterMode
-        ? 'Enter your details below to join the 3D & 2.5D workspace.'
-        : 'Enter your credentials below or continue with a passkey.';
+        ? 'Enter your details below to register.'
+        : 'Enter your credentials to continue.';
 
   return (
     <div className="grid h-full min-h-svh w-full overflow-y-auto bg-background text-foreground lg:grid-cols-2 lg:overflow-hidden">
-      {/* LEFT COLUMN — Official shadcn/ui login-02 Form Surface */}
+      {/* LEFT COLUMN — Minimal Anonymous shadcn/ui login-02 Form Surface */}
       <div className="flex flex-col gap-4 p-6 md:p-10 lg:overflow-y-auto">
-        {/* Top-left Brand Mark */}
-        <header className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-sky-500 to-indigo-500 text-white shadow-sm ring-1 ring-white/15">
-              <Box className="h-4 w-4" />
-            </div>
-            <span className="text-sm font-semibold tracking-tight text-foreground">{studioTitle}</span>
-            <Badge variant="secondary" className="h-4.5 px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
-              v0.1
-            </Badge>
+        {/* Minimal Top-Left Emblem */}
+        <header className="flex items-center">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md border border-border bg-secondary text-muted-foreground">
+            <Lock className="h-3.5 w-3.5" />
           </div>
         </header>
 
         {/* Centered Borderless Form Container */}
         <main
           className="flex flex-1 items-center justify-center py-6"
-          aria-label={`${studioTitle} Authentication`}
+          aria-label="Authentication"
         >
           <div className="w-full max-w-[340px]">
             <div className="flex flex-col gap-5">
@@ -464,18 +415,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({ authState, onAuthenticated }
                 </div>
               )}
 
-              {/* MODE A: INITIAL STUDIO ADMIN SETUP */}
+              {/* MODE A: INITIAL ADMIN SETUP */}
               {authState.setupRequired ? (
                 <form onSubmit={handleSetupSubmit} className="flex flex-col gap-3.5" noValidate>
-                  <div className="flex items-start gap-2 rounded-md border border-sky-500/25 bg-sky-500/[0.07] px-3 py-2 text-[11px] leading-relaxed text-sky-200/90">
-                    <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-                    <span>
-                      No default passwords exist. Enroll{' '}
-                      <strong className="font-medium text-foreground">Passkeys</strong> and{' '}
-                      <strong className="font-medium text-foreground">TOTP 2FA</strong> right after setup.
-                    </span>
-                  </div>
-
                   <div className="grid gap-1.5">
                     <Label htmlFor="ms-setup-display" className="text-xs font-medium text-foreground/90">
                       Display Name
@@ -485,7 +427,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ authState, onAuthenticated }
                       className="h-9 px-3 text-xs"
                       type="text"
                       autoComplete="name"
-                      placeholder="Studio Admin"
+                      placeholder="Your name"
                       value={setupDisplayName}
                       onChange={(e) => setSetupDisplayName(e.target.value)}
                       disabled={anyBusy}
@@ -616,7 +558,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ authState, onAuthenticated }
 
                   <Button type="submit" variant="default" size="lg" className="mt-1 h-9 w-full text-xs font-semibold" disabled={anyBusy}>
                     {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
-                    {busy ? 'Initializing Studio…' : 'Initialize Studio Admin'}
+                    {busy ? 'Creating…' : 'Create Admin'}
                   </Button>
                 </form>
               ) : mfaChallenge ? (
@@ -988,248 +930,32 @@ export const AuthGate: React.FC<AuthGateProps> = ({ authState, onAuthenticated }
           </div>
         </main>
 
-        {/* Minimal Security Footer */}
-        <footer className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground/80">
-          <KeyRound className="h-3 w-3 shrink-0 text-sky-400/75" />
-          <span>Protected by WebAuthn Passkeys, TOTP 2FA &amp; HttpOnly sessions</span>
-        </footer>
+        {/* Minimal Anonymous Footer */}
+        <footer className="h-4" />
       </div>
 
-      {/* RIGHT COLUMN — Atmospheric Dark 3D Studio Showcase */}
+      {/* RIGHT COLUMN — Minimal Anonymous Dark Geometric Canvas */}
       <aside
-        aria-label="ModelScaper Studio Capabilities"
-        className="relative hidden flex-col justify-between overflow-hidden border-l border-border/70 bg-zinc-950 p-10 lg:flex"
+        aria-hidden="true"
+        className="relative hidden items-center justify-center overflow-hidden border-l border-border/70 bg-zinc-950 p-10 lg:flex"
       >
-        {/* Layered Subtle Cyan / Indigo / Emerald Radial Mesh Lighting */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -left-24 h-[420px] w-[420px] rounded-full bg-sky-500/14 blur-[110px]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/3 -right-24 h-[380px] w-[380px] rounded-full bg-indigo-500/14 blur-[110px]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-28 left-1/4 h-[360px] w-[360px] rounded-full bg-emerald-500/10 blur-[110px]"
-        />
-
-        {/* Crisp Studio Orthographic & Perspective Grid Backdrop */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(63,63,70,0.22)_1px,transparent_1px),linear-gradient(to_bottom,rgba(63,63,70,0.22)_1px,transparent_1px)] bg-[size:36px_36px] [mask-image:radial-gradient(ellipse_80%_70%_at_50%_40%,#000_30%,transparent_100%)]"
-        />
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 800 320"
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] w-full opacity-35"
-        >
-          <defs>
-            <linearGradient id="ms-grid-fade" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#38bdf8" stopOpacity="0" />
-              <stop offset="45%" stopColor="#38bdf8" stopOpacity="0.32" />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity="0.12" />
-            </linearGradient>
-          </defs>
-          {/* Perspective horizon rays */}
-          {[-6, -4.5, -3, -1.8, -0.9, 0, 0.9, 1.8, 3, 4.5, 6].map((offset, idx) => (
-            <line
-              key={`ray-${idx}`}
-              x1={400 + offset * 28}
-              y1="0"
-              x2={400 + offset * 140}
-              y2="320"
-              stroke="url(#ms-grid-fade)"
-              strokeWidth="1"
-            />
-          ))}
-          {/* Perspective horizontal depth lines */}
-          {[28, 64, 108, 162, 226, 298].map((y, idx) => (
-            <line
-              key={`row-${idx}`}
-              x1="0"
-              y1={y}
-              x2="800"
-              y2={y}
-              stroke="url(#ms-grid-fade)"
-              strokeWidth="1"
-              strokeOpacity={0.25 + idx * 0.1}
-            />
-          ))}
+        <div className="pointer-events-none absolute -top-24 -left-24 h-[400px] w-[400px] rounded-full bg-zinc-500/8 blur-[120px]" />
+        <div className="pointer-events-none absolute -bottom-24 -right-24 h-[380px] w-[380px] rounded-full bg-zinc-400/6 blur-[120px]" />
+        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(63,63,70,0.18)_1px,transparent_1px),linear-gradient(to_bottom,rgba(63,63,70,0.18)_1px,transparent_1px)] bg-[size:36px_36px] [mask-image:radial-gradient(ellipse_75%_65%_at_50%_50%,#000_25%,transparent_100%)]" />
+        <svg viewBox="0 0 280 240" className="relative h-48 w-56 opacity-45">
+          <g stroke="#52525b" strokeWidth="1.2" strokeLinejoin="round" fill="none">
+            <polygon points="140,26 218,74 218,166 140,214 62,166 62,74" />
+            <polyline points="140,26 140,98 62,74" />
+            <line x1="140" y1="98" x2="218" y2="74" />
+            <polygon points="140,98 92,158 188,158" />
+            <line x1="62" y1="74" x2="92" y2="158" />
+            <line x1="62" y1="166" x2="92" y2="158" />
+            <line x1="218" y1="74" x2="188" y2="158" />
+            <line x1="218" y1="166" x2="188" y2="158" />
+            <line x1="92" y1="158" x2="140" y2="214" />
+            <line x1="188" y1="158" x2="140" y2="214" />
+          </g>
         </svg>
-
-        {/* Top Studio Telemetry Bar */}
-        <div className="relative z-10 flex items-center justify-between">
-          <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800/90 bg-zinc-900/75 px-3 py-1 text-[11px] font-medium text-zinc-300 backdrop-blur-md">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
-            <span>Local-First 3D &amp; 2.5D Creative Engine</span>
-          </div>
-          <div className="flex items-center gap-2 font-mono text-[10.5px] text-zinc-500">
-            <span>THREE.JS</span>
-            <span className="text-zinc-700">/</span>
-            <span>WEBAUTHN</span>
-            <span className="text-zinc-700">/</span>
-            <span>MCP</span>
-          </div>
-        </div>
-
-        {/* Centerpiece: Stylized 3D Wireframe Icosahedron Geometric Emblem */}
-        <div className="relative z-10 my-auto flex flex-col items-center justify-center py-6 text-center">
-          <div className="relative flex items-center justify-center">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute h-48 w-48 rounded-full bg-gradient-to-tr from-sky-500/20 via-indigo-500/15 to-emerald-400/15 blur-2xl"
-            />
-            <svg
-              viewBox="0 0 280 240"
-              className="relative h-52 w-60 drop-shadow-[0_12px_36px_rgba(56,189,248,0.18)]"
-              role="img"
-              aria-label="3D wireframe icosahedron viewport emblem"
-            >
-              <defs>
-                <linearGradient id="ms-ico-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#38bdf8" />
-                  <stop offset="52%" stopColor="#818cf8" />
-                  <stop offset="100%" stopColor="#34d399" />
-                </linearGradient>
-                <linearGradient id="ms-ico-face-a" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.18" />
-                  <stop offset="100%" stopColor="#6366f1" stopOpacity="0.04" />
-                </linearGradient>
-                <linearGradient id="ms-ico-face-b" x1="0%" y1="100%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#34d399" stopOpacity="0.14" />
-                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.03" />
-                </linearGradient>
-              </defs>
-
-              {/* Outer gimbal / orbit rings */}
-              <ellipse
-                cx="140"
-                cy="120"
-                rx="108"
-                ry="34"
-                transform="rotate(-14 140 120)"
-                fill="none"
-                stroke="#38bdf8"
-                strokeOpacity="0.2"
-                strokeWidth="1"
-                strokeDasharray="3 5"
-              />
-              <ellipse
-                cx="140"
-                cy="120"
-                rx="96"
-                ry="30"
-                transform="rotate(20 140 120)"
-                fill="none"
-                stroke="#818cf8"
-                strokeOpacity="0.18"
-                strokeWidth="1"
-              />
-
-              {/* Back wireframe edges (dashed) */}
-              <g stroke="#52525b" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="3 3" fill="none">
-                <line x1="140" y1="26" x2="140" y2="214" />
-                <line x1="62" y1="74" x2="218" y2="166" />
-                <line x1="218" y1="74" x2="62" y2="166" />
-                <line x1="102" y1="146" x2="178" y2="146" />
-              </g>
-
-              {/* Translucent geometric facets */}
-              <polygon points="140,26 62,74 140,98" fill="url(#ms-ico-face-a)" />
-              <polygon points="140,26 218,74 140,98" fill="url(#ms-ico-face-b)" />
-              <polygon points="62,74 140,98 92,158" fill="url(#ms-ico-face-b)" />
-              <polygon points="218,74 140,98 188,158" fill="url(#ms-ico-face-a)" />
-              <polygon points="140,98 92,158 188,158" fill="url(#ms-ico-face-a)" />
-              <polygon points="92,158 188,158 140,214" fill="url(#ms-ico-face-b)" />
-
-              {/* Outer silhouette & front icosahedron wireframe */}
-              <g stroke="url(#ms-ico-stroke)" strokeWidth="1.4" strokeLinejoin="round" fill="none">
-                {/* Outer hexagon */}
-                <polygon points="140,26 218,74 218,166 140,214 62,166 62,74" />
-                {/* Inner triangles */}
-                <polyline points="140,26 140,98 62,74" />
-                <line x1="140" y1="98" x2="218" y2="74" />
-                <polygon points="140,98 92,158 188,158" />
-                <line x1="62" y1="74" x2="92" y2="158" />
-                <line x1="62" y1="166" x2="92" y2="158" />
-                <line x1="218" y1="74" x2="188" y2="158" />
-                <line x1="218" y1="166" x2="188" y2="158" />
-                <line x1="92" y1="158" x2="140" y2="214" />
-                <line x1="188" y1="158" x2="140" y2="214" />
-              </g>
-
-              {/* Glowing vertex nodes */}
-              {[
-                [140, 26, '#38bdf8'],
-                [218, 74, '#818cf8'],
-                [218, 166, '#34d399'],
-                [140, 214, '#34d399'],
-                [62, 166, '#818cf8'],
-                [62, 74, '#38bdf8'],
-                [140, 98, '#e0f2fe'],
-                [92, 158, '#a5b4fc'],
-                [188, 158, '#6ee7b7']
-              ].map(([cx, cy, color], idx) => (
-                <g key={`v-${idx}`}>
-                  <circle cx={cx as number} cy={cy as number} r="5" fill={color as string} fillOpacity="0.18" />
-                  <circle cx={cx as number} cy={cy as number} r="2.2" fill={color as string} />
-                </g>
-              ))}
-
-              {/* Minimal viewport axis triad (bottom-right) */}
-              <g transform="translate(236, 198)" fontFamily="monospace" fontSize="8">
-                <line x1="0" y1="0" x2="16" y2="0" stroke="#f43f5e" strokeWidth="1.2" />
-                <line x1="0" y1="0" x2="0" y2="-16" stroke="#34d399" strokeWidth="1.2" />
-                <line x1="0" y1="0" x2="-10" y2="10" stroke="#38bdf8" strokeWidth="1.2" />
-                <text x="19" y="3" fill="#fda4af">X</text>
-                <text x="-2" y="-19" fill="#6ee7b7">Y</text>
-                <text x="-18" y="16" fill="#7dd3fc">Z</text>
-              </g>
-            </svg>
-          </div>
-
-          <h2 className="mt-2 text-lg font-semibold tracking-tight text-zinc-100">
-            Sculpt, Rig &amp; Play in Real Time
-          </h2>
-          <p className="mt-1 max-w-sm text-xs leading-relaxed text-zinc-400">
-            Procedural 3D characters, local CPU neural mesh synthesis, and instant 2.5D/3D worlds — all in a compact browser studio.
-          </p>
-        </div>
-
-        {/* Bottom Glassmorphic Live Capability Telemetry Cards */}
-        <div className="relative z-10 grid grid-cols-2 gap-3">
-          {STUDIO_CAPABILITIES.map((cap) => {
-            const Icon = cap.icon;
-            return (
-              <div
-                key={cap.title}
-                className="group flex flex-col gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/55 p-3.5 backdrop-blur-md transition-colors hover:border-zinc-700/90 hover:bg-zinc-900/75"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div
-                    className={cn(
-                      'flex h-7 w-7 items-center justify-center rounded-md border',
-                      cap.iconBg
-                    )}
-                  >
-                    <Icon className={cn('h-3.5 w-3.5', cap.accent)} />
-                  </div>
-                  <span className="font-mono text-[9.5px] font-medium tracking-wider text-zinc-500">
-                    {cap.tag}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  <h3 className="text-[12px] font-semibold leading-snug tracking-tight text-zinc-100">
-                    {cap.title}
-                  </h3>
-                  <p className="text-[11px] leading-snug text-zinc-400">{cap.detail}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
       </aside>
     </div>
   );

@@ -160,7 +160,23 @@ function readLlmsGuideText(): string {
 
 function hydrateProvidersFromEnv(): LlmProviderKeyConfig[] {
   const defaults = createDefaultLlmProviderConfigs();
-  const envMap: Record<LlmProviderId, { key?: string; baseUrl?: string; model?: string }> = {
+  const envMap: Record<LlmProviderId, { key?: string; baseUrl?: string; model?: string; cliBinary?: string }> = {
+    claude_code_cli: {
+      key: process.env.ANTHROPIC_API_KEY,
+      model: process.env.CLAUDE_CODE_MODEL,
+      cliBinary: process.env.CLAUDE_CLI_BIN || 'claude'
+    },
+    github_copilot: {
+      key: process.env.COPILOT_GITHUB_TOKEN || process.env.GITHUB_COPILOT_TOKEN || process.env.GITHUB_TOKEN,
+      baseUrl: process.env.GITHUB_MODELS_BASE_URL,
+      model: process.env.COPILOT_MODEL || process.env.GITHUB_MODELS_MODEL,
+      cliBinary: process.env.COPILOT_CLI_BIN || 'copilot'
+    },
+    antigravity_cli: {
+      key: process.env.GEMINI_API_KEY,
+      model: process.env.AGY_MODEL,
+      cliBinary: process.env.AGY_CLI_BIN || 'agy'
+    },
     anthropic: {
       key: process.env.ANTHROPIC_API_KEY,
       baseUrl: process.env.ANTHROPIC_BASE_URL,
@@ -170,11 +186,6 @@ function hydrateProvidersFromEnv(): LlmProviderKeyConfig[] {
       key: process.env.OPENAI_API_KEY,
       baseUrl: process.env.OPENAI_BASE_URL,
       model: process.env.OPENAI_MODEL
-    },
-    github_copilot: {
-      key: process.env.GITHUB_COPILOT_TOKEN || process.env.GITHUB_TOKEN,
-      baseUrl: process.env.GITHUB_MODELS_BASE_URL,
-      model: process.env.GITHUB_MODELS_MODEL
     },
     openrouter: {
       key: process.env.OPENROUTER_API_KEY,
@@ -197,6 +208,7 @@ function hydrateProvidersFromEnv(): LlmProviderKeyConfig[] {
       apiKey: env.key?.trim() || cfg.apiKey,
       baseUrl: env.baseUrl?.trim() || cfg.baseUrl,
       defaultModel: env.model?.trim() || cfg.defaultModel,
+      cliBinary: env.cliBinary || cfg.cliBinary,
       enabled: hasKey || hasCustomBase
     };
   });
@@ -223,7 +235,7 @@ function buildToolSchemas(): McpToolSchema[] {
   const specific: Partial<Record<McpToolName, Omit<McpToolSchema, 'name'>>> = {
     run_critique_workflow: {
       description:
-        'Execute a 1–4 round multi-agent Generate -> Critique -> Refine improvement loop using independent secondary-opinion critic personas (Topology & QA, Art Direction, Game Rigging). Works with live LLM API keys or deterministic offline QA fallback.',
+        'Execute a 1–4 round multi-agent Generate -> Critique -> Refine improvement loop using independent secondary-opinion critic personas (Topology & QA, Art Direction, Game Rigging). Works with live LLM API keys, headless CLIs (claude, copilot, agy), Copilot SDK, or deterministic offline QA fallback.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -238,7 +250,18 @@ function buildToolSchemas(): McpToolSchema[] {
           generator: {
             type: 'object',
             properties: {
-              providerId: { type: 'string', enum: ['anthropic', 'openai', 'github_copilot', 'openrouter', 'custom_openai'] },
+              providerId: {
+                type: 'string',
+                enum: [
+                  'claude_code_cli',
+                  'github_copilot',
+                  'antigravity_cli',
+                  'anthropic',
+                  'openai',
+                  'openrouter',
+                  'custom_openai'
+                ]
+              },
               model: { type: 'string' }
             }
           },
@@ -633,7 +656,7 @@ export class ModelScaperMcpServer {
         return ok(this.direction);
 
       case 'estimate_cost': {
-        const model = String(args.model ?? 'claude-sonnet-4-20250514');
+        const model = String(args.model ?? 'claude-sonnet-5-6');
         const providerId = typeof args.providerId === 'string' ? (args.providerId as LlmProviderId) : undefined;
         const usage = {
           tokensIn: Number(args.tokensIn ?? 2000),

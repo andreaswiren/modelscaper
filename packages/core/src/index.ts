@@ -2,6 +2,7 @@ export * from './jointLimits';
 export * from './styles';
 export * from './proceduralTextures';
 export * from './gear';
+export * from './mesh2motionRetarget';
 export * from './externalGlb';
 export * from './humanoid';
 export * from './quadruped';

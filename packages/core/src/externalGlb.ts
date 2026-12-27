@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { AssetSpec } from '@modelscaper/schema';
 import { attachFullGearLoadout, type GearAnchorSet } from './gear';
+import {
+  captureTargetRigRestSnapshot,
+  loadAndRetargetMesh2MotionClip,
+  MESH2MOTION_CORE_PRELOAD_CLIPS,
+  resolveMesh2MotionClipMeta,
+  type Mesh2MotionClipMeta,
+  type TargetRigRestSnapshot
+} from './mesh2motionRetarget';
 
 export interface ExternalGlbCharacterHandle {
   url: string;
@@ -13,7 +22,11 @@ export interface ExternalGlbCharacterHandle {
   morphTargetNames: string[];
   isHeadOnly: boolean;
   anchors: GearAnchorSet;
+  rigSnapshot: TargetRigRestSnapshot | null;
   syncAnchorsToBones: () => void;
+  setActiveClip: (clipId: string, fadeDuration?: number) => void;
+  updateAnimation: (dt: number, clipId: string, timeSec: number, speed: number, playing: boolean) => void;
+  sampleClipAtTime: (clipId: string, timeSec: number) => void;
   applyProceduralMixamoPose: (clipId: string, timeSec: number) => void;
   applyFacialExpression: (expression: string, blinkAmount: number, jawOpen: number) => void;
   rebuildGear: (spec: AssetSpec) => void;
@@ -22,8 +35,8 @@ export interface ExternalGlbCharacterHandle {
 
 const BONE_PATTERNS: Record<keyof GearAnchorSet, RegExp[]> = {
   head: [/mixamorig:?head$/i, /^head$/i],
-  chest: [/mixamorig:?spine2$/i, /upper.?chest/i, /chest/i, /spine1/i],
-  back: [/mixamorig:?spine2$/i, /upper.?chest/i, /chest/i],
+  chest: [/mixamorig:?spine2$/i, /upper.?chest/i, /chest/i, /spine1/i, /spine_03/i],
+  back: [/mixamorig:?spine2$/i, /upper.?chest/i, /chest/i, /spine_03/i],
   hips: [/mixamorig:?hips$/i, /^hips$/i, /pelvis/i],
   shoulderL: [/mixamorig:?leftarm$/i, /upperarm.?l/i, /left.?arm/i],
   shoulderR: [/mixamorig:?rightarm$/i, /upperarm.?r/i, /right.?arm/i],
@@ -73,8 +86,9 @@ function rotateBoneCharAxis(
 
 /**
  * Loads a Tripo3D or user-imported GLB model, normalizes it to Y-up / +Z forward / metre scale,
- * discovers Mixamo/Tripo/Unity/UE skeleton bones, auto-aligns facing to +Z forward, relaxes T/A-pose
- * using character-space quaternion deltas, and syncs clean 1.0-metre-space gear sockets on every frame.
+ * discovers Mixamo/Tripo/Unity/UE skeleton bones, auto-aligns facing to +Z forward, captures an exact
+ * rest-pose snapshot, preloads & retargets CC0 Mesh2Motion animations via world-space quaternion retargeting
+ * with smooth crossfading, and syncs clean 1.0-metre-space gear sockets on every frame.
  */
 export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promise<ExternalGlbCharacterHandle> {
   let arrayBuffer = glbBufferCache.get(url);
@@ -91,8 +105,10 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     glbBufferCache.set(url, arrayBuffer);
   }
 
+  await Promise.resolve(MeshoptDecoder.ready);
   const copyBuf = arrayBuffer.slice(0);
   const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
   const gltf = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
     loader.parse(copyBuf, '', resolve, reject);
   });
@@ -105,6 +121,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const morphNameSet = new Set<string>();
   const bones: Record<string, THREE.Object3D> = {};
   const restQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+  const restPositions = new Map<THREE.Object3D, THREE.Vector3>();
   const foundBones: THREE.Object3D[] = [];
 
   modelRoot.traverse((node) => {
@@ -121,24 +138,25 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     if (node instanceof THREE.Bone || /mixamorig|bone|spine|head|hand|foot|arm|leg/i.test(node.name)) {
       bones[node.name] = node;
       restQuats.set(node, node.quaternion.clone());
+      restPositions.set(node, node.position.clone());
       foundBones.push(node);
     }
   });
 
   const findBone = (pat: RegExp) => foundBones.find((b) => pat.test(b.name));
   const mBones = {
-    hips: findBone(/mixamorig:?hips$/i),
-    spine: findBone(/mixamorig:?spine$/i),
-    spine2: findBone(/mixamorig:?spine2$/i),
-    head: findBone(/mixamorig:?head$/i),
-    armL: findBone(/mixamorig:?leftarm$/i),
-    armR: findBone(/mixamorig:?rightarm$/i),
-    foreArmL: findBone(/mixamorig:?leftforearm$/i),
-    foreArmR: findBone(/mixamorig:?rightforearm$/i),
-    upLegL: findBone(/mixamorig:?leftupleg$/i),
-    upLegR: findBone(/mixamorig:?rightupleg$/i),
-    legL: findBone(/mixamorig:?leftleg$/i),
-    legR: findBone(/mixamorig:?rightleg$/i)
+    hips: findBone(/mixamorig:?hips$|^hips$|^pelvis$/i),
+    spine: findBone(/mixamorig:?spine$|^spine$|spine_01/i),
+    spine2: findBone(/mixamorig:?spine2$|spine_03|upper.?chest/i),
+    head: findBone(/mixamorig:?head$|^head$/i),
+    armL: findBone(/mixamorig:?leftarm$|upperarm_l/i),
+    armR: findBone(/mixamorig:?rightarm$|upperarm_r/i),
+    foreArmL: findBone(/mixamorig:?leftforearm$|lowerarm_l/i),
+    foreArmR: findBone(/mixamorig:?rightforearm$|lowerarm_r/i),
+    upLegL: findBone(/mixamorig:?leftupleg$|thigh_l/i),
+    upLegR: findBone(/mixamorig:?rightupleg$|thigh_r/i),
+    legL: findBone(/mixamorig:?leftleg$|calf_l/i),
+    legR: findBone(/mixamorig:?rightleg$|calf_r/i)
   };
 
   // Auto-align character forward axis to +Z (LeftArm at +X, RightArm at -X)
@@ -181,8 +199,13 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   root.add(modelRoot);
   root.updateMatrixWorld(true);
 
-  // Measure each GLB's actual bind-pose arm angle from straight down (-Y) so T-pose & A-pose
-  // models both relax smoothly to a natural ~16 deg resting angle without ever clipping into hips!
+  // CRITICAL: Capture pristine bind-pose rest snapshot BEFORE any procedural pose or animation runs!
+  const isHumanoidRig = !isHeadOnly && foundBones.length >= 10 && Boolean(mBones.hips);
+  const rigSnapshot: TargetRigRestSnapshot | null = isHumanoidRig
+    ? captureTargetRigRestSnapshot(root, foundBones, url)
+    : null;
+
+  // Measure each GLB's actual bind-pose arm angle from straight down (-Y) for offline procedural fallback
   const measureArmDropDelta = (arm?: THREE.Object3D, foreArm?: THREE.Object3D, fallback = 0.72): number => {
     if (!arm || !foreArm) return fallback;
     const pArm = new THREE.Vector3();
@@ -200,15 +223,19 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const restArmDropL = measureArmDropDelta(mBones.armL, mBones.foreArmL, 0.75);
   const restArmDropR = measureArmDropDelta(mBones.armR, mBones.foreArmR, 0.75);
 
-  const applyProceduralMixamoPose = (clipId: string, timeSec: number) => {
-    if (!mBones.armL && !mBones.armR) return;
-    // Restore exact bind quaternions first
-    for (const b of Object.values(mBones)) {
-      if (!b) continue;
+  const restoreRestPose = () => {
+    for (const b of foundBones) {
       const q = restQuats.get(b);
       if (q) b.quaternion.copy(q);
+      const p = restPositions.get(b);
+      if (p) b.position.copy(p);
     }
     root.updateMatrixWorld(true);
+  };
+
+  const applyProceduralMixamoPose = (clipId: string, timeSec: number) => {
+    if (!mBones.armL && !mBones.armR) return;
+    restoreRestPose();
 
     const breath = Math.sin(timeSec * 2.2) * 0.022;
 
@@ -260,22 +287,210 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         rotateBoneCharAxis(mBones.armR, root, _axisY, sw * 0.55);
       }
       if (mBones.spine2) rotateBoneCharAxis(mBones.spine2, root, _axisY, -sw * 0.35);
-    } else if (clipId === 'roll') {
+    } else if (clipId === 'roll' || clipId === 'land_roll') {
       if (mBones.hips) rotateBoneCharAxis(mBones.hips, root, _axisX, (timeSec * 5) % (Math.PI * 2));
     }
     root.updateMatrixWorld(true);
   };
 
+  // Apply relaxed initial pose immediately while Mesh2Motion clips finish their ~40ms async fetch
   applyProceduralMixamoPose(spec.activeClipId || 'idle', 0);
 
+  // ---------------------------------------------------------------------------
+  // Retargeted CC0 Mesh2Motion AnimationMixer & smooth crossfading controller
+  // (NEVER plays Tripo3D's useless embedded dummy T-pose clip!)
+  // ---------------------------------------------------------------------------
+  const mixer: THREE.AnimationMixer | null = isHumanoidRig ? new THREE.AnimationMixer(modelRoot) : null;
+  const retargetedClips: THREE.AnimationClip[] = [];
+  const loadedActionsByFile = new Map<string, { action: THREE.AnimationAction; clip: THREE.AnimationClip; meta: Mesh2MotionClipMeta }>();
+  const pendingByFile = new Map<string, Promise<void>>();
+
+  let requestedClipId = spec.activeClipId || 'idle';
+  let requestedFile = resolveMesh2MotionClipMeta(requestedClipId).file;
+  let activeFile: string | null = null;
+  let activeAction: THREE.AnimationAction | null = null;
+  let activeMeta: Mesh2MotionClipMeta | null = null;
+  let activeClip: THREE.AnimationClip | null = null;
+  let pendingFadeDuration = 0.16;
+
+  const activateLoadedFile = (file: string, fadeDuration: number) => {
+    const entry = loadedActionsByFile.get(file);
+    if (!entry || !mixer) return;
+    if (activeFile === file && activeAction === entry.action) return;
+
+    const next = entry.action;
+    next.enabled = true;
+    next.setLoop(entry.meta.loop ? THREE.LoopRepeat : THREE.LoopOnce, entry.meta.loop ? Infinity : 1);
+    next.clampWhenFinished = !entry.meta.loop;
+    next.setEffectiveWeight(1);
+    next.setEffectiveTimeScale(entry.meta.speed);
+
+    if (activeAction && activeAction !== next) {
+      next.reset().play();
+      activeAction.crossFadeTo(next, Math.max(0.04, fadeDuration), false);
+    } else {
+      // Transitioning from procedural fallback into first retargeted clip: reset bones cleanly first!
+      restoreRestPose();
+      next.reset().play();
+    }
+
+    activeFile = file;
+    activeAction = next;
+    activeMeta = entry.meta;
+    activeClip = entry.clip;
+  };
+
+  const ensureClipLoaded = (clipId: string): Promise<void> => {
+    if (!rigSnapshot || !mixer) return Promise.resolve();
+    const meta = resolveMesh2MotionClipMeta(clipId);
+    if (loadedActionsByFile.has(meta.file)) return Promise.resolve();
+
+    let inflight = pendingByFile.get(meta.file);
+    if (!inflight) {
+      inflight = loadAndRetargetMesh2MotionClip(clipId, rigSnapshot)
+        .then((loaded) => {
+          if (!loaded || !mixer) return;
+          const action = mixer.clipAction(loaded.clip);
+          loadedActionsByFile.set(meta.file, { action, clip: loaded.clip, meta: loaded.meta });
+          retargetedClips.push(loaded.clip);
+          // If this is the currently requested clip, immediately crossfade into it!
+          if (requestedFile === meta.file) {
+            activateLoadedFile(meta.file, pendingFadeDuration);
+          }
+        })
+        .catch(() => {
+          // Offline / SSR fallback handled gracefully via procedural pose
+        })
+        .finally(() => {
+          pendingByFile.delete(meta.file);
+        });
+      pendingByFile.set(meta.file, inflight);
+    }
+    return inflight;
+  };
+
+  const setActiveClip = (clipId: string, fadeDuration = 0.16) => {
+    const nextId = clipId || 'idle';
+    const meta = resolveMesh2MotionClipMeta(nextId);
+    requestedClipId = nextId;
+    requestedFile = meta.file;
+    pendingFadeDuration = fadeDuration;
+
+    if (loadedActionsByFile.has(meta.file)) {
+      activateLoadedFile(meta.file, fadeDuration);
+    } else {
+      void ensureClipLoaded(nextId);
+    }
+  };
+
+  const updateAnimation = (dt: number, clipId: string, timeSec: number, speed: number, playing: boolean) => {
+    const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
+    const targetId = clipId || 'idle';
+    const targetMeta = resolveMesh2MotionClipMeta(targetId);
+
+    if (targetMeta.file !== requestedFile || targetId !== requestedClipId) {
+      setActiveClip(targetId, 0.16);
+    }
+
+    if (mixer && activeAction && activeMeta && activeClip) {
+      const rate = activeMeta.speed * safeSpeed;
+      activeAction.setEffectiveTimeScale(rate);
+      if (playing) {
+        mixer.update(Math.min(0.08, Math.max(0, dt)));
+      } else {
+        // Exact scrubbing / paused evaluation
+        const dur = Math.max(0.01, activeClip.duration);
+        const scaledT = Math.max(0, timeSec * rate);
+        activeAction.time = activeMeta.loop ? scaledT % dur : Math.min(dur, scaledT);
+        mixer.update(0);
+      }
+      root.updateMatrixWorld(true);
+    } else {
+      // Fallback only during the brief initial fetch (<150ms) or when offline/non-humanoid
+      applyProceduralMixamoPose(targetId, timeSec * safeSpeed);
+    }
+  };
+
+  const sampleClipAtTime = (clipId: string, timeSec: number) => {
+    const targetId = clipId || 'idle';
+    const meta = resolveMesh2MotionClipMeta(targetId);
+    const entry = loadedActionsByFile.get(meta.file);
+    if (mixer && entry) {
+      activateLoadedFile(meta.file, 0);
+      const dur = Math.max(0.01, entry.clip.duration);
+      const scaledT = Math.max(0, timeSec * entry.meta.speed);
+      entry.action.time = entry.meta.loop ? scaledT % dur : Math.min(dur, scaledT);
+      mixer.update(0);
+      root.updateMatrixWorld(true);
+    } else {
+      applyProceduralMixamoPose(targetId, timeSec);
+    }
+  };
+
+  // Preload active clip immediately + core locomotion/parkour/combat clips asynchronously
+  if (isHumanoidRig && typeof fetch === 'function') {
+    const initialClip = spec.activeClipId || 'idle';
+    setActiveClip(initialClip, 0.12);
+    void ensureClipLoaded(initialClip).then(() => {
+      for (const cid of MESH2MOTION_CORE_PRELOAD_CLIPS) {
+        void ensureClipLoaded(cid);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Gear anchor measurement & frame-synchronized bone tracking
+  // ---------------------------------------------------------------------------
   const h = targetH;
   const s = h / 1.75;
-  const boneBindings: { anchor: THREE.Group; bone: THREE.Object3D; offset: THREE.Vector3 }[] = [];
+  const groundedAnkleY = 0.062 * s;
+
+  // Measure grounded bind-pose ankle heights before animation clips run so boots never float or sink below Y=0
+  const measureBindAnkleOffsetY = (patterns: RegExp[]): number => {
+    let footBone: THREE.Object3D | undefined;
+    for (const pat of patterns) {
+      footBone = foundBones.find((b) => pat.test(b.name));
+      if (footBone) break;
+    }
+    if (!footBone) return 0;
+    const savedQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+    for (const b of Object.values(mBones)) {
+      if (!b) continue;
+      savedQuats.set(b, b.quaternion.clone());
+      const rest = restQuats.get(b);
+      if (rest) b.quaternion.copy(rest);
+    }
+    root.updateMatrixWorld(true);
+    const wp = new THREE.Vector3();
+    footBone.getWorldPosition(wp);
+    const localY = root.worldToLocal(wp).y;
+    for (const [b, q] of savedQuats) {
+      b.quaternion.copy(q);
+    }
+    root.updateMatrixWorld(true);
+    return THREE.MathUtils.clamp(groundedAnkleY - localY, -0.095 * s, 0.04 * s);
+  };
+
+  const ankleOffsetYL = measureBindAnkleOffsetY(BONE_PATTERNS.ankleL);
+  const ankleOffsetYR = measureBindAnkleOffsetY(BONE_PATTERNS.ankleR);
+  const toeBoneL = findBone(/mixamorig:?lefttoebase$|left.?toe|ball_l/i);
+  const toeBoneR = findBone(/mixamorig:?righttoebase$|right.?toe|ball_r/i);
+
+  interface BoneBinding {
+    anchor: THREE.Group;
+    bone: THREE.Object3D;
+    offset: THREE.Vector3;
+    minY?: number;
+    alignUpToBone?: THREE.Object3D;
+    alignForwardToBone?: THREE.Object3D;
+  }
+  const boneBindings: BoneBinding[] = [];
 
   const makeSlotAnchor = (
     slot: keyof GearAnchorSet,
     fallbackPos: [number, number, number],
-    worldOffset: [number, number, number] = [0, 0, 0]
+    worldOffset: [number, number, number] = [0, 0, 0],
+    extra: { minY?: number; alignUpToBone?: THREE.Object3D; alignForwardToBone?: THREE.Object3D } = {}
   ): THREE.Group => {
     const anchor = new THREE.Group();
     anchor.name = `gear_anchor_${slot}`;
@@ -294,10 +509,17 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       const localInRoot = root.worldToLocal(worldPos.clone());
       anchor.position.set(
         localInRoot.x + worldOffset[0],
-        localInRoot.y + worldOffset[1],
+        extra.minY !== undefined ? Math.max(extra.minY, localInRoot.y + worldOffset[1]) : localInRoot.y + worldOffset[1],
         localInRoot.z + worldOffset[2]
       );
-      boneBindings.push({ anchor, bone: matchedBone, offset: new THREE.Vector3(...worldOffset) });
+      boneBindings.push({
+        anchor,
+        bone: matchedBone,
+        offset: new THREE.Vector3(...worldOffset),
+        minY: extra.minY,
+        alignUpToBone: extra.alignUpToBone,
+        alignForwardToBone: extra.alignForwardToBone
+      });
     } else {
       anchor.position.set(...fallbackPos);
     }
@@ -311,23 +533,61 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     hips: makeSlotAnchor('hips', [0, h * 0.52, 0], [0, 0.01 * s, 0]),
     shoulderL: makeSlotAnchor('shoulderL', [0.2 * s, h * 0.81, 0], [0.02 * s, 0.03 * s, 0]),
     shoulderR: makeSlotAnchor('shoulderR', [-0.2 * s, h * 0.81, 0], [-0.02 * s, 0.03 * s, 0]),
-    wristL: makeSlotAnchor('wristL', [0.24 * s, h * 0.52, 0.04 * s], [0, 0.01 * s, 0]),
-    wristR: makeSlotAnchor('wristR', [-0.24 * s, h * 0.52, 0.04 * s], [0, 0.01 * s, 0]),
+    wristL: makeSlotAnchor('wristL', [0.24 * s, h * 0.52, 0.04 * s], [0, 0, 0], { alignUpToBone: mBones.foreArmL }),
+    wristR: makeSlotAnchor('wristR', [-0.24 * s, h * 0.52, 0.04 * s], [0, 0, 0], { alignUpToBone: mBones.foreArmR }),
     handL: makeSlotAnchor('handL', [0.25 * s, h * 0.49, 0.06 * s], [0.01 * s, -0.02 * s, 0.04 * s]),
     handR: makeSlotAnchor('handR', [-0.25 * s, h * 0.49, 0.06 * s], [-0.01 * s, -0.02 * s, 0.04 * s]),
     kneeL: makeSlotAnchor('kneeL', [0.1 * s, h * 0.28, 0], [0, 0, 0]),
     kneeR: makeSlotAnchor('kneeR', [-0.1 * s, h * 0.28, 0], [0, 0, 0]),
-    ankleL: makeSlotAnchor('ankleL', [0.1 * s, 0.06 * s, 0.05 * s], [0, -0.01 * s, 0.035 * s]),
-    ankleR: makeSlotAnchor('ankleR', [-0.1 * s, 0.06 * s, 0.05 * s], [0, -0.01 * s, 0.035 * s])
+    ankleL: makeSlotAnchor('ankleL', [0.1 * s, groundedAnkleY, 0], [0, ankleOffsetYL, 0], {
+      minY: groundedAnkleY,
+      alignForwardToBone: toeBoneL
+    }),
+    ankleR: makeSlotAnchor('ankleR', [-0.1 * s, groundedAnkleY, 0], [0, ankleOffsetYR, 0], {
+      minY: groundedAnkleY,
+      alignForwardToBone: toeBoneR
+    })
   };
 
   const tmpVec = new THREE.Vector3();
+  const tmpTarget = new THREE.Vector3();
+  const tmpUp = new THREE.Vector3();
+  const tmpX = new THREE.Vector3();
+  const tmpZ = new THREE.Vector3();
+  const tmpBasis = new THREE.Matrix4();
+
   const syncAnchorsToBones = () => {
     root.updateMatrixWorld(true);
     for (const binding of boneBindings) {
       binding.bone.getWorldPosition(tmpVec);
       root.worldToLocal(tmpVec);
       binding.anchor.position.copy(tmpVec).add(binding.offset);
+      if (binding.minY !== undefined && binding.anchor.position.y < binding.minY) {
+        binding.anchor.position.y = binding.minY;
+      }
+
+      if (binding.alignUpToBone) {
+        binding.alignUpToBone.getWorldPosition(tmpTarget);
+        root.worldToLocal(tmpTarget);
+        tmpUp.subVectors(tmpTarget, tmpVec);
+        if (tmpUp.lengthSq() > 1e-6) {
+          tmpUp.normalize();
+          const ref = Math.abs(tmpUp.z) > 0.94 ? _axisX : _axisZ;
+          tmpX.crossVectors(tmpUp, ref).normalize();
+          tmpZ.crossVectors(tmpX, tmpUp).normalize();
+          tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
+          binding.anchor.quaternion.setFromRotationMatrix(tmpBasis);
+        }
+      } else if (binding.alignForwardToBone) {
+        binding.alignForwardToBone.getWorldPosition(tmpTarget);
+        root.worldToLocal(tmpTarget);
+        const dx = tmpTarget.x - tmpVec.x;
+        const dz = tmpTarget.z - tmpVec.z;
+        if (dx * dx + dz * dz > 1e-5) {
+          const yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.35, 0.35);
+          binding.anchor.rotation.set(0, yaw, 0);
+        }
+      }
     }
   };
 
@@ -419,23 +679,21 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
   };
 
-  let mixer: THREE.AnimationMixer | null = null;
-  if (gltf.animations && gltf.animations.length > 0) {
-    mixer = new THREE.AnimationMixer(modelRoot);
-    mixer.clipAction(gltf.animations[0]).play();
-  }
-
   return {
     url,
     root,
     modelRoot,
     mixer,
-    clips: gltf.animations ?? [],
+    clips: retargetedClips,
     bones,
     morphTargetNames: Array.from(morphNameSet),
     isHeadOnly,
     anchors,
+    rigSnapshot,
     syncAnchorsToBones,
+    setActiveClip,
+    updateAnimation,
+    sampleClipAtTime,
     applyProceduralMixamoPose,
     applyFacialExpression,
     rebuildGear,

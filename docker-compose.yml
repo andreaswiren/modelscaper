@@ -24,13 +24,23 @@ services:
       GNM_SCRIPT: /app/workers/gnm/gnm_service.py
       GNM_CACHE_DIR: /opt/gnm/cache
       MCP_UPSTREAM_URL: http://mcp:3001
+      SCULTA_UPSTREAM_URL: http://sculta:3002
       TRIPO3D_API_KEY: ${TRIPO3D_API_KEY:-}
       TRIPO3D_BASE_URL: ${TRIPO3D_BASE_URL:-https://openapi.tripo3d.ai/v3}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      COPILOT_GITHUB_TOKEN: ${COPILOT_GITHUB_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CLAUDE_CONFIG_DIR: /data/cli/claude
+      COPILOT_HOME: /data/cli/copilot
+      COPILOT_AUTO_UPDATE: "false"
     volumes:
       - modelscaper_data:/data
       - modelscaper_generated:/data/generated
     depends_on:
       mcp:
+        condition: service_started
+      sculta:
         condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -38,6 +48,21 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  sculta:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: sculta
+    restart: unless-stopped
+    expose:
+      - "3002"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3002/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
   mcp:
     build:

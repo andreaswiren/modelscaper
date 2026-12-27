@@ -62,6 +62,7 @@ import {
   type BudgetPolicy,
   type ProviderInstanceConfig
 } from '@modelscaper/providers';
+import * as ModelScaperCore from '@modelscaper/core';
 import {
   GEAR_LOADOUT_PRESETS,
   HAND_POSE_PRESETS,
@@ -88,6 +89,7 @@ import {
   createDefaultLlmProviderConfigs,
   DEFAULT_THRESHOLD_POLICY,
   globalTokenLedger,
+  migrateLegacyLlmProviderConfigs,
   type LlmProviderKeyConfig,
   type StudioToolContext,
   type ThresholdPolicy
@@ -108,6 +110,7 @@ import { ApprovalCanvasPanel } from './components/ApprovalCanvasPanel';
 import { GearWardrobePanel } from './components/GearWardrobePanel';
 import { TripoGenerateCard } from './components/TripoGenerateCard';
 import { GnmGenerateCard } from './components/GnmGenerateCard';
+import { ScultaForgeCard } from './components/ScultaForgeCard';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { AuthGate } from './components/AuthGate';
 import type { AuthMeResponse, AuthRole, SettingsSectionId } from './types/auth';
@@ -277,6 +280,10 @@ export const App: React.FC = () => {
   const [activeMode, setActiveMode] = useState<StudioMode>('create');
   const [createSubTab, setCreateSubTab] = useState<'local' | 'ai'>('ai');
   const [gearSubTab, setGearSubTab] = useState<'wardrobe' | 'style'>('wardrobe');
+  const [scultaGearEnabled, setScultaGearEnabledState] = useState<boolean>(() => {
+    const coreApi = ModelScaperCore as unknown as { isScultaGearEnabled?: () => boolean };
+    return coreApi.isScultaGearEnabled?.() ?? true;
+  });
   const [motionSubTab, setMotionSubTab] = useState<'course' | 'library' | 'labs'>('course');
   const [worldSubTab, setWorldSubTab] = useState<'dungeon' | 'speech' | '2d'>('dungeon');
   const [rightTab, setRightTab] = useState<ReviewSubTab>('qa');
@@ -572,7 +579,9 @@ export const App: React.FC = () => {
       if (loadedVersions.length > 0) setVersions(loadedVersions);
       if (loadedProviders && loadedProviders.length > 0) setProviders(loadedProviders);
       setBudgetPolicy(loadedBudget);
-      if (loadedLlmProviders && loadedLlmProviders.length > 0) setLlmProviders(loadedLlmProviders);
+      if (loadedLlmProviders && loadedLlmProviders.length > 0) {
+        setLlmProviders(migrateLegacyLlmProviderConfigs(loadedLlmProviders));
+      }
       setThresholdPolicy(loadedThresholds);
       setApprovalCards(loadedCards);
       if (loadedDir) setDirection(loadedDir);
@@ -2203,7 +2212,64 @@ export const App: React.FC = () => {
                           }
                         }}
                       />
+                      <ScultaForgeCard
+                        onModelReady={({ glbUrl, label, verts, faces, watertight, elapsedMs, category, presetId }) => {
+                          const unarmored = GEAR_LOADOUT_PRESETS.find((p) => p.id === 'unarmored');
+                          const resolvedCategory: AssetCategory =
+                            category === 'door' ? 'door' : category === 'chest' ? 'chest' : 'weapon';
+                          commitSpecChange(
+                            {
+                              name: label,
+                              category: resolvedCategory,
+                              engine: 'sculta',
+                              providerId: 'sculta',
+                              externalGlbUrl: glbUrl,
+                              externalTaskId: `sculta-${presetId ?? 'custom'}-${Date.now()}`,
+                              externalPrompt: `Sculta CAD ${label}`,
+                              ...(unarmored ? { gear: { ...spec.gear, ...unarmored.gear } } : {})
+                            },
+                            `Forged ${label}`
+                          );
+                          setStatusBanner(
+                            `Loaded ${label} (${verts.toLocaleString()} verts · ${faces.toLocaleString()} faces · ${watertight ? 'Watertight ✓' : 'Open'} in ${Math.round(elapsedMs)}ms)`
+                          );
+                          void emitClientEvent(
+                            'asset_generated',
+                            `Forged ${label}`,
+                            `Sculta watertight CAD GLB ready (${verts.toLocaleString()} verts, ${faces.toLocaleString()} faces, ${Math.round(elapsedMs)}ms).`,
+                            'info',
+                            { providerId: 'sculta', presetId, glbUrl, verts, faces, watertight, elapsedMs }
+                          );
+                        }}
+                        onStatusMessage={(msg) => {
+                          setStatusBanner(msg);
+                          if (/error|failed/i.test(msg)) {
+                            void emitClientEvent('api_error', 'Sculta Forge Error', msg, 'error', { providerId: 'sculta' });
+                          }
+                        }}
+                      />
                       <TripoGenerateCard
+                        providerApiKey={
+                          providers.find((p) => p.adapterId === 'tripo3d' && p.enabled && p.secrets.apiKey?.trim())
+                            ?.secrets.apiKey ??
+                          providers.find((p) => p.adapterId === 'tripo3d')?.secrets.apiKey
+                        }
+                        providerBaseUrl={(() => {
+                          const tp =
+                            providers.find((p) => p.adapterId === 'tripo3d' && p.enabled && p.secrets.apiKey?.trim()) ??
+                            providers.find((p) => p.adapterId === 'tripo3d');
+                          return (tp?.settings?.regionEndpoint as string | undefined) || tp?.baseUrl;
+                        })()}
+                        providerEnabled={
+                          providers.find((p) => p.adapterId === 'tripo3d' && p.enabled && p.secrets.apiKey?.trim())
+                            ?.enabled ??
+                          providers.find((p) => p.adapterId === 'tripo3d')?.enabled
+                        }
+                        providerModel={
+                          (providers.find((p) => p.adapterId === 'tripo3d')?.settings?.modelVersion as
+                            | string
+                            | undefined) || undefined
+                        }
                         onModelReady={({ glbUrl, taskId, prompt, creditsConsumed, rigged, label, clearGear }) => {
                           const unarmored = GEAR_LOADOUT_PRESETS.find((p) => p.id === 'unarmored');
                           const displayLabel = label ?? (rigged ? 'Tripo3D Rigged Human' : 'Tripo3D Human');
@@ -2354,6 +2420,21 @@ export const App: React.FC = () => {
                   {gearSubTab === 'wardrobe' && (
                     <GearWardrobePanel
                       spec={spec}
+                      scultaEnabled={scultaGearEnabled}
+                      onToggleSculta={(enabled) => {
+                        const coreApi = ModelScaperCore as unknown as { setScultaGearEnabled?: (v: boolean) => void };
+                        coreApi.setScultaGearEnabled?.(enabled);
+                        setScultaGearEnabledState(enabled);
+                        commitSpecChange(
+                          { gear: { ...spec.gear } },
+                          enabled ? 'Enable Sculta CSG Forged Armor' : 'Use Procedural Armor Fallback'
+                        );
+                        setStatusBanner(
+                          enabled
+                            ? 'Sculta CSG armor forging enabled — gloves, boots, armor & weapons forged as watertight PBR GLBs.'
+                            : 'Sculta CSG armor forging paused — using instant procedural armor geometry.'
+                        );
+                      }}
                       onChangeGear={(patch, reason, autoHandPose) => {
                         commitSpecChange(
                           {

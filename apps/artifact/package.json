@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@github/copilot-sdk": "^1.0.34",
     "@modelscaper/assistant": "workspace:*",
     "@modelscaper/core": "workspace:*",
     "@modelscaper/export": "workspace:*",

@@ -1,9 +1,14 @@
 export type LlmProviderId =
+  | 'claude_code_cli'
+  | 'github_copilot'
+  | 'antigravity_cli'
   | 'anthropic'
   | 'openai'
-  | 'github_copilot'
   | 'openrouter'
   | 'custom_openai';
+
+export type LlmTransportMode = 'http_api' | 'cli_headless' | 'copilot_sdk';
+export type LlmReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 
 export type LlmCapabilityRole = 'generator' | 'critic' | 'assistant';
 
@@ -34,7 +39,10 @@ export interface LlmProviderMeta {
   vendor: string;
   defaultBaseUrl: string;
   docsUrl: string;
-  apiFormat: 'anthropic_messages' | 'openai_chat_completions';
+  apiFormat: 'anthropic_messages' | 'openai_chat_completions' | 'cli_headless';
+  defaultTransport: LlmTransportMode;
+  supportedTransports: LlmTransportMode[];
+  defaultCliBinary?: string;
   requiresApiKey: boolean;
   apiKeyPlaceholder: string;
   description: string;
@@ -45,6 +53,11 @@ export interface LlmProviderKeyConfig {
   providerId: LlmProviderId;
   label: string;
   enabled: boolean;
+  transport?: LlmTransportMode;
+  cliBinary?: string;
+  cliArgs?: string;
+  reasoningEffort?: LlmReasoningEffort;
+  workingDir?: string;
   apiKey: string;
   baseUrl: string;
   defaultModel: string;
@@ -53,6 +66,22 @@ export interface LlmProviderKeyConfig {
   customPricing?: LlmModelPricing;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface HeadlessCliRunnerStatusEntry {
+  installed: boolean;
+  binaryPath: string | null;
+  version: string | null;
+  sdkInstalled?: boolean;
+  hasAuthSession: boolean;
+  installHint: string;
+}
+
+export interface HeadlessCliStatusResponse {
+  checkedAt: string;
+  claude_code_cli: HeadlessCliRunnerStatusEntry;
+  github_copilot: HeadlessCliRunnerStatusEntry;
+  antigravity_cli: HeadlessCliRunnerStatusEntry;
 }
 
 export interface LlmToolDefinition {
@@ -102,6 +131,7 @@ export interface LlmChatResponse {
   estimatedCostUsd: number;
   latencyMs: number;
   stopReason: string;
+  runner?: string;
   raw?: unknown;
 }
 
@@ -120,38 +150,76 @@ export interface LlmProviderAdapter {
 }
 
 export const LLM_PROVIDER_META: Record<LlmProviderId, LlmProviderMeta> = {
-  anthropic: {
-    id: 'anthropic',
-    name: 'Anthropic',
+  claude_code_cli: {
+    id: 'claude_code_cli',
+    name: 'Claude Code CLI (Headless)',
     vendor: 'Anthropic',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
-    docsUrl: 'https://docs.anthropic.com/en/api/messages',
-    apiFormat: 'anthropic_messages',
-    requiresApiKey: true,
-    apiKeyPlaceholder: 'sk-ant-api03-...',
-    description: 'Anthropic Messages API (Claude Opus 4, Sonnet 4, Haiku 3.5) with native prompt caching & tool use.'
-  },
-  openai: {
-    id: 'openai',
-    name: 'OpenAI',
-    vendor: 'OpenAI',
-    defaultBaseUrl: 'https://api.openai.com/v1',
-    docsUrl: 'https://platform.openai.com/docs/api-reference/chat',
-    apiFormat: 'openai_chat_completions',
-    requiresApiKey: true,
-    apiKeyPlaceholder: 'sk-proj-...',
-    description: 'OpenAI Chat Completions API (GPT-4.1, GPT-4o, o3-mini) with structured JSON, tools, and cached tokens.'
+    docsUrl: 'https://code.claude.com/docs/en/headless',
+    apiFormat: 'cli_headless',
+    defaultTransport: 'cli_headless',
+    supportedTransports: ['cli_headless'],
+    defaultCliBinary: 'claude',
+    requiresApiKey: false,
+    apiKeyPlaceholder: 'Optional ANTHROPIC_API_KEY (blank uses claude login OAuth subscription)',
+    description:
+      'Runs local Claude Code CLI headless (`claude -p --output-format json`) using your Claude subscription or optional API key.'
   },
   github_copilot: {
     id: 'github_copilot',
-    name: 'GitHub Copilot / Models',
+    name: 'GitHub Copilot (CLI / SDK)',
     vendor: 'GitHub',
     defaultBaseUrl: 'https://models.github.ai/inference',
-    docsUrl: 'https://docs.github.com/en/github-models',
-    apiFormat: 'openai_chat_completions',
+    docsUrl: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference',
+    apiFormat: 'cli_headless',
+    defaultTransport: 'copilot_sdk',
+    supportedTransports: ['copilot_sdk', 'cli_headless', 'http_api'],
+    defaultCliBinary: 'copilot',
+    requiresApiKey: false,
+    apiKeyPlaceholder: 'Optional COPILOT_GITHUB_TOKEN / ghp_... (blank uses copilot login session)',
+    description:
+      'Runs via @github/copilot-sdk (JSON-RPC) or headless Copilot CLI (`copilot -p --output-format json`), plus optional GitHub Models HTTP API & 100+ live models.'
+  },
+  antigravity_cli: {
+    id: 'antigravity_cli',
+    name: 'Google Antigravity CLI (Headless)',
+    vendor: 'Google',
+    defaultBaseUrl: 'https://antigravity.google',
+    docsUrl: 'https://antigravity.google/docs/cli/headless/',
+    apiFormat: 'cli_headless',
+    defaultTransport: 'cli_headless',
+    supportedTransports: ['cli_headless'],
+    defaultCliBinary: 'agy',
+    requiresApiKey: false,
+    apiKeyPlaceholder: 'Optional GEMINI_API_KEY (blank uses cached agy OAuth / Google Cloud ADC)',
+    description:
+      'Runs Google Antigravity CLI headless (`agy -p --output-format json`) with Gemini Neon, Helium, Carbon, Hydrogen, Argon & Claude 5.6.'
+  },
+  anthropic: {
+    id: 'anthropic',
+    name: 'Anthropic API',
+    vendor: 'Anthropic',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+    docsUrl: 'https://platform.claude.com/docs/en/models/overview',
+    apiFormat: 'anthropic_messages',
+    defaultTransport: 'http_api',
+    supportedTransports: ['http_api'],
     requiresApiKey: true,
-    apiKeyPlaceholder: 'ghp_... or github_pat_...',
-    description: 'GitHub Models / Copilot OpenAI-compatible inference endpoint using a GitHub PAT or Copilot token.'
+    apiKeyPlaceholder: 'sk-ant-api03-...',
+    description: 'Direct Anthropic Messages API (Claude Opus 5.6, Sonnet 5.6, Fable 5.2, Haiku 4.5) with 1M context & prompt caching.'
+  },
+  openai: {
+    id: 'openai',
+    name: 'OpenAI API',
+    vendor: 'OpenAI',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    docsUrl: 'https://developers.openai.com/api/docs/models',
+    apiFormat: 'openai_chat_completions',
+    defaultTransport: 'http_api',
+    supportedTransports: ['http_api'],
+    requiresApiKey: true,
+    apiKeyPlaceholder: 'sk-proj-...',
+    description: 'Direct OpenAI API (GPT-6.3 Astra, GPT-6.2 Sol, GPT-6 Luna, o4-mini) with structured JSON, tools, and cached tokens.'
   },
   openrouter: {
     id: 'openrouter',
@@ -160,17 +228,21 @@ export const LLM_PROVIDER_META: Record<LlmProviderId, LlmProviderMeta> = {
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     docsUrl: 'https://openrouter.ai/docs/api-reference/overview',
     apiFormat: 'openai_chat_completions',
+    defaultTransport: 'http_api',
+    supportedTransports: ['http_api'],
     requiresApiKey: true,
     apiKeyPlaceholder: 'sk-or-v1-...',
-    description: 'Unified gateway to 200+ models (Claude, GPT, Gemini, DeepSeek, Llama) via one API key.'
+    description: 'Unified gateway to 300+ live models (GPT-6.3 Astra, Claude 5.6, Gemini 4 Argon, DeepSeek, Llama 4) via one key.'
   },
   custom_openai: {
     id: 'custom_openai',
     name: 'Custom OpenAI-Compatible',
     vendor: 'Custom / Local',
     defaultBaseUrl: 'http://localhost:11434/v1',
-    docsUrl: 'https://platform.openai.com/docs/api-reference/chat',
+    docsUrl: 'https://developers.openai.com/api/docs/models',
     apiFormat: 'openai_chat_completions',
+    defaultTransport: 'http_api',
+    supportedTransports: ['http_api'],
     requiresApiKey: false,
     apiKeyPlaceholder: 'Optional API key (leave blank for local Ollama/LM Studio)',
     description: 'Any OpenAI-compatible endpoint: Ollama, LM Studio, vLLM, LiteLLM proxy, or enterprise gateway.'
@@ -178,208 +250,458 @@ export const LLM_PROVIDER_META: Record<LlmProviderId, LlmProviderMeta> = {
 };
 
 export const LLM_MODEL_CATALOG: LlmModelSpec[] = [
-  // Anthropic
+  // Claude Code CLI (Headless `claude -p`, Dec 2026)
   {
-    id: 'claude-sonnet-4-20250514',
-    providerId: 'anthropic',
-    displayName: 'Claude Sonnet 4',
-    contextWindow: 200_000,
-    maxOutputTokens: 16_384,
+    id: 'claude-opus-5-6',
+    providerId: 'claude_code_cli',
+    displayName: 'Claude Code · Claude Opus 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 5.0, outputPer1MUsd: 25.0, cacheReadPer1MUsd: 0.5, cacheWritePer1MUsd: 6.25 },
+    recommendedRoles: ['critic', 'generator'],
+    notes: 'Runs via local `claude -p --output-format json` using your Claude Code subscription or ANTHROPIC_API_KEY.'
+  },
+  {
+    id: 'claude-sonnet-5-6',
+    providerId: 'claude_code_cli',
+    displayName: 'Claude Code · Claude Sonnet 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
     supportsTools: true,
     supportsVision: true,
     supportsJsonMode: true,
     pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.3, cacheWritePer1MUsd: 3.75 },
     recommendedRoles: ['generator', 'critic', 'assistant'],
-    notes: 'Balanced speed, reasoning, and 3D spec synthesis.'
+    notes: 'Default headless Claude Code workhorse with 1M context.'
   },
   {
-    id: 'claude-opus-4-20250514',
-    providerId: 'anthropic',
-    displayName: 'Claude Opus 4',
-    contextWindow: 200_000,
-    maxOutputTokens: 16_384,
+    id: 'claude-fable-5-2',
+    providerId: 'claude_code_cli',
+    displayName: 'Claude Code · Claude Fable 5.2',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
     supportsTools: true,
     supportsVision: true,
     supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 15.0, outputPer1MUsd: 75.0, cacheReadPer1MUsd: 1.5, cacheWritePer1MUsd: 18.75 },
-    recommendedRoles: ['critic', 'generator'],
-    notes: 'Highest-depth art direction & rigging critique reviewer.'
+    pricing: { inputPer1MUsd: 2.0, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 0.2, cacheWritePer1MUsd: 2.5 },
+    recommendedRoles: ['generator', 'assistant']
   },
   {
-    id: 'claude-3-5-haiku-20241022',
-    providerId: 'anthropic',
-    displayName: 'Claude 3.5 Haiku',
+    id: 'claude-haiku-4-5',
+    providerId: 'claude_code_cli',
+    displayName: 'Claude Code · Claude Haiku 4.5',
     contextWindow: 200_000,
-    maxOutputTokens: 8_192,
+    maxOutputTokens: 16_384,
     supportsTools: true,
     supportsVision: true,
     supportsJsonMode: true,
     pricing: { inputPer1MUsd: 0.8, outputPer1MUsd: 4.0, cacheReadPer1MUsd: 0.08, cacheWritePer1MUsd: 1.0 },
-    recommendedRoles: ['assistant', 'critic'],
-    notes: 'Fast, low-cost QA critic and studio command runner.'
-  },
-
-  // OpenAI
-  {
-    id: 'gpt-4.1',
-    providerId: 'openai',
-    displayName: 'GPT-4.1',
-    contextWindow: 1_047_576,
-    maxOutputTokens: 32_768,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 2.0, outputPer1MUsd: 8.0, cacheReadPer1MUsd: 0.5, cacheWritePer1MUsd: 2.0 },
-    recommendedRoles: ['generator', 'critic', 'assistant'],
-    notes: 'Strong schema adherence and technical QA review.'
-  },
-  {
-    id: 'gpt-4.1-mini',
-    providerId: 'openai',
-    displayName: 'GPT-4.1 Mini',
-    contextWindow: 1_047_576,
-    maxOutputTokens: 32_768,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 0.4, outputPer1MUsd: 1.6, cacheReadPer1MUsd: 0.1, cacheWritePer1MUsd: 0.4 },
-    recommendedRoles: ['assistant', 'critic'],
-    notes: 'Fast, budget-friendly secondary opinion reviewer.'
-  },
-  {
-    id: 'gpt-4o',
-    providerId: 'openai',
-    displayName: 'GPT-4o',
-    contextWindow: 128_000,
-    maxOutputTokens: 16_384,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 2.5, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 1.25, cacheWritePer1MUsd: 2.5 },
-    recommendedRoles: ['generator', 'critic', 'assistant']
-  },
-  {
-    id: 'o3-mini',
-    providerId: 'openai',
-    displayName: 'o3-mini',
-    contextWindow: 200_000,
-    maxOutputTokens: 65_536,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 1.1, outputPer1MUsd: 4.4, cacheReadPer1MUsd: 0.55, cacheWritePer1MUsd: 1.1 },
-    recommendedRoles: ['critic'],
-    notes: 'Analytical reasoning for topology, rigging, and joint limits.'
-  },
-
-  // GitHub Copilot / GitHub Models
-  {
-    id: 'openai/gpt-4.1',
-    providerId: 'github_copilot',
-    displayName: 'GitHub Models · GPT-4.1',
-    contextWindow: 128_000,
-    maxOutputTokens: 16_384,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 2.0, outputPer1MUsd: 8.0, cacheReadPer1MUsd: 0.5, cacheWritePer1MUsd: 2.0 },
-    recommendedRoles: ['generator', 'critic', 'assistant']
-  },
-  {
-    id: 'openai/gpt-4o-mini',
-    providerId: 'github_copilot',
-    displayName: 'GitHub Models · GPT-4o Mini',
-    contextWindow: 128_000,
-    maxOutputTokens: 16_384,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 0.15, outputPer1MUsd: 0.6, cacheReadPer1MUsd: 0.075, cacheWritePer1MUsd: 0.15 },
     recommendedRoles: ['assistant', 'critic']
   },
-  {
-    id: 'anthropic/claude-3.7-sonnet',
-    providerId: 'github_copilot',
-    displayName: 'GitHub Copilot · Claude 3.7 Sonnet',
-    contextWindow: 200_000,
-    maxOutputTokens: 16_384,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.3, cacheWritePer1MUsd: 3.75 },
-    recommendedRoles: ['generator', 'critic']
-  },
 
-  // OpenRouter
+  // Google Antigravity CLI (Headless `agy -p`, Dec 2026)
   {
-    id: 'anthropic/claude-sonnet-4',
-    providerId: 'openrouter',
-    displayName: 'OpenRouter · Claude Sonnet 4',
-    contextWindow: 200_000,
-    maxOutputTokens: 16_384,
+    id: 'gemini-neon',
+    providerId: 'antigravity_cli',
+    displayName: 'Antigravity · Gemini Neon (Flagship)',
+    contextWindow: 2_000_000,
+    maxOutputTokens: 65_536,
     supportsTools: true,
     supportsVision: true,
     supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.3, cacheWritePer1MUsd: 3.75 },
-    recommendedRoles: ['generator', 'critic', 'assistant']
+    pricing: { inputPer1MUsd: 0, outputPer1MUsd: 0, cacheReadPer1MUsd: 0, cacheWritePer1MUsd: 0 },
+    recommendedRoles: ['generator', 'critic'],
+    notes: 'Google Antigravity flagship reasoning model via `agy -p --output-format json` (supports low/medium/high/xhigh effort).'
   },
   {
-    id: 'openai/gpt-4.1',
-    providerId: 'openrouter',
-    displayName: 'OpenRouter · GPT-4.1',
-    contextWindow: 1_047_576,
-    maxOutputTokens: 32_768,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 2.0, outputPer1MUsd: 8.0, cacheReadPer1MUsd: 0.5, cacheWritePer1MUsd: 2.0 },
-    recommendedRoles: ['generator', 'critic', 'assistant']
-  },
-  {
-    id: 'google/gemini-2.5-pro',
-    providerId: 'openrouter',
-    displayName: 'OpenRouter · Gemini 2.5 Pro',
+    id: 'gemini-helium',
+    providerId: 'antigravity_cli',
+    displayName: 'Antigravity · Gemini Helium (Fast Executor)',
     contextWindow: 1_000_000,
     maxOutputTokens: 65_536,
     supportsTools: true,
     supportsVision: true,
     supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 1.25, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 0.31, cacheWritePer1MUsd: 1.25 },
-    recommendedRoles: ['critic', 'generator'],
-    notes: 'Great cross-family second opinion for art & geometry critique.'
+    pricing: { inputPer1MUsd: 0, outputPer1MUsd: 0, cacheReadPer1MUsd: 0, cacheWritePer1MUsd: 0 },
+    recommendedRoles: ['assistant', 'generator', 'critic'],
+    notes: 'High-efficiency Gemini model available on all Antigravity plans.'
   },
   {
-    id: 'deepseek/deepseek-r1',
-    providerId: 'openrouter',
-    displayName: 'OpenRouter · DeepSeek R1',
-    contextWindow: 128_000,
+    id: 'gemini-carbon',
+    providerId: 'antigravity_cli',
+    displayName: 'Antigravity · Gemini Carbon',
+    contextWindow: 2_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0, outputPer1MUsd: 0, cacheReadPer1MUsd: 0, cacheWritePer1MUsd: 0 },
+    recommendedRoles: ['critic', 'generator']
+  },
+  {
+    id: 'gemini-hydrogen',
+    providerId: 'antigravity_cli',
+    displayName: 'Antigravity · Gemini Hydrogen',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0, outputPer1MUsd: 0, cacheReadPer1MUsd: 0, cacheWritePer1MUsd: 0 },
+    recommendedRoles: ['assistant', 'critic']
+  },
+  {
+    id: 'gemini-argon',
+    providerId: 'antigravity_cli',
+    displayName: 'Antigravity · Gemini Argon (Enterprise)',
+    contextWindow: 2_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0, outputPer1MUsd: 0, cacheReadPer1MUsd: 0, cacheWritePer1MUsd: 0 },
+    recommendedRoles: ['critic', 'generator']
+  },
+  {
+    id: 'claude-sonnet-5-6',
+    providerId: 'antigravity_cli',
+    displayName: 'Antigravity · Claude Sonnet 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0, outputPer1MUsd: 0, cacheReadPer1MUsd: 0, cacheWritePer1MUsd: 0 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+
+  // Anthropic API (Dec 2026)
+  {
+    id: 'claude-opus-5-6',
+    providerId: 'anthropic',
+    displayName: 'Claude Opus 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 5.0, outputPer1MUsd: 25.0, cacheReadPer1MUsd: 0.5, cacheWritePer1MUsd: 6.25 },
+    recommendedRoles: ['critic', 'generator'],
+    notes: 'Flagship Dec 2026 hybrid reasoning model built for complex 3D design & coding.'
+  },
+  {
+    id: 'claude-sonnet-5-6',
+    providerId: 'anthropic',
+    displayName: 'Claude Sonnet 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.3, cacheWritePer1MUsd: 3.75 },
+    recommendedRoles: ['generator', 'critic', 'assistant'],
+    notes: 'Fast Dec 2026 frontier workhorse with 1M context.'
+  },
+  {
+    id: 'claude-fable-5-2',
+    providerId: 'anthropic',
+    displayName: 'Claude Fable 5.2',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 2.0, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 0.2, cacheWritePer1MUsd: 2.5 },
+    recommendedRoles: ['generator', 'assistant'],
+    notes: 'Creative art direction, style sheets, and narrative assets.'
+  },
+  {
+    id: 'claude-sonnet-4-6',
+    providerId: 'anthropic',
+    displayName: 'Claude Sonnet 4.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.3, cacheWritePer1MUsd: 3.75 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+  {
+    id: 'claude-haiku-4-5',
+    providerId: 'anthropic',
+    displayName: 'Claude Haiku 4.5',
+    contextWindow: 200_000,
     maxOutputTokens: 16_384,
-    supportsTools: false,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.8, outputPer1MUsd: 4.0, cacheReadPer1MUsd: 0.08, cacheWritePer1MUsd: 1.0 },
+    recommendedRoles: ['assistant', 'critic'],
+    notes: 'Ultra-fast, low-cost QA reviewer and studio command runner.'
+  },
+
+  // OpenAI (Dec 2026)
+  {
+    id: 'gpt-6.3-astra',
+    providerId: 'openai',
+    displayName: 'GPT-6.3 Astra',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 2.5, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.25, cacheWritePer1MUsd: 2.5 },
+    recommendedRoles: ['generator', 'critic', 'assistant'],
+    notes: 'OpenAI flagship Dec 2026 frontier model for coding, reasoning & agentic workflows.'
+  },
+  {
+    id: 'gpt-6.2-sol',
+    providerId: 'openai',
+    displayName: 'GPT-6.2 Sol',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 1.5, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 0.15, cacheWritePer1MUsd: 1.5 },
+    recommendedRoles: ['generator', 'critic', 'assistant'],
+    notes: 'Balanced intelligence & cost for everyday generation and review.'
+  },
+  {
+    id: 'gpt-6-luna',
+    providerId: 'openai',
+    displayName: 'GPT-6 Luna',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.3, outputPer1MUsd: 2.0, cacheReadPer1MUsd: 0.03, cacheWritePer1MUsd: 0.3 },
+    recommendedRoles: ['assistant', 'critic'],
+    notes: 'Cost-sensitive, high-volume fast studio assistant.'
+  },
+  {
+    id: 'gpt-5.6-sol',
+    providerId: 'openai',
+    displayName: 'GPT-5.6 Sol',
+    contextWindow: 400_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 1.25, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 0.125, cacheWritePer1MUsd: 1.25 },
+    recommendedRoles: ['generator', 'critic']
+  },
+  {
+    id: 'o4-mini',
+    providerId: 'openai',
+    displayName: 'o4-mini',
+    contextWindow: 200_000,
+    maxOutputTokens: 100_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 1.1, outputPer1MUsd: 4.4, cacheReadPer1MUsd: 0.275, cacheWritePer1MUsd: 1.1 },
+    recommendedRoles: ['critic'],
+    notes: 'Fast analytical reasoning for topology, rigging & joint limits.'
+  },
+
+  // GitHub Copilot / GitHub Models (Dec 2026 — plus live catalog sync!)
+  {
+    id: 'openai/gpt-6.3-astra',
+    providerId: 'github_copilot',
+    displayName: 'GitHub Models · GPT-6.3 Astra',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 2.5, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.25, cacheWritePer1MUsd: 2.5 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+  {
+    id: 'openai/gpt-6.2-sol',
+    providerId: 'github_copilot',
+    displayName: 'GitHub Models · GPT-6.2 Sol',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 1.5, outputPer1MUsd: 10.0, cacheReadPer1MUsd: 0.15, cacheWritePer1MUsd: 1.5 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+  {
+    id: 'openai/gpt-6-luna',
+    providerId: 'github_copilot',
+    displayName: 'GitHub Models · GPT-6 Luna',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.3, outputPer1MUsd: 2.0, cacheReadPer1MUsd: 0.03, cacheWritePer1MUsd: 0.3 },
+    recommendedRoles: ['assistant', 'critic']
+  },
+  {
+    id: 'anthropic/claude-opus-5-6',
+    providerId: 'github_copilot',
+    displayName: 'GitHub Copilot · Claude Opus 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 5.0, outputPer1MUsd: 25.0, cacheReadPer1MUsd: 0.5, cacheWritePer1MUsd: 6.25 },
+    recommendedRoles: ['critic', 'generator']
+  },
+  {
+    id: 'anthropic/claude-sonnet-5-6',
+    providerId: 'github_copilot',
+    displayName: 'GitHub Copilot · Claude Sonnet 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.3, cacheWritePer1MUsd: 3.75 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+  {
+    id: 'google/gemini-3.8-flash',
+    providerId: 'github_copilot',
+    displayName: 'GitHub Models · Gemini 3.8 Flash',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.5, outputPer1MUsd: 3.0, cacheReadPer1MUsd: 0.05, cacheWritePer1MUsd: 0.5 },
+    recommendedRoles: ['assistant', 'critic']
+  },
+  {
+    id: 'meta/llama-4-maverick',
+    providerId: 'github_copilot',
+    displayName: 'GitHub Models · Llama 4 Maverick',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.2, outputPer1MUsd: 0.6, cacheReadPer1MUsd: 0.05, cacheWritePer1MUsd: 0.2 },
+    recommendedRoles: ['assistant', 'critic']
+  },
+
+  // OpenRouter (Dec 2026 — plus live 300+ model catalog sync!)
+  {
+    id: 'openai/gpt-6.3-astra',
+    providerId: 'openrouter',
+    displayName: 'OpenRouter · GPT-6.3 Astra',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 2.5, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.25, cacheWritePer1MUsd: 2.5 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+  {
+    id: 'anthropic/claude-opus-5-6',
+    providerId: 'openrouter',
+    displayName: 'OpenRouter · Claude Opus 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 5.0, outputPer1MUsd: 25.0, cacheReadPer1MUsd: 0.5, cacheWritePer1MUsd: 6.25 },
+    recommendedRoles: ['critic', 'generator']
+  },
+  {
+    id: 'anthropic/claude-sonnet-5-6',
+    providerId: 'openrouter',
+    displayName: 'OpenRouter · Claude Sonnet 5.6',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, cacheReadPer1MUsd: 0.3, cacheWritePer1MUsd: 3.75 },
+    recommendedRoles: ['generator', 'critic', 'assistant']
+  },
+  {
+    id: 'google/gemini-4-argon',
+    providerId: 'openrouter',
+    displayName: 'OpenRouter · Gemini 4 Argon',
+    contextWindow: 2_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 2.0, outputPer1MUsd: 12.0, cacheReadPer1MUsd: 0.2, cacheWritePer1MUsd: 2.0 },
+    recommendedRoles: ['critic', 'generator'],
+    notes: 'Frontier cross-family second opinion for 3D art & geometry critique.'
+  },
+  {
+    id: 'google/gemini-3.8-flash',
+    providerId: 'openrouter',
+    displayName: 'OpenRouter · Gemini 3.8 Flash',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.5, outputPer1MUsd: 3.0, cacheReadPer1MUsd: 0.05, cacheWritePer1MUsd: 0.5 },
+    recommendedRoles: ['assistant', 'critic']
+  },
+  {
+    id: 'google/gemini-3.5-flash-lite',
+    providerId: 'openrouter',
+    displayName: 'OpenRouter · Gemini 3.5 Flash-Lite',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 65_536,
+    supportsTools: true,
+    supportsVision: true,
+    supportsJsonMode: true,
+    pricing: { inputPer1MUsd: 0.3, outputPer1MUsd: 2.5, cacheReadPer1MUsd: 0.03, cacheWritePer1MUsd: 0.3 },
+    recommendedRoles: ['assistant']
+  },
+  {
+    id: 'deepseek/deepseek-r2',
+    providerId: 'openrouter',
+    displayName: 'OpenRouter · DeepSeek R2',
+    contextWindow: 256_000,
+    maxOutputTokens: 32_768,
+    supportsTools: true,
     supportsVision: false,
     supportsJsonMode: true,
     pricing: { inputPer1MUsd: 0.55, outputPer1MUsd: 2.19, cacheReadPer1MUsd: 0.14, cacheWritePer1MUsd: 0.55 },
     recommendedRoles: ['critic']
   },
   {
-    id: 'meta-llama/llama-3.3-70b-instruct',
+    id: 'meta-llama/llama-4-maverick',
     providerId: 'openrouter',
-    displayName: 'OpenRouter · Llama 3.3 70B',
-    contextWindow: 131_072,
-    maxOutputTokens: 8_192,
+    displayName: 'OpenRouter · Llama 4 Maverick',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_768,
     supportsTools: true,
-    supportsVision: false,
+    supportsVision: true,
     supportsJsonMode: true,
-    pricing: { inputPer1MUsd: 0.12, outputPer1MUsd: 0.3, cacheReadPer1MUsd: 0.06, cacheWritePer1MUsd: 0.12 },
+    pricing: { inputPer1MUsd: 0.2, outputPer1MUsd: 0.6, cacheReadPer1MUsd: 0.05, cacheWritePer1MUsd: 0.2 },
     recommendedRoles: ['assistant', 'critic']
   },
 
   // Custom OpenAI-compatible (Ollama / vLLM / LM Studio)
   {
-    id: 'qwen2.5:14b',
+    id: 'qwen3:32b',
     providerId: 'custom_openai',
-    displayName: 'Local / Custom · Qwen 2.5 14B',
-    contextWindow: 32_768,
-    maxOutputTokens: 8_192,
+    displayName: 'Local / Custom · Qwen 3 32B',
+    contextWindow: 131_072,
+    maxOutputTokens: 16_384,
     supportsTools: true,
     supportsVision: false,
     supportsJsonMode: true,
@@ -388,13 +710,13 @@ export const LLM_MODEL_CATALOG: LlmModelSpec[] = [
     notes: 'Zero-cost local model via Ollama/LM Studio/vLLM.'
   },
   {
-    id: 'llama3.3:70b',
+    id: 'llama4:scout',
     providerId: 'custom_openai',
-    displayName: 'Local / Custom · Llama 3.3 70B',
-    contextWindow: 131_072,
-    maxOutputTokens: 8_192,
+    displayName: 'Local / Custom · Llama 4 Scout',
+    contextWindow: 1_000_000,
+    maxOutputTokens: 16_384,
     supportsTools: true,
-    supportsVision: false,
+    supportsVision: true,
     supportsJsonMode: true,
     pricing: { inputPer1MUsd: 0, outputPer1MUsd: 0, cacheReadPer1MUsd: 0, cacheWritePer1MUsd: 0 },
     recommendedRoles: ['generator', 'critic', 'assistant']
@@ -458,9 +780,19 @@ export function estimateMessagesTokens(messages: LlmMessage[]): number {
   return messages.reduce((sum, msg) => sum + estimateTextTokens(msg.content) + 6, 12);
 }
 
+export function getEffectiveTransport(config: LlmProviderKeyConfig): LlmTransportMode {
+  const meta = LLM_PROVIDER_META[config.providerId];
+  return config.transport ?? meta?.defaultTransport ?? 'http_api';
+}
+
 export function isLlmProviderConfigured(config: LlmProviderKeyConfig): boolean {
   if (!config.enabled) return false;
   const meta = LLM_PROVIDER_META[config.providerId];
+  if (!meta) return false;
+  const transport = getEffectiveTransport(config);
+  if (transport === 'cli_headless' || transport === 'copilot_sdk') {
+    return true;
+  }
   if (!meta.requiresApiKey) {
     return config.baseUrl.trim().length > 0;
   }
@@ -479,9 +811,14 @@ export function createLlmProviderConfig(
     providerId,
     label: overrides.label ?? `${meta.name} Default`,
     enabled: overrides.enabled ?? false,
+    transport: overrides.transport ?? meta.defaultTransport,
+    cliBinary: overrides.cliBinary ?? meta.defaultCliBinary,
+    cliArgs: overrides.cliArgs ?? '',
+    reasoningEffort: overrides.reasoningEffort ?? 'high',
+    workingDir: overrides.workingDir,
     apiKey: overrides.apiKey ?? '',
     baseUrl: overrides.baseUrl ?? meta.defaultBaseUrl,
-    defaultModel: overrides.defaultModel ?? models[0]?.id ?? 'gpt-4.1',
+    defaultModel: overrides.defaultModel ?? models[0]?.id ?? 'gpt-6.3-astra',
     organizationId: overrides.organizationId,
     extraHeaders: overrides.extraHeaders ?? {},
     customPricing: overrides.customPricing,
@@ -492,32 +829,144 @@ export function createLlmProviderConfig(
 
 export function createDefaultLlmProviderConfigs(): LlmProviderKeyConfig[] {
   return [
-    createLlmProviderConfig('anthropic', {
-      id: 'llm-anthropic-default',
-      label: 'Anthropic (Claude)',
-      defaultModel: 'claude-sonnet-4-20250514'
-    }),
-    createLlmProviderConfig('openai', {
-      id: 'llm-openai-default',
-      label: 'OpenAI (GPT-4.1)',
-      defaultModel: 'gpt-4.1'
+    createLlmProviderConfig('claude_code_cli', {
+      id: 'llm-claude-code-cli-default',
+      label: 'Claude Code CLI (Headless)',
+      transport: 'cli_headless',
+      cliBinary: 'claude',
+      defaultModel: 'claude-sonnet-5-6'
     }),
     createLlmProviderConfig('github_copilot', {
       id: 'llm-copilot-default',
-      label: 'GitHub Copilot / Models',
-      defaultModel: 'openai/gpt-4.1'
+      label: 'GitHub Copilot (SDK / CLI)',
+      transport: 'copilot_sdk',
+      cliBinary: 'copilot',
+      defaultModel: 'openai/gpt-6.3-astra'
+    }),
+    createLlmProviderConfig('antigravity_cli', {
+      id: 'llm-antigravity-cli-default',
+      label: 'Google Antigravity CLI (Headless)',
+      transport: 'cli_headless',
+      cliBinary: 'agy',
+      reasoningEffort: 'high',
+      defaultModel: 'gemini-neon'
+    }),
+    createLlmProviderConfig('anthropic', {
+      id: 'llm-anthropic-default',
+      label: 'Anthropic API (Claude 5.6)',
+      defaultModel: 'claude-sonnet-5-6'
+    }),
+    createLlmProviderConfig('openai', {
+      id: 'llm-openai-default',
+      label: 'OpenAI API (GPT-6.3 Astra)',
+      defaultModel: 'gpt-6.3-astra'
     }),
     createLlmProviderConfig('openrouter', {
       id: 'llm-openrouter-default',
       label: 'OpenRouter Gateway',
-      defaultModel: 'anthropic/claude-sonnet-4'
+      defaultModel: 'anthropic/claude-sonnet-5-6'
     }),
     createLlmProviderConfig('custom_openai', {
       id: 'llm-custom-local',
       label: 'Custom Local (Ollama / vLLM)',
-      defaultModel: 'qwen2.5:14b'
+      defaultModel: 'qwen3:32b'
     })
   ];
+}
+
+const LEGACY_MODEL_UPGRADES: Record<string, string> = {
+  'gpt-4.1': 'gpt-6.3-astra',
+  'gpt-4.1-mini': 'gpt-6-luna',
+  'gpt-4o': 'gpt-6.2-sol',
+  'o3-mini': 'o4-mini',
+  'openai/gpt-4.1': 'openai/gpt-6.3-astra',
+  'openai/gpt-4o-mini': 'openai/gpt-6-luna',
+  'anthropic/claude-3.7-sonnet': 'anthropic/claude-sonnet-5-6',
+  'anthropic/claude-sonnet-4': 'anthropic/claude-sonnet-5-6',
+  'claude-sonnet-4-20250514': 'claude-sonnet-5-6',
+  'claude-opus-4-20250514': 'claude-opus-5-6',
+  'claude-3-5-haiku-20241022': 'claude-haiku-4-5',
+  'qwen2.5:14b': 'qwen3:32b'
+};
+
+/**
+ * Upgrades stale saved browser IndexedDB provider configs to Dec 2026 frontier models
+ * and ensures Claude Code CLI + Google Antigravity CLI profiles are present without
+ * overwriting any user-entered API keys.
+ */
+export function migrateLegacyLlmProviderConfigs(saved: LlmProviderKeyConfig[]): LlmProviderKeyConfig[] {
+  const upgraded = saved.map((cfg) => {
+    const meta = LLM_PROVIDER_META[cfg.providerId];
+    if (!meta) return cfg;
+    const upgradedModel = LEGACY_MODEL_UPGRADES[cfg.defaultModel] ?? cfg.defaultModel;
+    let upgradedLabel = cfg.label;
+    if (upgradedLabel === 'OpenAI (GPT-4.1)') upgradedLabel = 'OpenAI API (GPT-6.3 Astra)';
+    if (upgradedLabel === 'Anthropic (Claude)') upgradedLabel = 'Anthropic API (Claude 5.6)';
+    if (upgradedLabel === 'GitHub Copilot / Models') upgradedLabel = 'GitHub Copilot (SDK / CLI)';
+    return {
+      ...cfg,
+      label: upgradedLabel,
+      defaultModel: upgradedModel,
+      transport: cfg.transport ?? (cfg.providerId === 'github_copilot' && cfg.apiKey.trim() ? 'http_api' : meta.defaultTransport),
+      cliBinary: cfg.cliBinary ?? meta.defaultCliBinary,
+      reasoningEffort: cfg.reasoningEffort ?? 'high'
+    };
+  });
+
+  const existingTypes = new Set(upgraded.map((c) => c.providerId));
+  const defaults = createDefaultLlmProviderConfigs();
+  const missingHeadless = defaults.filter(
+    (d) => (d.providerId === 'claude_code_cli' || d.providerId === 'antigravity_cli') && !existingTypes.has(d.providerId)
+  );
+  return [...missingHeadless, ...upgraded];
+}
+
+export async function fetchHeadlessCliStatus(refresh = false): Promise<HeadlessCliStatusResponse | null> {
+  try {
+    const res = await fetch(`/api/ai/cli/status${refresh ? '?refresh=1' : ''}`, {
+      credentials: 'same-origin'
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as HeadlessCliStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLiveProviderModels(
+  config: LlmProviderKeyConfig
+): Promise<{ ok: boolean; source?: string; models: LlmModelSpec[]; message?: string; error?: string }> {
+  const res = await fetch('/api/ai/models', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({
+      providerId: config.providerId,
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      cliBinary: config.cliBinary
+    })
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    source?: string;
+    models?: LlmModelSpec[];
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok) {
+    return {
+      ok: false,
+      models: [],
+      error: data.error || `Failed to fetch live models (HTTP ${res.status})`
+    };
+  }
+  return {
+    ok: Boolean(data.ok),
+    source: data.source,
+    models: Array.isArray(data.models) ? data.models : [],
+    message: data.message
+  };
 }
 
 function safeJsonParse(raw: string): Record<string, unknown> {
@@ -839,10 +1288,139 @@ function buildOpenAiCompatibleAdapter(providerId: Exclude<LlmProviderId, 'anthro
   };
 }
 
+function buildHeadlessCliAdapter(
+  providerId: 'claude_code_cli' | 'github_copilot' | 'antigravity_cli'
+): LlmProviderAdapter {
+  const meta = LLM_PROVIDER_META[providerId];
+  return {
+    meta,
+    async chat(config, request) {
+      const startedAt = Date.now();
+      const model = request.model || config.defaultModel;
+      const transport = getEffectiveTransport(config);
+
+      const res = await fetch('/api/ai/cli/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        signal: request.signal,
+        body: JSON.stringify({
+          providerId,
+          transport,
+          model,
+          messages: request.messages,
+          apiKey: config.apiKey,
+          cliBinary: config.cliBinary || meta.defaultCliBinary,
+          cliArgs: config.cliArgs || '',
+          reasoningEffort: config.reasoningEffort,
+          workingDir: config.workingDir,
+          maxTokens: request.maxTokens,
+          responseFormat: request.responseFormat
+        })
+      });
+
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const data = (await res.json()) as {
+        error?: string;
+        content?: string;
+        toolCalls?: LlmToolCall[];
+        usage?: Partial<LlmTokenUsage>;
+        estimatedCostUsd?: number | null;
+        latencyMs?: number;
+        stopReason?: string;
+        runner?: string;
+      };
+
+      if (!res.ok) {
+        throw new Error(data.error || `${meta.name} headless CLI error (${res.status})`);
+      }
+
+      const content = (data.content ?? '').trim();
+      const tokensIn = data.usage?.tokensIn ?? estimateMessagesTokens(request.messages);
+      const tokensOut = data.usage?.tokensOut ?? estimateTextTokens(content);
+      const cacheReadTokens = data.usage?.cacheReadTokens ?? 0;
+      const cacheWriteTokens = data.usage?.cacheWriteTokens ?? 0;
+      const usage: LlmTokenUsage = {
+        tokensIn,
+        tokensOut,
+        cacheReadTokens,
+        cacheWriteTokens,
+        totalTokens: tokensIn + tokensOut + cacheReadTokens + cacheWriteTokens
+      };
+      const estimatedCostUsd =
+        typeof data.estimatedCostUsd === 'number'
+          ? Number(data.estimatedCostUsd.toFixed(6))
+          : calculateTokenCostUsd(model, usage, providerId, config.customPricing);
+
+      return {
+        providerId,
+        model,
+        content,
+        toolCalls: data.toolCalls ?? [],
+        usage,
+        estimatedCostUsd,
+        latencyMs: data.latencyMs ?? latencyMs,
+        stopReason: data.stopReason ?? 'stop',
+        runner: data.runner ?? transport,
+        raw: data
+      };
+    },
+    async testConnection(config) {
+      const started = Date.now();
+      try {
+        const resp = await this.chat(config, {
+          model: config.defaultModel,
+          messages: [{ role: 'user', content: 'Reply with OK.' }],
+          maxTokens: 16,
+          temperature: 0
+        });
+        return {
+          ok: true,
+          providerId,
+          latencyMs: resp.latencyMs,
+          modelTested: resp.model,
+          message: `Connected via ${resp.runner ?? 'headless CLI'} (${resp.model}) in ${resp.latencyMs}ms.`
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          providerId,
+          latencyMs: Date.now() - started,
+          message: (err as Error).message
+        };
+      }
+    }
+  };
+}
+
+function buildGitHubCopilotHybridAdapter(): LlmProviderAdapter {
+  const cliAdapter = buildHeadlessCliAdapter('github_copilot');
+  const httpAdapter = buildOpenAiCompatibleAdapter('github_copilot');
+  return {
+    meta: LLM_PROVIDER_META.github_copilot,
+    async chat(config, request) {
+      const transport = getEffectiveTransport(config);
+      if (transport === 'http_api') {
+        return httpAdapter.chat(config, request);
+      }
+      return cliAdapter.chat(config, request);
+    },
+    async testConnection(config) {
+      const transport = getEffectiveTransport(config);
+      if (transport === 'http_api') {
+        return httpAdapter.testConnection(config);
+      }
+      return cliAdapter.testConnection(config);
+    }
+  };
+}
+
 export const LLM_PROVIDER_ADAPTERS: Record<LlmProviderId, LlmProviderAdapter> = {
+  claude_code_cli: buildHeadlessCliAdapter('claude_code_cli'),
+  github_copilot: buildGitHubCopilotHybridAdapter(),
+  antigravity_cli: buildHeadlessCliAdapter('antigravity_cli'),
   anthropic: buildAnthropicAdapter(),
   openai: buildOpenAiCompatibleAdapter('openai'),
-  github_copilot: buildOpenAiCompatibleAdapter('github_copilot'),
   openrouter: buildOpenAiCompatibleAdapter('openrouter'),
   custom_openai: buildOpenAiCompatibleAdapter('custom_openai')
 };
