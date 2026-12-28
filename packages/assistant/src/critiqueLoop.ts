@@ -28,6 +28,94 @@ import {
 
 export type CriticSpecialty = 'topology_qa' | 'art_direction' | 'game_rigging' | 'visual_quality' | 'custom';
 
+export type External3DGeneratorBackend =
+  | 'local_procedural'
+  | 'tripo3d'
+  | 'meshy'
+  | 'sculta'
+  | 'google_gnm';
+
+export type AutoRigStrategy = 'tripo_then_local' | 'local_auto_rig' | 'provider_only' | 'skip';
+
+export type ExternalRigType = 'biped' | 'quadruped' | 'avian' | 'hexapod' | 'octopod';
+
+export interface ExternalMeshTelemetry {
+  glbUrl: string;
+  providerBackend: External3DGeneratorBackend;
+  providerTaskId?: string | null;
+  rigSource: 'embedded' | 'auto_rigged' | 'none';
+  boneCount: number;
+  hasMixamoMap: boolean;
+  isTPoseDetected: boolean;
+  armElevationDeg?: number;
+  triangleCount: number;
+  vertexCount: number;
+  heightM: number;
+  widthM: number;
+  depthM: number;
+  symmetryScore: number;
+  creditsConsumed?: number;
+  viewportSnapshotDataUrl?: string | null;
+}
+
+export interface RigAndAnimateStageResult {
+  attempted: boolean;
+  success: boolean;
+  rigMethod: 'tripo_v3_mixamo' | 'meshy_humanoid' | 'local_auto_rigger' | 'embedded_rig' | 'skipped' | 'failed';
+  riggedGlbUrl: string | null;
+  rigTaskId?: string | null;
+  boneCount: number;
+  hasMixamoMap: boolean;
+  activeClipId: string;
+  verifiedClips: string[];
+  creditsConsumed?: number;
+  summary: string;
+  error?: string;
+}
+
+export interface External3DGenerationBridge {
+  generateModel: (args: {
+    backend: Exclude<External3DGeneratorBackend, 'local_procedural'>;
+    prompt: string;
+    negativeConstraints: string[];
+    round: number;
+    maxRounds: number;
+    priorTaskId?: string | null;
+    priorIssues: CritiqueIssue[];
+    refinementMode: 'fresh_prompt' | 'retexture';
+    spec: AssetSpec;
+    onProgress?: (stage: string, pct?: number) => void;
+  }) => Promise<{
+    glbUrl: string;
+    taskId: string;
+    providerLabel: string;
+    creditsConsumed?: number;
+    telemetry: ExternalMeshTelemetry;
+    specPatch?: Partial<AssetSpec>;
+  }>;
+  rigAndAnimateModel?: (args: {
+    backend: External3DGeneratorBackend;
+    glbUrl: string;
+    taskId?: string | null;
+    rigStrategy: AutoRigStrategy;
+    rigType: ExternalRigType;
+    targetClipId: string;
+    animationSuite: string[];
+    spec: AssetSpec;
+    onProgress?: (stage: string, pct?: number) => void;
+  }) => Promise<RigAndAnimateStageResult>;
+}
+
+export interface ExternalGeneratorWorkflowOptions {
+  backend: External3DGeneratorBackend;
+  autoRigAndAnimate?: boolean;
+  rigStrategy?: AutoRigStrategy;
+  rigType?: ExternalRigType;
+  targetClipId?: string;
+  animationSuite?: string[];
+  bridge?: External3DGenerationBridge;
+}
+
 export interface CriticAgentConfig {
   id: string;
   name: string;
@@ -65,6 +153,10 @@ export interface CritiqueVerdict {
   summary: string;
   issues: CritiqueIssue[];
   suggestedToolPatch: Partial<AssetSpec>;
+  sendBackToGenerator?: boolean;
+  revisedPromptForGenerator?: string;
+  recommendedRigType?: ExternalRigType;
+  recommendedClipId?: string;
   executionMode: 'live_llm' | 'offline_deterministic';
   tokensUsed: number;
   costUsd: number;
@@ -85,6 +177,13 @@ export interface CritiqueRoundResult {
   generatorMode: 'live_llm' | 'offline_deterministic';
   generatorProvider: LlmProviderId | 'offline_generator';
   generatorModel: string;
+  externalProviderBackend?: External3DGeneratorBackend;
+  externalPromptSent?: string;
+  externalTaskId?: string | null;
+  externalGlbUrl?: string | null;
+  externalTelemetry?: ExternalMeshTelemetry | null;
+  sentBackToGenerator?: boolean;
+  nextRefinementPrompt?: string;
   appliedPatch: Partial<AssetSpec>;
   toolCalls: CritiqueToolCall[];
   verdicts: CritiqueVerdict[];
@@ -102,6 +201,7 @@ export interface CritiqueWorkflowConfig {
   minApprovalScore?: number;
   requireAllCriticsApproved?: boolean;
   generator?: GeneratorAgentConfig;
+  externalGenerator?: ExternalGeneratorWorkflowOptions;
   critics?: CriticAgentConfig[];
   llmProviders?: LlmProviderKeyConfig[];
   thresholdPolicy?: ThresholdPolicy;
@@ -109,14 +209,18 @@ export interface CritiqueWorkflowConfig {
   metrics?: PerformanceMetrics;
   fallbackToOfflineOnError?: boolean;
   onRoundComplete?: (round: CritiqueRoundResult) => void;
+  onStageProgress?: (stage: string, pct?: number) => void;
 }
 
 export interface CritiqueWorkflowResult {
   workflowId: string;
   prompt: string;
+  modelGeneratorBackend: External3DGeneratorBackend;
   status: 'approved' | 'max_rounds_reached' | 'threshold_blocked' | 'error';
   initialSpec: AssetSpec;
   finalSpec: AssetSpec;
+  finalGlbUrl?: string | null;
+  riggingStage?: RigAndAnimateStageResult;
   rounds: CritiqueRoundResult[];
   finalScore: number;
   totalTokens: number;
@@ -537,12 +641,19 @@ function synthesizeOfflineInitialPatch(prompt: string, current: AssetSpec): {
 /**
  * Deterministic offline QA critic evaluators — zero API keys required!
  */
+interface ExternalCriticContext {
+  backend: External3DGeneratorBackend;
+  promptSent: string;
+  telemetry: ExternalMeshTelemetry;
+}
+
 function evaluateOfflineCritic(
   critic: CriticAgentConfig,
   spec: AssetSpec,
   prompt: string,
   minApprovalScore: number,
-  metrics?: PerformanceMetrics
+  metrics?: PerformanceMetrics,
+  externalContext?: ExternalCriticContext
 ): CritiqueVerdict {
   const startedAt = Date.now();
   const issues: CritiqueIssue[] = [];
@@ -858,6 +969,59 @@ function evaluateOfflineCritic(
     }
   }
 
+  let sendBackToGenerator = false;
+  let revisedPromptForGenerator: string | undefined;
+
+  if (externalContext?.telemetry) {
+    const t = externalContext.telemetry;
+    if (critic.specialty === 'topology_qa' && t.triangleCount > 90000) {
+      score -= 1.8;
+      sendBackToGenerator = true;
+      issues.push({
+        severity: 'major',
+        area: 'external_mesh_polycount',
+        description: `Generated ${t.providerBackend} mesh has ${t.triangleCount.toLocaleString()} tris (near 100k rigging limit).`,
+        suggestedFix: 'Regenerate with cleaner low-to-mid-poly game topology and simplified silhouette.'
+      });
+    }
+    if (critic.specialty === 'game_rigging') {
+      if (t.symmetryScore < 0.70) {
+        score -= 1.9;
+        sendBackToGenerator = true;
+        issues.push({
+          severity: 'major',
+          area: 'tpose_symmetry',
+          description: `Generated mesh left/right symmetry score is ${(t.symmetryScore * 100).toFixed(0)}% (< 70%), risking asymmetrical auto-rig deformation.`,
+          suggestedFix: 'Send back to generator enforcing strict front-facing symmetric T-pose / A-pose with separated limbs.'
+        });
+      }
+      if (!t.isTPoseDetected && t.boneCount === 0 && /biped/i.test(spec.rigFamily)) {
+        score -= 1.5;
+        sendBackToGenerator = true;
+        issues.push({
+          severity: 'major',
+          area: 'tpose_limb_separation',
+          description: 'Generated static mesh arms appear close to the torso rather than a clean T-pose / A-pose.',
+          suggestedFix: 'Regenerate with arms held clearly outward in a symmetric T-pose or 45-degree A-pose for clean rigging.'
+        });
+      }
+    }
+    if (critic.specialty === 'visual_quality' && t.heightM < 0.35) {
+      score -= 2.0;
+      sendBackToGenerator = true;
+      issues.push({
+        severity: 'critical',
+        area: 'collapsed_geometry',
+        description: `Generated mesh bounding height (${t.heightM.toFixed(2)}m) looks collapsed or incomplete.`,
+        suggestedFix: 'Regenerate full-body standing figure from head to feet with no floating pedestal.'
+      });
+    }
+    if (sendBackToGenerator) {
+      const fixHints = issues.map((i) => i.suggestedFix).join(' ');
+      revisedPromptForGenerator = `${prompt}, strict symmetric T-pose facing forward, arms outstretched away from torso, legs slightly apart, clean watertight game-ready PBR topology, no base or pedestal. Fix: ${fixHints}`;
+    }
+  }
+
   const finalScore = Number(Math.max(1, Math.min(10, score)).toFixed(1));
   const approved = finalScore >= minApprovalScore && !issues.some((i) => i.severity === 'critical');
 
@@ -870,15 +1034,55 @@ function evaluateOfflineCritic(
     score: finalScore,
     approved,
     summary: approved
-      ? `${critic.name} approved the AssetSpec (${finalScore}/10) with zero blocking issues.`
-      : `${critic.name} flagged ${issues.length} issue(s) (${finalScore}/10) and proposed an automated patch.`,
+      ? `${critic.name} approved the ${externalContext ? externalContext.backend : 'AssetSpec'} output (${finalScore}/10) with zero blocking issues.`
+      : `${critic.name} flagged ${issues.length} issue(s) (${finalScore}/10)${sendBackToGenerator ? ' and requested provider re-generation' : ' and proposed an automated patch'}.`,
     issues,
     suggestedToolPatch,
+    sendBackToGenerator: sendBackToGenerator || (!approved && Boolean(externalContext)),
+    revisedPromptForGenerator,
+    recommendedRigType: /quadruped/i.test(spec.rigFamily) ? 'quadruped' : 'biped',
+    recommendedClipId: spec.activeClipId || 'idle',
     executionMode: 'offline_deterministic',
     tokensUsed: 0,
     costUsd: 0,
     latencyMs: Math.max(1, Date.now() - startedAt)
   };
+}
+
+export function buildRigReadyExternalPrompt(
+  userPrompt: string,
+  round: number,
+  priorVerdicts: CritiqueVerdict[],
+  rigType: ExternalRigType = 'biped'
+): string {
+  const clean = userPrompt.trim();
+  const poseDirective =
+    rigType === 'quadruped'
+      ? 'standing in neutral symmetrical four-legged stance facing forward, four legs clearly separated, clean watertight game-ready PBR textures, no pedestal or ground base'
+      : 'standing in strict symmetrical T-pose facing forward (+Z), arms outstretched horizontally away from torso, fingers straight, legs slightly apart, full body head to toe, clean watertight game-ready PBR topology, no pedestal or ground base';
+
+  if (round <= 1 || priorVerdicts.length === 0) {
+    if (/t-?pose|a-?pose/i.test(clean)) {
+      return `${clean}, full body head to toe, symmetrical facing forward, clean watertight game-ready PBR textures, no pedestal`;
+    }
+    return `${clean}, ${poseDirective}`;
+  }
+
+  const explicitRevisions = priorVerdicts
+    .map((v) => v.revisedPromptForGenerator?.trim())
+    .filter((s): s is string => Boolean(s && s.length > 12));
+  if (explicitRevisions.length > 0) {
+    return `${explicitRevisions[0]} (Refinement pass #${round}: ${poseDirective})`;
+  }
+
+  const issueFixes = priorVerdicts
+    .flatMap((v) => v.issues)
+    .slice(0, 4)
+    .map((i) => i.suggestedFix || i.description)
+    .filter(Boolean)
+    .join('; ');
+
+  return `${clean}, ${poseDirective}${issueFixes ? `. Improvements for pass #${round}: ${issueFixes}` : ''}`;
 }
 
 async function runSingleCritic(
@@ -892,26 +1096,53 @@ async function runSingleCritic(
   thresholdPolicy: ThresholdPolicy,
   ledger: TokenUsageLedger,
   metrics: PerformanceMetrics | undefined,
-  fallbackToOfflineOnError: boolean
+  fallbackToOfflineOnError: boolean,
+  externalContext?: ExternalCriticContext
 ): Promise<CritiqueVerdict> {
   const providerCfg = resolveProviderConfig(critic.providerKeyId, providers);
   if (!providerCfg) {
-    return evaluateOfflineCritic(critic, spec, prompt, minApprovalScore, metrics);
+    return evaluateOfflineCritic(critic, spec, prompt, minApprovalScore, metrics, externalContext);
   }
 
   const model = critic.model || providerCfg.defaultModel;
   const userMessage = JSON.stringify(
     {
-      task: 'Critique this ModelScaper AssetSpec and propose a minimal JSON patch if needed.',
+      task: externalContext
+        ? `Critique this live ${externalContext.backend} 3D model generated in round ${round}. Evaluate whether it matches the user prompt, has clean T-pose/A-pose symmetry and limb separation for automatic rigging, and clean game-ready PBR topology. If it needs improvements before rigging, set approved=false, sendBackToGenerator=true, and write a concrete revisedPromptForGenerator to send back to ${externalContext.backend}.`
+        : 'Critique this ModelScaper AssetSpec and propose a minimal JSON patch if needed.',
       userPrompt: prompt,
       round,
       minApprovalScore,
       engineBudget: ENGINE_PROFILES[spec.engineProfile],
       performanceMetrics: metrics ?? null,
+      external3DAsset: externalContext
+        ? {
+            providerBackend: externalContext.backend,
+            promptSentToProvider: externalContext.promptSent,
+            glbUrl: externalContext.telemetry.glbUrl,
+            triangleCount: externalContext.telemetry.triangleCount,
+            vertexCount: externalContext.telemetry.vertexCount,
+            boneCount: externalContext.telemetry.boneCount,
+            rigSource: externalContext.telemetry.rigSource,
+            hasMixamoMap: externalContext.telemetry.hasMixamoMap,
+            isTPoseDetected: externalContext.telemetry.isTPoseDetected,
+            armElevationDeg: externalContext.telemetry.armElevationDeg ?? null,
+            dimensionsM: {
+              height: externalContext.telemetry.heightM,
+              width: externalContext.telemetry.widthM,
+              depth: externalContext.telemetry.depthM
+            },
+            symmetryScore: externalContext.telemetry.symmetryScore
+          }
+        : null,
       assetSpec: spec,
       requiredOutputJsonSchema: {
         score: 'number (1..10)',
         approved: 'boolean',
+        sendBackToGenerator: 'boolean (true if the 3D provider should regenerate with revisedPromptForGenerator)',
+        revisedPromptForGenerator: 'string (optional improved 3D prompt for Tripo3D/Meshy/provider if not approved)',
+        recommendedRigType: "'biped' | 'quadruped' | 'avian' | 'hexapod' | 'octopod'",
+        recommendedClipId: 'string (e.g. idle, run, sprint, attack_sword, rifle_run_shoot)',
         summary: 'string',
         issues: [{ severity: 'critical|major|minor', area: 'string', description: 'string', suggestedFix: 'string' }],
         suggestedToolPatch: 'Partial<AssetSpec> object (only fields to change)'
@@ -975,6 +1206,28 @@ async function runSingleCritic(
         ? (parsed.suggestedToolPatch as Partial<AssetSpec>)
         : {};
 
+    const sendBackToGenerator =
+      typeof parsed.sendBackToGenerator === 'boolean'
+        ? parsed.sendBackToGenerator
+        : Boolean(externalContext && !approved);
+    const revisedPromptForGenerator =
+      typeof parsed.revisedPromptForGenerator === 'string' && parsed.revisedPromptForGenerator.trim()
+        ? parsed.revisedPromptForGenerator.trim()
+        : undefined;
+    const rawRigType = String(parsed.recommendedRigType || '');
+    const recommendedRigType: ExternalRigType | undefined =
+      rawRigType === 'biped' ||
+      rawRigType === 'quadruped' ||
+      rawRigType === 'avian' ||
+      rawRigType === 'hexapod' ||
+      rawRigType === 'octopod'
+        ? rawRigType
+        : undefined;
+    const recommendedClipId =
+      typeof parsed.recommendedClipId === 'string' && parsed.recommendedClipId.trim()
+        ? parsed.recommendedClipId.trim()
+        : undefined;
+
     return {
       criticId: critic.id,
       criticName: critic.name,
@@ -986,6 +1239,10 @@ async function runSingleCritic(
       summary: typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim() : resp.content.slice(0, 240),
       issues,
       suggestedToolPatch,
+      sendBackToGenerator,
+      revisedPromptForGenerator,
+      recommendedRigType,
+      recommendedClipId,
       executionMode: 'live_llm',
       tokensUsed: resp.usage.totalTokens,
       costUsd: resp.estimatedCostUsd,
@@ -995,7 +1252,7 @@ async function runSingleCritic(
     if (err instanceof ThresholdExceededError || !fallbackToOfflineOnError) {
       throw err;
     }
-    const fallback = evaluateOfflineCritic(critic, spec, prompt, minApprovalScore, metrics);
+    const fallback = evaluateOfflineCritic(critic, spec, prompt, minApprovalScore, metrics, externalContext);
     return {
       ...fallback,
       summary: `${fallback.summary} (Live ${providerCfg.label} fallback: ${(err as Error).message})`
@@ -1005,8 +1262,12 @@ async function runSingleCritic(
 
 /**
  * Executes a multi-agent Generate -> Critique (1..N independent critics) -> Refine loop
- * for up to `maxRounds` (1..4). Works seamlessly with live LLM API keys AND with
- * deterministic offline QA critique fallback when zero API keys are configured.
+ * for up to `maxRounds` (1..4). Supports BOTH:
+ *  - Local Procedural Engine (fast AssetSpec synthesis & refinement)
+ *  - External 3D Providers (Tripo3D, Meshy.ai, Sculta, Google GNM): engineers T-pose-ready prompts,
+ *    generates live GLBs, sends real mesh telemetry to critics, routes critic rejections BACK to the
+ *    3D provider with refined prompts, and runs the post-approval Rigging & Animation Agent to rig
+ *    the static T-pose (Tripo3D Mixamo Rig + Local T-Pose Auto-Rigger fallback) and bind Mesh2Motion clips!
  */
 export async function runCritiqueImprovementLoop(
   config: CritiqueWorkflowConfig
@@ -1020,6 +1281,12 @@ export async function runCritiqueImprovementLoop(
   const ledger = config.ledger ?? globalTokenLedger;
   const fallbackToOfflineOnError = config.fallbackToOfflineOnError ?? true;
 
+  const extCfg = config.externalGenerator;
+  const modelGeneratorBackend: External3DGeneratorBackend = extCfg?.backend ?? 'local_procedural';
+  const useExternalProvider = Boolean(
+    modelGeneratorBackend !== 'local_procedural' && extCfg?.bridge?.generateModel
+  );
+
   const activeCritics = (config.critics ?? createDefaultCriticAgents()).filter((c) => c.enabled);
   const effectiveCritics = activeCritics.length > 0 ? activeCritics : [DEFAULT_CRITIC_AGENTS[0]];
   const generatorProvider = resolveProviderConfig(config.generator?.providerKeyId, providers);
@@ -1029,6 +1296,41 @@ export async function runCritiqueImprovementLoop(
   let totalTokens = 0;
   let totalCostUsd = 0;
   let lastVerdicts: CritiqueVerdict[] = [];
+  let latestExternalGlbUrl: string | null = currentSpec.externalGlbUrl ?? null;
+  let latestExternalTaskId: string | null = null;
+  let effectiveRigType: ExternalRigType =
+    extCfg?.rigType ?? (/quadruped/i.test(currentSpec.rigFamily) ? 'quadruped' : 'biped');
+  let effectiveTargetClipId = extCfg?.targetClipId || currentSpec.activeClipId || 'run';
+
+  const runPostApprovalRigAndAnimate = async (): Promise<RigAndAnimateStageResult | undefined> => {
+    if (!extCfg || extCfg.autoRigAndAnimate === false || !extCfg.bridge?.rigAndAnimateModel) {
+      return undefined;
+    }
+    const targetGlb = latestExternalGlbUrl || currentSpec.externalGlbUrl;
+    if (!targetGlb) return undefined;
+
+    config.onStageProgress?.('Rigging & Animation Agent: rigging T-pose and binding Mesh2Motion clips...', 82);
+    const rigRes = await extCfg.bridge.rigAndAnimateModel({
+      backend: modelGeneratorBackend,
+      glbUrl: targetGlb,
+      taskId: latestExternalTaskId,
+      rigStrategy: extCfg.rigStrategy ?? 'tripo_then_local',
+      rigType: effectiveRigType,
+      targetClipId: effectiveTargetClipId,
+      animationSuite: extCfg.animationSuite ?? ['idle', 'walk', 'run', 'jump', 'attack_sword'],
+      spec: currentSpec,
+      onProgress: config.onStageProgress
+    });
+
+    if (rigRes.riggedGlbUrl) {
+      latestExternalGlbUrl = rigRes.riggedGlbUrl;
+      currentSpec = mergeAssetSpecPatch(currentSpec, {
+        externalGlbUrl: rigRes.riggedGlbUrl,
+        activeClipId: rigRes.activeClipId || effectiveTargetClipId
+      });
+    }
+    return rigRes;
+  };
 
   try {
     for (let round = 1; round <= maxRounds; round++) {
@@ -1041,9 +1343,140 @@ export async function runCritiqueImprovementLoop(
       let toolCalls: CritiqueToolCall[] = [];
       let roundTokens = 0;
       let roundCostUsd = 0;
+      let externalPromptSent: string | undefined;
+      let externalTaskId: string | null = null;
+      let externalGlbUrl: string | null = null;
+      let externalTelemetry: ExternalMeshTelemetry | null = null;
 
       // Step 1: Generate (Round 1) or Refine (Round 2+)
-      if (generatorProvider) {
+      if (useExternalProvider && extCfg?.bridge) {
+        const extBackend = modelGeneratorBackend as Exclude<External3DGeneratorBackend, 'local_procedural'>;
+        config.onStageProgress?.(`Round ${round}/${maxRounds}: Prompt Engineer crafting T-pose prompt for ${extBackend}...`, 12);
+
+        const fallbackPrompt = buildRigReadyExternalPrompt(config.prompt, round, lastVerdicts, effectiveRigType);
+        let providerPrompt = fallbackPrompt;
+        const negativeConstraints = ['pedestal', 'ground base', 'asymmetrical pose', 'fused legs', 'floating artifacts'];
+
+        if (generatorProvider) {
+          const model = config.generator?.model || generatorProvider.defaultModel;
+          const sysPrompt =
+            config.generator?.systemPrompt ??
+            `You are ModelScaper 3D Prompt & Refinement Engineer driving ${extBackend}. Return strict JSON: {"providerPrompt": string, "refinementMode": "fresh_prompt"|"retexture", "summary": string, "rigType": "biped"|"quadruped"|"avian", "recommendedClipId": string, "patch": Partial<AssetSpec>}. Always enforce symmetrical T-pose/A-pose facing forward (+Z) with arms clear of torso for rigging and zero floating pedestal.`;
+          const userPayload = JSON.stringify(
+            {
+              round,
+              target3DProvider: extBackend,
+              userGoal: config.prompt,
+              priorPromptSent: round > 1 ? rounds[rounds.length - 1]?.externalPromptSent : null,
+              priorTelemetry: round > 1 ? rounds[rounds.length - 1]?.externalTelemetry : null,
+              priorCritiques:
+                round === 1
+                  ? []
+                  : lastVerdicts.map((v) => ({
+                      critic: v.criticName,
+                      score: v.score,
+                      approved: v.approved,
+                      sendBackToGenerator: v.sendBackToGenerator,
+                      revisedPromptForGenerator: v.revisedPromptForGenerator,
+                      issues: v.issues
+                    }))
+            },
+            null,
+            2
+          );
+
+          try {
+            const genResp = await invokeLlmWithLedger(
+              generatorProvider,
+              {
+                model,
+                messages: [
+                  { role: 'system', content: sysPrompt },
+                  { role: 'user', content: userPayload }
+                ],
+                temperature: round === 1 ? 0.35 : 0.2,
+                maxTokens: 1200,
+                responseFormat: 'json'
+              },
+              {
+                ledger,
+                thresholdPolicy,
+                role: 'generator',
+                workflowId,
+                round
+              }
+            );
+            const parsed = extractJsonBlock(genResp.content);
+            if (typeof parsed?.providerPrompt === 'string' && parsed.providerPrompt.trim().length > 8) {
+              providerPrompt = parsed.providerPrompt.trim();
+            }
+            if (parsed?.patch && typeof parsed.patch === 'object') {
+              appliedPatch = parsed.patch as Partial<AssetSpec>;
+            }
+            if (typeof parsed?.recommendedClipId === 'string' && parsed.recommendedClipId.trim()) {
+              effectiveTargetClipId = parsed.recommendedClipId.trim();
+            }
+            generatorSummary =
+              typeof parsed?.summary === 'string' && parsed.summary.trim()
+                ? parsed.summary.trim()
+                : `Round ${round} prompt engineered via ${genResp.model} for ${extBackend}.`;
+            generatorMode = 'live_llm';
+            generatorProviderId = generatorProvider.providerId;
+            generatorModel = genResp.model;
+            roundTokens += genResp.usage.totalTokens;
+            roundCostUsd += genResp.estimatedCostUsd;
+          } catch (err) {
+            if (err instanceof ThresholdExceededError || !fallbackToOfflineOnError) throw err;
+            generatorSummary = `Round ${round} rig-ready T-pose prompt synthesized for ${extBackend} (LLM fallback).`;
+          }
+        } else {
+          generatorSummary =
+            round === 1
+              ? `Crafted T-pose rig-ready 3D prompt for ${extBackend}.`
+              : `Refined ${extBackend} prompt incorporating ${lastVerdicts.reduce((n, v) => n + v.issues.length, 0)} critic issue(s) from round ${round - 1}.`;
+        }
+
+        externalPromptSent = providerPrompt;
+        const priorIssues = lastVerdicts.flatMap((v) => v.issues);
+        const onlyTextureIssues =
+          round > 1 &&
+          priorIssues.length > 0 &&
+          priorIssues.every((i) => /texture|material|color|pbr|albedo/i.test(`${i.area} ${i.description}`));
+
+        config.onStageProgress?.(`Round ${round}/${maxRounds}: Generating 3D model via ${extBackend}...`, 28);
+        const genOut = await extCfg.bridge.generateModel({
+          backend: extBackend,
+          prompt: providerPrompt,
+          negativeConstraints,
+          round,
+          maxRounds,
+          priorTaskId: latestExternalTaskId,
+          priorIssues,
+          refinementMode: onlyTextureIssues && latestExternalTaskId ? 'retexture' : 'fresh_prompt',
+          spec: specBefore,
+          onProgress: config.onStageProgress
+        });
+
+        externalTaskId = genOut.taskId;
+        externalGlbUrl = genOut.glbUrl;
+        externalTelemetry = genOut.telemetry;
+        latestExternalTaskId = genOut.taskId;
+        latestExternalGlbUrl = genOut.glbUrl;
+
+        appliedPatch = deepMergePatches([
+          appliedPatch,
+          genOut.specPatch ?? {},
+          { externalGlbUrl: genOut.glbUrl }
+        ]);
+        generatorSummary = `${generatorSummary} Generated via ${genOut.providerLabel} (${genOut.telemetry.triangleCount.toLocaleString()} tris, ${genOut.telemetry.boneCount} bones, symmetry ${(genOut.telemetry.symmetryScore * 100).toFixed(0)}%).`;
+        toolCalls = [
+          {
+            tool: round === 1 ? `generate_${extBackend}` : `refine_${extBackend}`,
+            args: { prompt: providerPrompt, taskId: genOut.taskId, glbUrl: genOut.glbUrl },
+            result: `${genOut.providerLabel} GLB ready (${genOut.telemetry.triangleCount.toLocaleString()} tris)`
+          }
+        ];
+      } else if (generatorProvider) {
         const model = config.generator?.model || generatorProvider.defaultModel;
         const sysPrompt =
           config.generator?.systemPrompt ??
@@ -1159,6 +1592,16 @@ export async function runCritiqueImprovementLoop(
       currentSpec = specAfter;
 
       // Step 2: Run all enabled Secondary Opinion Critique Agents (in parallel!)
+      config.onStageProgress?.(`Round ${round}/${maxRounds}: Running ${effectiveCritics.length} Critic Agents...`, 62);
+      const externalCriticCtx: ExternalCriticContext | undefined =
+        useExternalProvider && externalTelemetry && externalPromptSent
+          ? {
+              backend: modelGeneratorBackend,
+              promptSent: externalPromptSent,
+              telemetry: externalTelemetry
+            }
+          : undefined;
+
       const verdicts = await Promise.all(
         effectiveCritics.map((critic) =>
           runSingleCritic(
@@ -1172,7 +1615,8 @@ export async function runCritiqueImprovementLoop(
             thresholdPolicy,
             ledger,
             config.metrics,
-            fallbackToOfflineOnError
+            fallbackToOfflineOnError,
+            externalCriticCtx
           )
         )
       );
@@ -1180,6 +1624,8 @@ export async function runCritiqueImprovementLoop(
       for (const v of verdicts) {
         roundTokens += v.tokensUsed;
         roundCostUsd += v.costUsd;
+        if (v.recommendedRigType) effectiveRigType = v.recommendedRigType;
+        if (v.recommendedClipId) effectiveTargetClipId = v.recommendedClipId;
       }
 
       const totalWeight = effectiveCritics.reduce((acc, c) => acc + (c.weight > 0 ? c.weight : 1), 0);
@@ -1192,6 +1638,11 @@ export async function runCritiqueImprovementLoop(
         ? verdicts.every((v) => v.approved)
         : averageScore >= minApprovalScore;
 
+      const shouldSendBack = Boolean(useExternalProvider && !allApproved && round < maxRounds);
+      const nextRefinementPrompt = shouldSendBack
+        ? buildRigReadyExternalPrompt(config.prompt, round + 1, verdicts, effectiveRigType)
+        : undefined;
+
       totalTokens += roundTokens;
       totalCostUsd = Number((totalCostUsd + roundCostUsd).toFixed(6));
 
@@ -1203,6 +1654,13 @@ export async function runCritiqueImprovementLoop(
         generatorMode,
         generatorProvider: generatorProviderId,
         generatorModel,
+        externalProviderBackend: modelGeneratorBackend,
+        externalPromptSent,
+        externalTaskId,
+        externalGlbUrl,
+        externalTelemetry,
+        sentBackToGenerator: shouldSendBack,
+        nextRefinementPrompt,
         appliedPatch,
         toolCalls,
         verdicts,
@@ -1218,12 +1676,17 @@ export async function runCritiqueImprovementLoop(
       config.onRoundComplete?.(roundResult);
 
       if (allApproved) {
+        const riggingStage = await runPostApprovalRigAndAnimate();
+        config.onStageProgress?.('Workflow complete!', 100);
         return {
           workflowId,
           prompt: config.prompt,
+          modelGeneratorBackend,
           status: 'approved',
           initialSpec: config.initialSpec,
           finalSpec: currentSpec,
+          finalGlbUrl: latestExternalGlbUrl,
+          riggingStage,
           rounds,
           finalScore: averageScore,
           totalTokens,
@@ -1232,12 +1695,17 @@ export async function runCritiqueImprovementLoop(
       }
     }
 
+    const riggingStage = await runPostApprovalRigAndAnimate();
+    config.onStageProgress?.('Workflow finished (max rounds reached).', 100);
     return {
       workflowId,
       prompt: config.prompt,
+      modelGeneratorBackend,
       status: 'max_rounds_reached',
       initialSpec: config.initialSpec,
       finalSpec: currentSpec,
+      finalGlbUrl: latestExternalGlbUrl,
+      riggingStage,
       rounds,
       finalScore: rounds[rounds.length - 1]?.averageScore ?? 0,
       totalTokens,
@@ -1248,9 +1716,11 @@ export async function runCritiqueImprovementLoop(
     return {
       workflowId,
       prompt: config.prompt,
+      modelGeneratorBackend,
       status: isThreshold ? 'threshold_blocked' : 'error',
       initialSpec: config.initialSpec,
       finalSpec: currentSpec,
+      finalGlbUrl: latestExternalGlbUrl,
       rounds,
       finalScore: rounds[rounds.length - 1]?.averageScore ?? 0,
       totalTokens,

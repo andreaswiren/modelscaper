@@ -31,7 +31,9 @@
         "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}",
         "OPENAI_API_KEY": "${OPENAI_API_KEY}",
         "OPENROUTER_API_KEY": "${OPENROUTER_API_KEY}",
-        "GITHUB_TOKEN": "${GITHUB_TOKEN}"
+        "GITHUB_TOKEN": "${GITHUB_TOKEN}",
+        "TRIPO3D_API_KEY": "${TRIPO3D_API_KEY}",
+        "SCULTA_UPSTREAM_URL": "${SCULTA_UPSTREAM_URL}"
       }
     }
   }
@@ -97,15 +99,36 @@ Mounted under `http://localhost:5173/api/providers/tripo3d`:
   - `video2dsprite` — Video/turntable-to-sprite-sheet extraction, keying, and frame packing
 - **Supply-Chain Security Policy**: Auto-updating from GitHub is **permanently disabled** (`autoUpdate: false`) to protect against upstream prompt-injection attacks. All 239 vendored files passed static prompt-injection & exfiltration audit (`0` findings; see `.agents/skills/SECURITY_AUDIT.md` & `.agents/skills/PROVENANCE.json`).
 
-## MCP Tool Catalog (35 Tools)
+## MCP Tool Catalog (36 Tools)
 
-### Multi-Agent Critique, Skills & Governance (Start Here)
+### Multi-Agent Critique, External 3D Generators, Auto-Rigging, Skills & Governance (Start Here)
 - `get_llms_guide` — Returns this `llms.txt` specification for instant agent onboarding.
 - `list_skills` — Lists all audited, SHA-256 pinned local AI assistant skills in `.agents/skills/` (`autoUpdate: false`).
 - `get_skill` — Returns the full `SKILL.md`, bundled scripts, references, and provenance for a vendored skill (`{ "name": "generate2dsprite" }`).
-- `run_critique_workflow` — Executes a 1–4 round **Generate → Critique → Refine** loop with independent secondary-opinion critic personas (`Topology & QA Critic`, `Art Direction Critic`, `Game Rigging Critic`).
-  - Args: `{ "prompt": string, "maxRounds"?: 1..4, "minApprovalScore"?: number, "critics"?: Array<{ id, specialty, providerId?, model?, enabled? }>, "generator"?: { providerId?, model? }, "engineProfile"?: EngineProfileId }`
+- `run_critique_workflow` — Executes a 1–4 round **Generate → Critique → Refine** loop with independent secondary-opinion critic personas (`Topology & QA Critic`, `Art Direction Critic`, `Game Rigging Critic`, `Visual Quality Reviewer`), supporting **both local procedural synthesis AND external 3D generators (`Tripo3D`, `Meshy.ai`, `Sculta`, `Google GNM`)** plus automatic post-approval rigging & animation.
+  - Args:
+    ```json
+    {
+      "prompt": "armored paladin knight with kite shield",
+      "maxRounds": 3,
+      "minApprovalScore": 8.2,
+      "engineProfile": "web_threejs",
+      "modelGenerator": "local_procedural | tripo3d | meshy | sculta | google_gnm",
+      "autoRigAndAnimate": true,
+      "rigStrategy": "tripo_then_local | local_auto_rig | provider_only | skip",
+      "rigType": "biped | quadruped | avian | hexapod | octopod",
+      "targetClipId": "run",
+      "animationSuite": ["idle", "walk", "run", "sprint", "jump_running", "sword_slash_r"],
+      "approvedPaidProvider": false,
+      "generator": { "providerId": "...", "model": "..." },
+      "critics": [{ "id": "...", "specialty": "topology_qa | art_direction | game_rigging | visual_quality | custom", "providerId": "...", "model": "...", "enabled": true }]
+    }
+    ```
+  - **Live External 3D Bridge vs Plan Mode**: When `modelGenerator: "tripo3d"` with `approvedPaidProvider: true` and `TRIPO3D_API_KEY` (or `modelGenerator: "sculta"` with `SCULTA_UPSTREAM_URL`), the MCP server executes live 3D mesh generation, inspects GLB topology/bounds/symmetry telemetry, runs critic-driven **Send-Back-to-Provider** refinement rounds, and triggers post-approval auto-rigging. When provider credentials or paid approval are not configured on the MCP container, it runs full critique + T-pose prompt refinement rounds and returns a structured `externalExecutionPlan` pointing to the Studio `/api/providers/tripo3d` (or `/api/providers/sculta/eval`, `/api/providers/gnm/generate`) bridge.
   - Works with live LLM API keys (Anthropic, OpenAI, GitHub Copilot, OpenRouter, Custom OpenAI-compatible), headless CLIs (`claude_code_cli`, `codex_cli`, `github_copilot`, `antigravity_cli`), AND automatically falls back to deterministic offline QA critics when no credentials are configured.
+- `rig_and_animate_model` — **Automatic Rigging & Animation Agent** that converts static T-pose 3D GLBs (from Tripo3D, Meshy.ai, Sculta, or local uploads) into Mixamo-rigged, Mesh2Motion-animated characters.
+  - Args: `{ "glbUrl": string, "providerBackend": "tripo3d" | "meshy" | "sculta" | "local_upload", "tripoTaskId"?: string, "rigStrategy"?: "tripo_then_local" | "local_auto_rig" | "provider_only", "rigType"?: "biped" | "quadruped" | "avian" | "hexapod" | "octopod", "targetClipId"?: string, "animationSuite"?: string[], "approvedPaidProvider"?: boolean }`
+  - Behavior: When `providerBackend === "tripo3d"`, `tripoTaskId`, `approvedPaidProvider: true`, and `TRIPO3D_API_KEY` are present (and `rigStrategy !== "local_auto_rig"`), executes Tripo3D v3 `/animations/rig-check` + `/animations/rig` (`spec: "mixamo"`) and polls for the rigged GLB. Otherwise (or on cloud rig fallback under `tripo_then_local`), configures ModelScaper's zero-credit built-in **22-Bone Mixamo Local T-Pose Auto-Rigger** (`autoRigStaticHumanoidGlb`) + **Mesh2Motion 50-Clip Retargeter** and returns a structured rigging & animation manifest (`rigMethod`, `targetClipId`, `animationSuite`, `studioLoadSpec`).
 - `get_token_usage` — Returns full token & cost telemetry (`tokensIn`, `tokensOut`, `cacheReadTokens`, `cacheWriteTokens`, `estimatedCostUsd`, breakdowns by provider/API key/model/role, active threshold policy, and recent call log).
 
 ### Asset Synthesis & Versioning
@@ -147,23 +170,46 @@ Mounted under `http://localhost:5173/api/providers/tripo3d`:
 
 ModelScaper encourages **cross-model second opinions** before shipping any asset:
 
-1. **Generator Agent** (`role: "generator"`) drafts or refines an `AssetSpec` JSON patch from the user prompt.
+1. **Generator Agent** (`role: "generator"`) drafts or refines an `AssetSpec` JSON patch (or a rig-ready T-pose prompt for an external 3D generator) from the user prompt.
 2. **Secondary Opinion Critics** (`role: "critic"`) run in parallel, each assignable to a **different LLM provider, headless CLI, or model** (e.g., Generator on `claude_code_cli/claude-sonnet-5-6`, Topology/QA Critic on `codex_cli/gpt-6.3-astra`, Art Direction Critic on `antigravity_cli/gemini-neon`, Game Rigging Critic on `github_copilot/openai/gpt-6.3-astra`):
-   - **Topology & QA Critic** (`topology_qa`): enforces engine triangle caps, LOD detail level, scale in metres, and draw-call efficiency.
+   - **Topology & QA Critic** (`topology_qa`): enforces engine triangle caps, LOD detail level, scale in metres, external mesh polycount (`< 90k` tris for clean auto-rigging), and draw-call efficiency.
    - **Art Direction Critic** (`art_direction`): enforces look-specific shader parameters (`shadeSteps`, `outlineWidth`, `eyeScale`, `rimLight`), silhouette mass, and color contrast.
-   - **Game Rigging Critic** (`game_rigging`): enforces `rigFamily` alignment, `jointLimitProfile` safety, weapon-to-hand-pose grip matching, and clip compatibility.
+   - **Game Rigging Critic** (`game_rigging`): enforces `rigFamily` alignment, `jointLimitProfile` safety, weapon-to-hand-pose grip matching, clip compatibility, and external GLB T-pose symmetry & limb clearance (`symmetryScore >= 0.70`, arms outstretched away from torso).
+   - **Visual Quality Reviewer** (`visual_quality`): enforces AAA silhouette quality, PBR surface richness, gear coverage, grounded `Y = 0` stance, and non-collapsed mesh height.
 3. **Structured `CritiqueVerdict`**:
    ```json
    {
-     "criticId": "critic-topology-qa",
+     "criticId": "critic-game-rigging",
      "score": 8.8,
      "approved": true,
-     "summary": "Asset meets Mobile URP LOD0 triangle and bone caps.",
+     "summary": "Symmetric T-pose verified with clear arm separation and game-ready polycount.",
      "issues": [],
-     "suggestedToolPatch": {}
+     "suggestedToolPatch": {},
+     "sendBackToGenerator": false,
+     "revisedPromptForGenerator": null,
+     "recommendedRigType": "biped",
+     "recommendedClipId": "run"
    }
    ```
 4. **Refine Loop**: Repeats for `1..4` rounds until all active critics approve (default threshold `>= 8.2/10` with zero `critical` issues) or `maxRounds` is reached.
+
+### External 3D Generator Critique Loops & Send-Back-to-Provider Refinement
+
+Pass `modelGenerator` to `run_critique_workflow` to drive **Tripo3D (`tripo3d`)**, **Meshy.ai (`meshy`)**, **Sculta (`sculta`)**, or **Google GNM (`google_gnm`)** inside the critique loop:
+
+1. **Rig-Ready Prompt Engineering**: Round 1 automatically enforces front-facing (`+Z`) strict symmetrical T-pose/A-pose posture, separated limbs, watertight PBR topology, and zero ground pedestal.
+2. **Real Mesh Telemetry Inspection**: Generated GLBs are inspected for triangle/vertex count, bounding dimensions (`heightM`, `widthM`, `depthM`), left/right `symmetryScore`, embedded bone count, Mixamo mapping, and T-pose arm elevation.
+3. **Critic-Driven Send-Back-to-Provider Loop**: If any critic rejects the mesh (e.g., low T-pose symmetry `< 70%`, arms fused to torso, polycount near the 100k rigging cap, collapsed silhouette, or weak PBR material contrast), `sendBackToGenerator: true` and `revisedPromptForGenerator` feed a targeted fix prompt back to Tripo3D/Meshy/Sculta on the next round (or route texture-only fixes to Tripo3D `/models/texture` retexturing when available).
+4. **Paid Safety Gate & Studio Bridge**: Direct Tripo3D/Meshy generation from MCP requires `approvedPaidProvider: true` (plus `TRIPO3D_API_KEY` on the MCP container). Without container credentials or approval, `run_critique_workflow` never charges credits — it returns the critic-refined prompts and an `externalExecutionPlan` targeting the Studio `/api/providers/tripo3d` proxy.
+
+### Automatic Rigging & Animation Agent (`rig_and_animate_model`)
+
+Once an external 3D model is approved (automatically at the end of `run_critique_workflow` when `autoRigAndAnimate: true`, or standalone via `rig_and_animate_model`), ModelScaper turns the static T-pose GLB into a playable animated character:
+
+1. **Tripo3D v3 Cloud Auto-Rig (`rigStrategy: "tripo_then_local"` or `"provider_only"`)**: Runs `POST /animations/rig-check` followed by `POST /animations/rig` (`spec: "mixamo"`, `rig_type: "biped" | "quadruped" | "avian" | "hexapod" | "octopod"`) and polls `/tasks/{id}` for the Mixamo-rigged GLB.
+2. **Instant 22-Bone Mixamo Local T-Pose Auto-Rigger Fallback (`autoRigStaticHumanoidGlb`)**: When `rigStrategy: "local_auto_rig"`, or whenever Tripo3D cloud rigging is unavailable, skipped, or reports `riggable: false` under `tripo_then_local`, ModelScaper binds its built-in zero-credit **22-Bone Mixamo Local T-Pose Auto-Rigger** (`mixamorigHips` through `mixamorigRightToeBase`).
+3. **Mesh2Motion 50-Clip Retargeter**: Retargets the rigged skeleton against ModelScaper's CC0-1.0 Mesh2Motion animation library (`/animations/mesh2motion/manifest.json`) for instant playback of `targetClipId` (`run`, `sprint`, `sword_slash_r`, `jump_running`, etc.) and the requested `animationSuite`, returning a ready-to-load `studioLoadSpec`.
+
 
 ## LLM Providers, Headless Agent CLIs & Token Threshold Governance
 

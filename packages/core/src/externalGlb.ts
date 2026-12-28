@@ -12,6 +12,12 @@ import {
   type Mesh2MotionClipMeta,
   type TargetRigRestSnapshot
 } from './mesh2motionRetarget';
+import {
+  analyzeExternalGlbMesh,
+  autoRigStaticHumanoidGlb,
+  type ExternalMeshDiagnostics,
+  type ExternalRigSource
+} from './autoRigger';
 
 export interface BonePoseOverride {
   rotDeg: [number, number, number];
@@ -27,6 +33,8 @@ export interface ExternalGlbCharacterHandle {
   bones: Record<string, THREE.Object3D>;
   morphTargetNames: string[];
   isHeadOnly: boolean;
+  rigSource: ExternalRigSource;
+  diagnostics: ExternalMeshDiagnostics;
   anchors: GearAnchorSet;
   rigSnapshot: TargetRigRestSnapshot | null;
   syncAnchorsToBones: () => void;
@@ -150,13 +158,58 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         }
       }
     }
-    if (node instanceof THREE.Bone || /mixamorig|bone|spine|head|hand|foot|arm|leg/i.test(node.name)) {
+    if (node instanceof THREE.Bone || (!(node instanceof THREE.Mesh) && /mixamorig|bone|spine|head|hand|foot|arm|leg/i.test(node.name))) {
       bones[node.name] = node;
       restQuats.set(node, node.quaternion.clone());
       restPositions.set(node, node.position.clone());
       foundBones.push(node);
     }
   });
+
+  // Auto-rig static unrigged T-pose / A-pose humanoid GLBs (0 bones, 0 SkinnedMeshes)
+  let rigSource: ExternalRigSource = foundBones.length > 0 ? 'embedded' : 'none';
+  if (foundBones.length === 0 && skinnedMeshes.length === 0 && !/head|face|bust/i.test(url)) {
+    const catStr = String(spec.category ?? '');
+    const rigStr = String(spec.rigFamily ?? '');
+    const isHumanoidSpec =
+      spec.category === 'character_humanoid' ||
+      spec.rigFamily === 'biped_plantigrade' ||
+      spec.rigFamily === 'biped_digitigrade' ||
+      /humanoid|character|biped/i.test(catStr) ||
+      /humanoid|biped/i.test(rigStr);
+
+    let hasTallBipedalProportions = false;
+    if (!isHumanoidSpec) {
+      modelRoot.updateMatrixWorld(true);
+      const preRigBox = new THREE.Box3().setFromObject(modelRoot);
+      const preRigSize = new THREE.Vector3();
+      preRigBox.getSize(preRigSize);
+      const maxHoriz = Math.max(preRigSize.x, preRigSize.z);
+      hasTallBipedalProportions =
+        preRigSize.y > 1e-4 && maxHoriz > 1e-4 && preRigSize.y / maxHoriz >= 0.75;
+    }
+
+    if (isHumanoidSpec || hasTallBipedalProportions) {
+      const autoRig = autoRigStaticHumanoidGlb(modelRoot, { rigFamily: spec.rigFamily });
+      if (autoRig.rigged) {
+        rigSource = 'auto_rigged';
+        skinnedMeshes.length = 0;
+        skinnedMeshes.push(...autoRig.skinnedMeshes);
+        morphMeshes.length = 0;
+        for (const sm of autoRig.skinnedMeshes) {
+          if (sm.morphTargetDictionary && sm.morphTargetInfluences) {
+            morphMeshes.push(sm);
+          }
+        }
+        for (const bone of autoRig.bones) {
+          bones[bone.name] = bone;
+          restQuats.set(bone, bone.quaternion.clone());
+          restPositions.set(bone, bone.position.clone());
+          foundBones.push(bone);
+        }
+      }
+    }
+  }
 
   const findBone = (pat: RegExp) => foundBones.find((b) => pat.test(b.name));
   const mBones = {
@@ -225,6 +278,8 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   }
   root.add(modelRoot);
   root.updateMatrixWorld(true);
+
+  const diagnostics = analyzeExternalGlbMesh(root, foundBones, rigSource);
 
   // CRITICAL: Capture pristine bind-pose rest snapshot, inverse root-space bone quaternions,
   // and exact anatomical MeasuredBodyProfile BEFORE any procedural pose or animation runs!
@@ -1888,6 +1943,8 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     bones,
     morphTargetNames: Array.from(morphNameSet),
     isHeadOnly,
+    rigSource,
+    diagnostics,
     anchors,
     rigSnapshot,
     syncAnchorsToBones,

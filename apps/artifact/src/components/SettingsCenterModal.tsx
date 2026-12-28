@@ -2691,12 +2691,14 @@ registry.register(new MyNewProviderAdapter());`,
                                               type={visible ? 'text' : 'password'}
                                               placeholder={field.placeholder}
                                               value={String(rawVal)}
-                                              onChange={(e) =>
+                                              onChange={(e) => {
+                                                const val = e.target.value;
                                                 updateProvider(selectedProvider.id, (prev) => ({
                                                   ...prev,
-                                                  secrets: { ...prev.secrets, [field.key]: e.target.value }
-                                                }))
-                                              }
+                                                  enabled: val.trim() ? true : prev.enabled,
+                                                  secrets: { ...prev.secrets, [field.key]: val }
+                                                }));
+                                              }}
                                             />
                                             <Button
                                               type="button"

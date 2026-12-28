@@ -289,13 +289,13 @@ async function handleRequest(req, res) {
   const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
   const pathname = urlObj.pathname;
 
-  function getVaultTripoConfig() {
+  function getVaultProviderConfig(adapterId) {
     try {
       const saved = authService.db.getEncryptedStudioConfig('providers');
       if (!Array.isArray(saved)) return { apiKey: '', baseUrl: '' };
       const preferred =
-        saved.find((p) => p?.adapterId === 'tripo3d' && p?.enabled !== false && String(p?.secrets?.apiKey || '').trim()) ||
-        saved.find((p) => p?.adapterId === 'tripo3d' && String(p?.secrets?.apiKey || '').trim());
+        saved.find((p) => p?.adapterId === adapterId && p?.enabled !== false && String(p?.secrets?.apiKey || '').trim()) ||
+        saved.find((p) => p?.adapterId === adapterId && String(p?.secrets?.apiKey || '').trim());
       if (!preferred) return { apiKey: '', baseUrl: '' };
       return {
         apiKey: String(preferred.secrets?.apiKey || '').trim(),
@@ -303,6 +303,51 @@ async function handleRequest(req, res) {
       };
     } catch {
       return { apiKey: '', baseUrl: '' };
+    }
+  }
+
+  function getVaultTripoConfig() {
+    return getVaultProviderConfig('tripo3d');
+  }
+
+  function upsertVaultProviderKey(adapterId, apiKey, baseUrl, actorUsername = 'studio') {
+    const cleanKey = String(apiKey || '').trim();
+    if (!cleanKey) return false;
+    try {
+      const existing = authService.db.getEncryptedStudioConfig('providers');
+      const now = new Date().toISOString();
+      const list = Array.isArray(existing) ? [...existing] : [];
+      const idx = list.findIndex((p) => p?.adapterId === adapterId);
+      if (idx >= 0) {
+        const cur = list[idx];
+        if (String(cur?.secrets?.apiKey || '').trim() === cleanKey && cur?.enabled === true) {
+          return false;
+        }
+        list[idx] = {
+          ...cur,
+          enabled: true,
+          baseUrl: baseUrl || cur.baseUrl,
+          secrets: { ...(cur.secrets || {}), apiKey: cleanKey },
+          updatedAt: now
+        };
+      } else {
+        list.push({
+          id: `${adapterId}-default`,
+          adapterId,
+          displayName: adapterId === 'tripo3d' ? 'Tripo3D (REST v3)' : adapterId === 'meshy' ? 'Meshy.ai (REST v2)' : adapterId,
+          enabled: true,
+          baseUrl: baseUrl || (adapterId === 'tripo3d' ? 'https://openapi.tripo3d.ai/v3' : 'https://api.meshy.ai/openapi/v2'),
+          costPerCreditUsd: adapterId === 'tripo3d' ? 0.01 : 0.02,
+          settings: adapterId === 'tripo3d' && baseUrl ? { regionEndpoint: baseUrl } : {},
+          secrets: { apiKey: cleanKey },
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+      authService.db.setEncryptedStudioConfig('providers', list, actorUsername);
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -1102,7 +1147,10 @@ async function handleRequest(req, res) {
         } catch {
           // ignore transient account balance lookup error
         }
-        const respBody = { configured: true, keySource, baseUrl, balance, balanceError };
+        if (headerKey && !balanceError && (!auth.user || ['creator', 'admin'].includes(auth.user.role))) {
+          upsertVaultProviderKey('tripo3d', headerKey, baseUrl, auth.user?.username || 'studio');
+        }
+        const respBody = { configured: true, keySource, baseUrl, balance, balanceError, vaultSynced: Boolean(headerKey && !balanceError) || keySource === 'server_vault' };
         recordProxyTelemetry({
           req,
           auth,
@@ -1314,6 +1362,38 @@ async function handleRequest(req, res) {
         return sendJson(res, upstream.status, respBody);
       }
 
+      if (req.method === 'POST' && subPath === '/retexture') {
+        const body = await readJsonBody(req);
+        reqBody = body;
+        if (body.approved !== true) {
+          return sendJson(res, 403, { error: 'APPROVAL_REQUIRED: Paid Tripo3D retexturing requires explicit approval.' });
+        }
+        const upstream = await fetch(`${baseUrl}/models/texture`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            input: body.taskId,
+            prompt: String(body.prompt || '').trim() || undefined,
+            pbr: body.pbr !== false
+          })
+        });
+        const respJson = await upstream.json();
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_generated',
+          statusCode: upstream.status,
+          startedAt,
+          requestPayload: reqBody,
+          responsePayload: respJson,
+          title: 'Tripo3D PBR Retexture Submitted',
+          message: `Submitted Tripo3D retexture pass for task ${body.taskId || 'unknown'}`
+        });
+        return sendJson(res, upstream.status, respJson);
+      }
+
       const errBody = { error: 'Unknown Tripo3D proxy route' };
       recordProxyTelemetry({
         req,
@@ -1340,6 +1420,118 @@ async function handleRequest(req, res) {
         responsePayload: errBody
       });
       return sendJson(res, 500, errBody);
+    }
+  }
+
+  // Meshy.ai REST v2 proxy (accepts X-Meshy-Api-Key header, encrypted SQLite vault, or MESHY_API_KEY env var)
+  if (pathname.startsWith('/api/providers/meshy')) {
+    const startedAt = Date.now();
+    const isMutation = req.method === 'POST';
+    const auth = authService.requireAuth(req, res, {
+      minRole: isMutation ? 'creator' : 'viewer',
+      scope: isMutation ? 'studio:write' : 'studio:read'
+    });
+    if (!auth) return;
+
+    const headerKey = typeof req.headers['x-meshy-api-key'] === 'string' ? req.headers['x-meshy-api-key'].trim() : '';
+    const vaultMeshy = getVaultProviderConfig('meshy');
+    const envKey = (process.env.MESHY_API_KEY || '').trim();
+    const apiKey = headerKey || vaultMeshy.apiKey || envKey;
+    const keySource = headerKey ? 'settings' : vaultMeshy.apiKey ? 'server_vault' : envKey ? 'server_env' : 'none';
+    const baseUrl = 'https://api.meshy.ai/openapi/v2';
+    const subPath = pathname.replace('/api/providers/meshy', '');
+
+    try {
+      if (req.method === 'GET' && subPath === '/status') {
+        if (headerKey && (!auth.user || ['creator', 'admin'].includes(auth.user.role))) {
+          upsertVaultProviderKey('meshy', headerKey, baseUrl, auth.user?.username || 'studio');
+        }
+        return sendJson(res, 200, { configured: Boolean(apiKey), keySource, baseUrl });
+      }
+
+      if (!apiKey) {
+        return sendJson(res, 401, {
+          error: 'Meshy.ai API key is not configured (set it in Settings → 3D & Audio Providers or MESHY_API_KEY env var).'
+        });
+      }
+
+      if (req.method === 'POST' && subPath === '/generate') {
+        const body = await readJsonBody(req);
+        if (body.approved !== true) {
+          return sendJson(res, 403, { error: 'APPROVAL_REQUIRED: Paid Meshy.ai generation requires explicit user approval.' });
+        }
+        const prompt = String(body.prompt || '').trim();
+        if (!prompt) return sendJson(res, 400, { error: 'Prompt is required.' });
+        const payload = {
+          mode: body.mode || 'preview',
+          prompt,
+          art_style: body.artStyle || 'realistic',
+          should_remesh: true
+        };
+        const upstream = await fetch(`${baseUrl}/text-to-3d`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(payload)
+        });
+        const respJson = await upstream.json();
+        recordProxyTelemetry({
+          req,
+          auth,
+          pathname,
+          category: 'provider',
+          successEventType: 'asset_generated',
+          triggerNotificationsOnSuccess: true,
+          statusCode: upstream.status,
+          startedAt,
+          requestPayload: payload,
+          responsePayload: respJson,
+          title: 'Meshy.ai Generation Submitted',
+          message: `Submitted Meshy.ai text-to-3d for "${prompt.slice(0, 80)}"`
+        });
+        return sendJson(res, upstream.status, respJson);
+      }
+
+      if (req.method === 'POST' && subPath === '/refine') {
+        const body = await readJsonBody(req);
+        if (body.approved !== true) {
+          return sendJson(res, 403, { error: 'APPROVAL_REQUIRED: Paid Meshy.ai refine requires explicit user approval.' });
+        }
+        const upstream = await fetch(`${baseUrl}/text-to-3d`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            mode: 'refine',
+            preview_task_id: body.taskId,
+            enable_pbr: true,
+            texture_prompt: String(body.prompt || '').trim() || undefined
+          })
+        });
+        const respJson = await upstream.json();
+        return sendJson(res, upstream.status, respJson);
+      }
+
+      if (req.method === 'GET' && subPath.startsWith('/tasks/')) {
+        const taskId = subPath.slice('/tasks/'.length).replace(/[^a-zA-Z0-9_-]/g, '');
+        const upstream = await fetch(`${baseUrl}/text-to-3d/${encodeURIComponent(taskId)}`, {
+          headers: { Authorization: `Bearer ${apiKey}` }
+        });
+        const json = await upstream.json();
+        let localGlbUrl = null;
+        const remoteUrl = json.model_urls?.glb;
+        if (json.status === 'SUCCEEDED' && typeof remoteUrl === 'string' && remoteUrl.startsWith('https://')) {
+          const outFile = path.join(GENERATED_DIR, `meshy-${taskId}.glb`);
+          if (!fs.existsSync(outFile)) {
+            const dl = await fetch(remoteUrl);
+            if (dl.ok) fs.writeFileSync(outFile, Buffer.from(await dl.arrayBuffer()));
+          }
+          if (fs.existsSync(outFile)) localGlbUrl = `/local-assets/meshy-${taskId}.glb`;
+        }
+        return sendJson(res, upstream.status, { ...json, localGlbUrl });
+      }
+
+      return sendJson(res, 404, { error: 'Unknown Meshy.ai proxy route' });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
     }
   }
 

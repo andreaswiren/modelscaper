@@ -2158,8 +2158,56 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
           sendJson(res, 400, { error: 'INVALID_KEY', message: `Unsupported studio config key: ${key}` });
           return true;
         }
-        db.setEncryptedStudioConfig(key, body.value ?? null, auth.user?.username || 'studio');
-        sendJson(res, 200, { ok: true, key });
+        const explicitClear = body?.explicitClear === true;
+        let nextValue = body.value ?? null;
+
+        // Protect against stale-tab or mount-race overwrites wiping saved API keys (e.g. Tripo3D)
+        if (!explicitClear && key === 'providers' && Array.isArray(nextValue)) {
+          const existing = db.getEncryptedStudioConfig('providers');
+          if (Array.isArray(existing) && existing.length > 0) {
+            nextValue = nextValue.map((item) => {
+              if (!item || typeof item !== 'object') return item;
+              const prev =
+                existing.find((p) => p?.id && p.id === item.id) ||
+                existing.find((p) => p?.adapterId && p.adapterId === item.adapterId);
+              if (!prev?.secrets || typeof prev.secrets !== 'object') return item;
+              const mergedSecrets = { ...(item.secrets || {}) };
+              let restoredAny = false;
+              for (const [sk, sv] of Object.entries(prev.secrets)) {
+                const prevVal = String(sv || '').trim();
+                const curVal = String(mergedSecrets[sk] || '').trim();
+                if (!curVal && prevVal) {
+                  mergedSecrets[sk] = prevVal;
+                  restoredAny = true;
+                }
+              }
+              return {
+                ...item,
+                enabled: restoredAny ? true : item.enabled,
+                secrets: mergedSecrets
+              };
+            });
+          }
+        } else if (!explicitClear && key === 'llm_providers' && Array.isArray(nextValue)) {
+          const existing = db.getEncryptedStudioConfig('llm_providers');
+          if (Array.isArray(existing) && existing.length > 0) {
+            nextValue = nextValue.map((item) => {
+              if (!item || typeof item !== 'object') return item;
+              const prev =
+                existing.find((p) => p?.id && p.id === item.id) ||
+                existing.find((p) => p?.providerId && p.providerId === item.providerId);
+              const prevKey = String(prev?.apiKey || '').trim();
+              const curKey = String(item.apiKey || '').trim();
+              if (!curKey && prevKey) {
+                return { ...item, apiKey: prevKey };
+              }
+              return item;
+            });
+          }
+        }
+
+        db.setEncryptedStudioConfig(key, nextValue, auth.user?.username || 'studio');
+        sendJson(res, 200, { ok: true, key, savedAt: new Date().toISOString() });
         return true;
       }
 

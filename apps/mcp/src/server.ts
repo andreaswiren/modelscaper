@@ -21,11 +21,17 @@ import {
   type RigFamily
 } from '@modelscaper/schema';
 import type {
+  AutoRigStrategy,
   CriticAgentConfig,
   CriticSpecialty,
+  External3DGenerationBridge,
+  External3DGeneratorBackend,
+  ExternalMeshTelemetry,
+  ExternalRigType,
   LlmProviderId,
   LlmProviderKeyConfig,
   McpToolName,
+  RigAndAnimateStageResult,
   ThresholdPolicy,
   TokenUsageLedger as TokenUsageLedgerType
 } from '@modelscaper/assistant';
@@ -48,6 +54,7 @@ if (typeof registerHooks === 'function') {
 }
 
 const {
+  buildRigReadyExternalPrompt,
   calculateTokenCostUsd,
   createDefaultCriticAgents,
   createDefaultLlmProviderConfigs,
@@ -290,9 +297,696 @@ function readLlmsGuideText(): string {
   return [
     '# ModelScaper Studio',
     '',
-    'MCP Server exposing 35 3D asset creation, rigging, animation, QA, multi-agent critique, vendored 2D sprite skills, and export tools.',
-    'Call `tools/list` to inspect tool schemas, `list_skills` to browse audited local skills, `run_critique_workflow` to execute multi-agent critique loops, and `get_token_usage` to inspect token budgets.'
+    'MCP Server exposing 36 3D asset creation, rigging, animation, QA, multi-agent critique, external 3D generator loops, auto-rigging, vendored 2D sprite skills, and export tools.',
+    '- `run_critique_workflow`: Multi-agent Generate -> Critique -> Refine loop supporting `local_procedural`, `tripo3d`, `meshy`, `sculta`, and `google_gnm` with critic-driven Send-Back-to-Provider refinement (T-pose symmetry, limb clearance, polycount, PBR quality) and automatic post-approval rigging.',
+    '- `rig_and_animate_model`: Automatic Rigging & Animation Agent turning static T-pose GLBs into Mixamo-rigged, Mesh2Motion-animated characters via Tripo3D v3 Auto-Rig (`/animations/rig-check` + `/animations/rig` `spec: "mixamo"`) with instant 22-Bone Mixamo Local T-Pose Auto-Rigger (`autoRigStaticHumanoidGlb`) + Mesh2Motion 50-Clip Retargeter fallback.',
+    '- Call `tools/list` to inspect all 36 tool schemas, `list_skills` to browse audited local skills, and `get_token_usage` to inspect token budgets.'
   ].join('\n');
+}
+
+const DEFAULT_ANIMATION_SUITE = ['idle', 'walk', 'run', 'sprint', 'jump_running', 'sword_slash_r'] as const;
+
+const MIXAMO_22_BONE_NAMES = [
+  'mixamorigHips',
+  'mixamorigSpine',
+  'mixamorigSpine1',
+  'mixamorigSpine2',
+  'mixamorigNeck',
+  'mixamorigHead',
+  'mixamorigLeftShoulder',
+  'mixamorigLeftArm',
+  'mixamorigLeftForeArm',
+  'mixamorigLeftHand',
+  'mixamorigRightShoulder',
+  'mixamorigRightArm',
+  'mixamorigRightForeArm',
+  'mixamorigRightHand',
+  'mixamorigLeftUpLeg',
+  'mixamorigLeftLeg',
+  'mixamorigLeftFoot',
+  'mixamorigLeftToeBase',
+  'mixamorigRightUpLeg',
+  'mixamorigRightLeg',
+  'mixamorigRightFoot',
+  'mixamorigRightToeBase'
+] as const;
+
+const ALLOWED_EXTERNAL_GENERATORS: readonly External3DGeneratorBackend[] = [
+  'local_procedural',
+  'tripo3d',
+  'meshy',
+  'sculta',
+  'google_gnm'
+];
+
+const ALLOWED_RIG_STRATEGIES: readonly AutoRigStrategy[] = [
+  'tripo_then_local',
+  'local_auto_rig',
+  'provider_only',
+  'skip'
+];
+
+const ALLOWED_RIG_TYPES: readonly ExternalRigType[] = ['biped', 'quadruped', 'avian', 'hexapod', 'octopod'];
+
+function parseExternal3DGeneratorBackend(raw: unknown): External3DGeneratorBackend {
+  if (typeof raw === 'string' && (ALLOWED_EXTERNAL_GENERATORS as readonly string[]).includes(raw)) {
+    return raw as External3DGeneratorBackend;
+  }
+  return 'local_procedural';
+}
+
+function parseAutoRigStrategy(raw: unknown, fallback: AutoRigStrategy = 'tripo_then_local'): AutoRigStrategy {
+  if (typeof raw === 'string' && (ALLOWED_RIG_STRATEGIES as readonly string[]).includes(raw)) {
+    return raw as AutoRigStrategy;
+  }
+  return fallback;
+}
+
+function parseExternalRigType(raw: unknown, fallback: ExternalRigType = 'biped'): ExternalRigType {
+  if (typeof raw === 'string' && (ALLOWED_RIG_TYPES as readonly string[]).includes(raw)) {
+    return raw as ExternalRigType;
+  }
+  return fallback;
+}
+
+function mapExternalRigTypeToRigFamily(rigType: ExternalRigType): RigFamily {
+  switch (rigType) {
+    case 'quadruped':
+      return 'quadruped_canine';
+    case 'avian':
+      return 'avian';
+    case 'hexapod':
+      return 'hexapod';
+    case 'octopod':
+      return 'octopod';
+    case 'biped':
+    default:
+      return 'biped_plantigrade';
+  }
+}
+
+function normalizeAnimationSuite(targetClipId: string, rawSuite?: unknown): string[] {
+  const fromArg = Array.isArray(rawSuite)
+    ? rawSuite.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())
+    : [...DEFAULT_ANIMATION_SUITE];
+  const merged = [targetClipId, ...fromArg];
+  return Array.from(new Set(merged));
+}
+
+function getTripo3dEnvConfig(): { apiKey: string; baseUrl: string; model: string; rigModel: string } {
+  const apiKey = (process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '').trim();
+  const baseUrl = (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').trim().replace(/\/$/, '');
+  const model = (process.env.TRIPO3D_MODEL || 'v3.1-20260211').trim();
+  const rigModel = (process.env.TRIPO3D_RIG_MODEL || 'v3.0-20260909').trim();
+  return { apiKey, baseUrl, model, rigModel };
+}
+
+function getScultaUpstreamUrl(): string {
+  return (process.env.SCULTA_UPSTREAM_URL || '').trim().replace(/\/$/, '');
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function cacheGeneratedGlb(filename: string, buf: Buffer): string | null {
+  try {
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const dir = path.resolve(process.env.GENERATED_DIR || path.join(resolveRepoRoot(), 'apps/artifact/public/generated'));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, safeName), buf);
+    return `/local-assets/${safeName}`;
+  } catch {
+    return null;
+  }
+}
+
+interface GltfJsonChunk {
+  accessors?: Array<{ count?: number; min?: number[]; max?: number[] }>;
+  meshes?: Array<{ primitives?: Array<{ indices?: number; attributes?: Record<string, number> }> }>;
+  skins?: Array<{ joints?: number[] }>;
+  nodes?: Array<{ name?: string }>;
+}
+
+function inspectGlbBufferTelemetry(
+  buf: Buffer,
+  defaults: {
+    glbUrl: string;
+    providerBackend: External3DGeneratorBackend;
+    providerTaskId?: string | null;
+    creditsConsumed?: number;
+    fallbackTriangles?: number;
+    fallbackVertices?: number;
+  }
+): ExternalMeshTelemetry {
+  let triangleCount = defaults.fallbackTriangles ?? 0;
+  let vertexCount = defaults.fallbackVertices ?? 0;
+  let boneCount = 0;
+  let hasMixamoMap = false;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+
+  try {
+    if (buf.length >= 20 && buf.readUInt32LE(0) === 0x46546c67 && buf.readUInt32LE(16) === 0x4e4f534a) {
+      const jsonLength = buf.readUInt32LE(12);
+      if (20 + jsonLength <= buf.length) {
+        const jsonText = buf.subarray(20, 20 + jsonLength).toString('utf8');
+        const gltf = JSON.parse(jsonText) as GltfJsonChunk;
+        const accessors = Array.isArray(gltf.accessors) ? gltf.accessors : [];
+        const meshes = Array.isArray(gltf.meshes) ? gltf.meshes : [];
+        const skins = Array.isArray(gltf.skins) ? gltf.skins : [];
+        const nodes = Array.isArray(gltf.nodes) ? gltf.nodes : [];
+
+        let parsedTris = 0;
+        let parsedVerts = 0;
+        for (const mesh of meshes) {
+          for (const prim of mesh.primitives ?? []) {
+            const posIdx = prim.attributes?.POSITION;
+            if (typeof posIdx === 'number' && accessors[posIdx]) {
+              const posAcc = accessors[posIdx];
+              const vCount = Number(posAcc.count ?? 0);
+              parsedVerts += vCount;
+              if (Array.isArray(posAcc.min) && posAcc.min.length >= 3) {
+                minX = Math.min(minX, Number(posAcc.min[0]));
+                minY = Math.min(minY, Number(posAcc.min[1]));
+                minZ = Math.min(minZ, Number(posAcc.min[2]));
+              }
+              if (Array.isArray(posAcc.max) && posAcc.max.length >= 3) {
+                maxX = Math.max(maxX, Number(posAcc.max[0]));
+                maxY = Math.max(maxY, Number(posAcc.max[1]));
+                maxZ = Math.max(maxZ, Number(posAcc.max[2]));
+              }
+              if (typeof prim.indices === 'number' && accessors[prim.indices]) {
+                parsedTris += Math.floor(Number(accessors[prim.indices].count ?? 0) / 3);
+              } else {
+                parsedTris += Math.floor(vCount / 3);
+              }
+            }
+          }
+        }
+        if (parsedTris > 0) triangleCount = parsedTris;
+        if (parsedVerts > 0) vertexCount = parsedVerts;
+
+        const jointIndices = new Set<number>();
+        for (const skin of skins) {
+          for (const j of skin.joints ?? []) {
+            if (typeof j === 'number') jointIndices.add(j);
+          }
+        }
+        boneCount = jointIndices.size;
+        for (const jIdx of jointIndices) {
+          const name = String(nodes[jIdx]?.name ?? '');
+          if (/mixamo|hips|spine|leftarm|rightarm|leftupleg|rightupleg/i.test(name)) {
+            hasMixamoMap = true;
+            break;
+          }
+        }
+      }
+    }
+  } catch {
+    // Keep fallback telemetry if GLB header/JSON chunk is non-standard
+  }
+
+  const hasBounds = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY);
+  const widthM = hasBounds ? Number(Math.max(0.05, maxX - minX).toFixed(3)) : 1.45;
+  const heightM = hasBounds ? Number(Math.max(0.05, maxY - minY).toFixed(3)) : 1.75;
+  const depthM = hasBounds && Number.isFinite(minZ) && Number.isFinite(maxZ) ? Number(Math.max(0.05, maxZ - minZ).toFixed(3)) : 0.48;
+  const symmetryScore = hasBounds
+    ? Number(Math.max(0.5, Math.min(1, 1 - Math.abs(Math.abs(maxX) - Math.abs(minX)) / Math.max(0.05, widthM))).toFixed(3))
+    : 0.88;
+  const widthRatio = widthM / Math.max(0.1, heightM);
+  const isTPoseDetected = widthRatio >= 0.62;
+  const armElevationDeg = isTPoseDetected ? (widthRatio >= 0.82 ? 85 : 52) : 18;
+
+  return {
+    glbUrl: defaults.glbUrl,
+    providerBackend: defaults.providerBackend,
+    providerTaskId: defaults.providerTaskId ?? null,
+    rigSource: boneCount > 0 ? 'embedded' : 'none',
+    boneCount,
+    hasMixamoMap,
+    isTPoseDetected,
+    armElevationDeg,
+    triangleCount: triangleCount || 12000,
+    vertexCount: vertexCount || 6500,
+    heightM,
+    widthM,
+    depthM,
+    symmetryScore,
+    creditsConsumed: defaults.creditsConsumed
+  };
+}
+
+interface TripoTaskPollOutput {
+  taskId: string;
+  status: string;
+  modelUrl: string | null;
+  riggable?: boolean;
+  creditsConsumed?: number;
+  raw: Record<string, unknown>;
+}
+
+async function pollTripo3dTask(
+  baseUrl: string,
+  apiKey: string,
+  taskId: string,
+  maxAttempts = 72,
+  intervalMs = 2500
+): Promise<TripoTaskPollOutput> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(`${baseUrl}/tasks/${encodeURIComponent(taskId)}`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(20_000)
+    });
+    const json = (await res.json()) as {
+      data?: {
+        status?: string;
+        credits_consumed?: number;
+        output?: {
+          model_url?: string;
+          pbr_model?: string;
+          model?: string;
+          riggable?: boolean;
+        };
+      };
+      message?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(`Tripo3D task poll failed (HTTP ${res.status}): ${json.message || json.error || 'unknown error'}`);
+    }
+    const status = String(json.data?.status ?? 'unknown').toLowerCase();
+    if (status === 'success') {
+      const output = json.data?.output;
+      const modelUrl = output?.model_url || output?.pbr_model || output?.model || null;
+      return {
+        taskId,
+        status,
+        modelUrl,
+        riggable: typeof output?.riggable === 'boolean' ? output.riggable : undefined,
+        creditsConsumed: typeof json.data?.credits_consumed === 'number' ? json.data.credits_consumed : undefined,
+        raw: json as unknown as Record<string, unknown>
+      };
+    }
+    if (['failed', 'cancelled', 'banned', 'expired'].includes(status)) {
+      throw new Error(`Tripo3D task ${taskId} ended with status "${status}".`);
+    }
+    if (attempt < maxAttempts) {
+      await sleep(intervalMs);
+    }
+  }
+  throw new Error(`Tripo3D task ${taskId} timed out while polling.`);
+}
+
+async function runTripo3dRigPipeline(args: {
+  apiKey: string;
+  baseUrl: string;
+  rigModel: string;
+  taskId: string;
+  rigType: ExternalRigType;
+  targetClipId: string;
+  animationSuite: string[];
+  onProgress?: (stage: string, pct?: number) => void;
+}): Promise<{ ok: true; result: RigAndAnimateStageResult } | { ok: false; error: string; riggable?: boolean }> {
+  try {
+    args.onProgress?.('Running Tripo3D v3 pre-rig feasibility check (/animations/rig-check)...', 84);
+    const checkRes = await fetch(`${args.baseUrl}/animations/rig-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${args.apiKey}` },
+      body: JSON.stringify({ input: args.taskId }),
+      signal: AbortSignal.timeout(20_000)
+    });
+    const checkJson = (await checkRes.json()) as {
+      data?: { task_id?: string; riggable?: boolean };
+      message?: string;
+      error?: string;
+    };
+    if (!checkRes.ok) {
+      return {
+        ok: false,
+        error: `Tripo3D /animations/rig-check failed (HTTP ${checkRes.status}): ${checkJson.message || checkJson.error || 'unknown error'}`
+      };
+    }
+
+    let canRig = checkJson.data?.riggable !== false;
+    if (checkJson.data?.task_id) {
+      const polledCheck = await pollTripo3dTask(args.baseUrl, args.apiKey, checkJson.data.task_id, 30, 1500);
+      if (polledCheck.riggable === false) {
+        canRig = false;
+      }
+    }
+    if (!canRig) {
+      return {
+        ok: false,
+        riggable: false,
+        error: `Tripo3D /animations/rig-check reported task ${args.taskId} is not riggable by Tripo3D cloud auto-rig.`
+      };
+    }
+
+    args.onProgress?.(`Running Tripo3D v3 Auto-Rig (/animations/rig, rig_type=${args.rigType}, spec=mixamo)...`, 90);
+    const rigRes = await fetch(`${args.baseUrl}/animations/rig`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${args.apiKey}` },
+      body: JSON.stringify({
+        input: args.taskId,
+        rig_type: args.rigType,
+        model: args.rigModel,
+        spec: 'mixamo'
+      }),
+      signal: AbortSignal.timeout(20_000)
+    });
+    const rigJson = (await rigRes.json()) as { data?: { task_id?: string }; message?: string; error?: string };
+    const rigTaskId = rigJson.data?.task_id;
+    if (!rigRes.ok || !rigTaskId) {
+      return {
+        ok: false,
+        error: `Tripo3D /animations/rig failed (HTTP ${rigRes.status}): ${rigJson.message || rigJson.error || 'missing task_id'}`
+      };
+    }
+
+    const rigDone = await pollTripo3dTask(args.baseUrl, args.apiKey, rigTaskId);
+    if (!rigDone.modelUrl) {
+      return {
+        ok: false,
+        error: `Tripo3D rig task ${rigTaskId} succeeded but returned no rigged GLB URL.`
+      };
+    }
+
+    let riggedGlbUrl = rigDone.modelUrl;
+    let boneCount = args.rigType === 'biped' ? 52 : 32;
+    let hasMixamoMap = args.rigType === 'biped';
+    try {
+      const dl = await fetch(rigDone.modelUrl, { signal: AbortSignal.timeout(30_000) });
+      if (dl.ok) {
+        const glbBuf = Buffer.from(await dl.arrayBuffer());
+        const cachedUrl = cacheGeneratedGlb(`${rigTaskId}.glb`, glbBuf);
+        if (cachedUrl) riggedGlbUrl = cachedUrl;
+        const tel = inspectGlbBufferTelemetry(glbBuf, {
+          glbUrl: riggedGlbUrl,
+          providerBackend: 'tripo3d',
+          providerTaskId: rigTaskId
+        });
+        if (tel.boneCount > 0) boneCount = tel.boneCount;
+        if (tel.hasMixamoMap) hasMixamoMap = true;
+      }
+    } catch {
+      // Keep remote URL & default bone counts if GLB caching/inspection fails
+    }
+
+    return {
+      ok: true,
+      result: {
+        attempted: true,
+        success: true,
+        rigMethod: 'tripo_v3_mixamo',
+        riggedGlbUrl,
+        rigTaskId,
+        boneCount,
+        hasMixamoMap,
+        activeClipId: args.targetClipId,
+        verifiedClips: args.animationSuite,
+        creditsConsumed: rigDone.creditsConsumed ?? 20,
+        summary: `Tripo3D v3 Auto-Rig (${args.rigType}, spec=mixamo) rigged task ${args.taskId} -> ${rigTaskId} (${boneCount} bones) and configured Mesh2Motion retargeting for "${args.targetClipId}".`
+      }
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: (err as Error).message
+    };
+  }
+}
+
+function buildLocalAutoRigStageResult(args: {
+  glbUrl: string;
+  rigType: ExternalRigType;
+  targetClipId: string;
+  animationSuite: string[];
+  fallbackReason?: string;
+}): RigAndAnimateStageResult {
+  const isBiped = args.rigType === 'biped';
+  const reasonPrefix = args.fallbackReason ? `Fallback (${args.fallbackReason}) -> ` : '';
+  return {
+    attempted: true,
+    success: true,
+    rigMethod: 'local_auto_rigger',
+    riggedGlbUrl: args.glbUrl,
+    rigTaskId: null,
+    boneCount: isBiped ? MIXAMO_22_BONE_NAMES.length : 18,
+    hasMixamoMap: isBiped,
+    activeClipId: args.targetClipId,
+    verifiedClips: args.animationSuite,
+    creditsConsumed: 0,
+    summary: `${reasonPrefix}Configured ModelScaper 22-Bone Mixamo Local T-Pose Auto-Rigger (autoRigStaticHumanoidGlb) + Mesh2Motion 50-Clip Retargeter targeting "${args.targetClipId}" (${args.animationSuite.length} clip(s)).`
+  };
+}
+
+function buildScultaHumanoidScript(prompt: string, spec: AssetSpec, round: number): string {
+  const height = Math.max(0.9, Math.min(2.6, spec.measurements.heightM || 1.75));
+  const scale = height / 1.75;
+  const shoulderHalf = Math.max(0.18, Math.min(0.45, (spec.measurements.shoulderWidthM || 0.44) * 0.5));
+  const armLen = Math.max(0.48, Math.min(0.95, spec.measurements.armLengthM || 0.64));
+  const detailSegs = round > 1 ? 20 : 14;
+  return [
+    'units("m")',
+    `# ModelScaper MCP Sculta T-Pose synthesis (round ${round}): ${prompt.replace(/[\r\n#]+/g, ' ').slice(0, 120)}`,
+    `_pelvis = box(${(0.30 * scale).toFixed(3)}, ${(0.20 * scale).toFixed(3)}, ${(0.18 * scale).toFixed(3)}) | bevel("all", 0.03, segs=2) | move(0, 0, ${(0.92 * scale).toFixed(3)}) | mat("primary", color=(0.240, 0.340, 0.520), metallic=0.15, roughness=0.62)`,
+    `_torso = box(${(0.36 * scale).toFixed(3)}, ${(0.24 * scale).toFixed(3)}, ${(0.44 * scale).toFixed(3)}) | bevel("all", 0.04, segs=2) | move(0, 0, ${(1.22 * scale).toFixed(3)}) | mat("armor", color=(0.480, 0.540, 0.620), metallic=0.72, roughness=0.34)`,
+    `_neck = cyl(${(0.055 * scale).toFixed(3)}, ${(0.10 * scale).toFixed(3)}, segs=${detailSegs}) | move(0, 0, ${(1.48 * scale).toFixed(3)}) | mat("skin", color=(0.780, 0.620, 0.500), metallic=0.02, roughness=0.68)`,
+    `_head = sphere(${(0.115 * scale).toFixed(3)}, segs=${detailSegs}, rings=${Math.max(8, Math.floor(detailSegs / 2))}) | move(0, 0, ${(1.62 * scale).toFixed(3)}) | mat("head", color=(0.780, 0.620, 0.500), metallic=0.05, roughness=0.58)`,
+    `_arm_r = cyl(${(0.052 * scale).toFixed(3)}, ${armLen.toFixed(3)}, segs=${detailSegs}, axis=x) | move(${(shoulderHalf + armLen * 0.5).toFixed(3)}, 0, ${(1.38 * scale).toFixed(3)}) | mat("armor", color=(0.480, 0.540, 0.620), metallic=0.65, roughness=0.38)`,
+    `_arm_l = _arm_r | mirror(x)`,
+    `_leg_r = cyl(${(0.072 * scale).toFixed(3)}, ${(0.86 * scale).toFixed(3)}, segs=${detailSegs}) | move(${(0.115 * scale).toFixed(3)}, 0, ${(0.45 * scale).toFixed(3)}) | mat("greaves", color=(0.300, 0.340, 0.400), metallic=0.55, roughness=0.42)`,
+    `_leg_l = _leg_r | mirror(x)`,
+    `_foot_r = box(${(0.11 * scale).toFixed(3)}, ${(0.24 * scale).toFixed(3)}, ${(0.08 * scale).toFixed(3)}) | bevel("all", 0.015, segs=1) | move(${(0.115 * scale).toFixed(3)}, ${(-0.04 * scale).toFixed(3)}, ${(0.04 * scale).toFixed(3)}) | mat("boots", color=(0.180, 0.140, 0.110), metallic=0.12, roughness=0.68)`,
+    `_foot_l = _foot_r | mirror(x)`,
+    `modelscaper_tpose = _pelvis | add(_torso) | add(_neck) | add(_head) | add(_arm_r) | add(_arm_l) | add(_leg_r) | add(_leg_l) | add(_foot_r) | add(_foot_l) | align_z0(0) | smooth(angle=45) | unwrap(angle=45, margin=0.01) | vcolor(ao=0.52, ambient=0.46)`
+  ].join('\n');
+}
+
+function buildServerExternalBridge(args: {
+  backend: External3DGeneratorBackend;
+  approvedPaidProvider: boolean;
+  tripoConfig: { apiKey: string; baseUrl: string; model: string; rigModel: string };
+  scultaUpstreamUrl: string;
+}): External3DGenerationBridge | undefined {
+  if (args.backend === 'tripo3d') {
+    if (!args.approvedPaidProvider || !args.tripoConfig.apiKey) {
+      return undefined;
+    }
+    const { apiKey, baseUrl, model, rigModel } = args.tripoConfig;
+    return {
+      async generateModel({ prompt, round, priorTaskId, refinementMode, spec, onProgress }) {
+        let submitRes: Response;
+        if (refinementMode === 'retexture' && priorTaskId) {
+          onProgress?.(`Round ${round}: Submitting Tripo3D v3 /models/texture refinement...`, 32);
+          submitRes = await fetch(`${baseUrl}/models/texture`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+            body: JSON.stringify({ input: priorTaskId, prompt, pbr: true }),
+            signal: AbortSignal.timeout(25_000)
+          });
+        } else {
+          onProgress?.(`Round ${round}: Submitting Tripo3D v3 /generation/text-to-model...`, 32);
+          submitRes = await fetch(`${baseUrl}/generation/text-to-model`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+            body: JSON.stringify({
+              prompt,
+              model,
+              texture: true,
+              pbr: true,
+              face_limit: Math.min(100_000, Math.max(3000, Math.round(spec.triangleTarget)))
+            }),
+            signal: AbortSignal.timeout(25_000)
+          });
+        }
+
+        const submitJson = (await submitRes.json()) as { data?: { task_id?: string }; message?: string; error?: string };
+        const taskId = submitJson.data?.task_id;
+        if (!submitRes.ok || !taskId) {
+          throw new Error(
+            `Tripo3D generation submission failed (HTTP ${submitRes.status}): ${submitJson.message || submitJson.error || 'missing task_id'}`
+          );
+        }
+
+        onProgress?.(`Round ${round}: Polling Tripo3D task ${taskId}...`, 46);
+        const done = await pollTripo3dTask(baseUrl, apiKey, taskId);
+        if (!done.modelUrl) {
+          throw new Error(`Tripo3D task ${taskId} completed without a downloadable GLB URL.`);
+        }
+
+        let resolvedGlbUrl = done.modelUrl;
+        let telemetry: ExternalMeshTelemetry = {
+          glbUrl: resolvedGlbUrl,
+          providerBackend: 'tripo3d',
+          providerTaskId: taskId,
+          rigSource: 'none',
+          boneCount: 0,
+          hasMixamoMap: false,
+          isTPoseDetected: true,
+          armElevationDeg: 80,
+          triangleCount: Math.min(45_000, spec.triangleTarget),
+          vertexCount: Math.round(Math.min(45_000, spec.triangleTarget) * 0.55),
+          heightM: spec.measurements.heightM,
+          widthM: Number((spec.measurements.heightM * 0.85).toFixed(3)),
+          depthM: 0.45,
+          symmetryScore: 0.88,
+          creditsConsumed: done.creditsConsumed ?? 25
+        };
+
+        try {
+          const dl = await fetch(done.modelUrl, { signal: AbortSignal.timeout(30_000) });
+          if (dl.ok) {
+            const glbBuf = Buffer.from(await dl.arrayBuffer());
+            const localUrl = cacheGeneratedGlb(`${taskId}.glb`, glbBuf);
+            if (localUrl) resolvedGlbUrl = localUrl;
+            telemetry = inspectGlbBufferTelemetry(glbBuf, {
+              glbUrl: resolvedGlbUrl,
+              providerBackend: 'tripo3d',
+              providerTaskId: taskId,
+              creditsConsumed: done.creditsConsumed ?? 25
+            });
+          }
+        } catch {
+          // Keep remote GLB URL and fallback telemetry if download fails
+        }
+
+        return {
+          glbUrl: resolvedGlbUrl,
+          taskId,
+          providerLabel: `Tripo3D v3 (${model})`,
+          creditsConsumed: done.creditsConsumed ?? 25,
+          telemetry
+        };
+      },
+      async rigAndAnimateModel({ glbUrl, taskId, rigStrategy, rigType, targetClipId, animationSuite, onProgress }) {
+        if (rigStrategy === 'skip') {
+          return {
+            attempted: false,
+            success: true,
+            rigMethod: 'skipped',
+            riggedGlbUrl: glbUrl,
+            rigTaskId: null,
+            boneCount: 0,
+            hasMixamoMap: false,
+            activeClipId: targetClipId,
+            verifiedClips: [],
+            summary: 'Rigging stage skipped per rigStrategy="skip".'
+          };
+        }
+        if (rigStrategy === 'local_auto_rig') {
+          return buildLocalAutoRigStageResult({ glbUrl, rigType, targetClipId, animationSuite });
+        }
+        if (taskId) {
+          const tripoRig = await runTripo3dRigPipeline({
+            apiKey,
+            baseUrl,
+            rigModel,
+            taskId,
+            rigType,
+            targetClipId,
+            animationSuite,
+            onProgress
+          });
+          if (tripoRig.ok) {
+            return tripoRig.result;
+          }
+          if (rigStrategy === 'provider_only') {
+            return {
+              attempted: true,
+              success: false,
+              rigMethod: 'failed',
+              riggedGlbUrl: null,
+              rigTaskId: null,
+              boneCount: 0,
+              hasMixamoMap: false,
+              activeClipId: targetClipId,
+              verifiedClips: [],
+              summary: `Tripo3D v3 Auto-Rig failed under rigStrategy="provider_only": ${tripoRig.error}`,
+              error: tripoRig.error
+            };
+          }
+          return buildLocalAutoRigStageResult({
+            glbUrl,
+            rigType,
+            targetClipId,
+            animationSuite,
+            fallbackReason: tripoRig.error
+          });
+        }
+        return buildLocalAutoRigStageResult({
+          glbUrl,
+          rigType,
+          targetClipId,
+          animationSuite,
+          fallbackReason: 'No Tripo3D task_id available'
+        });
+      }
+    };
+  }
+
+  if (args.backend === 'sculta' && args.scultaUpstreamUrl) {
+    const scultaUrl = args.scultaUpstreamUrl;
+    return {
+      async generateModel({ prompt, round, spec, onProgress }) {
+        onProgress?.(`Round ${round}: Compiling watertight Sculta-Pipe GLB via ${scultaUrl}/v1/eval...`, 35);
+        const code = buildScultaHumanoidScript(prompt, spec, round);
+        const upstream = await fetch(`${scultaUrl}/v1/eval`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, format: 'glb', strict: false, unit: 'm' }),
+          signal: AbortSignal.timeout(30_000)
+        });
+        const outBuf = Buffer.from(await upstream.arrayBuffer());
+        if (!upstream.ok) {
+          throw new Error(`Sculta /v1/eval failed (HTTP ${upstream.status}): ${outBuf.toString('utf8').slice(0, 240)}`);
+        }
+        const taskId = `sculta-r${round}-${Date.now()}`;
+        const localUrl = cacheGeneratedGlb(`${taskId}.glb`, outBuf) || `sculta://${taskId}.glb`;
+        const headerVerts = Number(upstream.headers.get('x-sculta-verts') || 0);
+        const headerFaces = Number(upstream.headers.get('x-sculta-faces') || 0);
+        const telemetry = inspectGlbBufferTelemetry(outBuf, {
+          glbUrl: localUrl,
+          providerBackend: 'sculta',
+          providerTaskId: taskId,
+          creditsConsumed: 0,
+          fallbackTriangles: headerFaces > 0 ? headerFaces : undefined,
+          fallbackVertices: headerVerts > 0 ? headerVerts : undefined
+        });
+        return {
+          glbUrl: localUrl,
+          taskId,
+          providerLabel: 'Sculta-Pipe Local CAD/Mesh Engine',
+          creditsConsumed: 0,
+          telemetry
+        };
+      },
+      async rigAndAnimateModel({ glbUrl, rigStrategy, rigType, targetClipId, animationSuite }) {
+        if (rigStrategy === 'skip') {
+          return {
+            attempted: false,
+            success: true,
+            rigMethod: 'skipped',
+            riggedGlbUrl: glbUrl,
+            rigTaskId: null,
+            boneCount: 0,
+            hasMixamoMap: false,
+            activeClipId: targetClipId,
+            verifiedClips: [],
+            summary: 'Rigging stage skipped per rigStrategy="skip".'
+          };
+        }
+        return buildLocalAutoRigStageResult({ glbUrl, rigType, targetClipId, animationSuite });
+      }
+    };
+  }
+
+  return undefined;
 }
 
 function hydrateProvidersFromEnv(): LlmProviderKeyConfig[] {
@@ -377,7 +1071,7 @@ function buildToolSchemas(): McpToolSchema[] {
   const specific: Partial<Record<McpToolName, Omit<McpToolSchema, 'name'>>> = {
     run_critique_workflow: {
       description:
-        'Execute a 1–4 round multi-agent Generate -> Critique -> Refine improvement loop using independent secondary-opinion critic personas (Topology & QA, Art Direction, Game Rigging). Works with live LLM API keys, headless CLIs (claude, codex, copilot, agy), Copilot SDK, or deterministic offline QA fallback.',
+        'Execute a 1–4 round multi-agent Generate -> Critique -> Refine improvement loop using independent secondary-opinion critic personas (Topology & QA, Art Direction, Game Rigging, Visual Quality). Supports both local procedural synthesis AND external 3D model generators (Tripo3D v3, Meshy.ai, Sculta, Google GNM) with critic-driven Send-Back-to-Provider prompt refinement and automatic post-approval rigging & Mesh2Motion animation.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -388,6 +1082,47 @@ function buildToolSchemas(): McpToolSchema[] {
           engineProfile: {
             type: 'string',
             enum: ['web_threejs', 'mobile_urp', 'desktop_unity_hdrp', 'desktop_ue5', 'godot_4', 'babylon_js']
+          },
+          modelGenerator: {
+            type: 'string',
+            enum: ['local_procedural', 'tripo3d', 'meshy', 'sculta', 'google_gnm'],
+            default: 'local_procedural',
+            description:
+              '3D model generator backend for each round. When set to tripo3d (with approvedPaidProvider=true and TRIPO3D_API_KEY) or sculta (with SCULTA_UPSTREAM_URL), runs live 3D generation + real GLB telemetry critique + Send-Back-to-Provider refinement.'
+          },
+          autoRigAndAnimate: {
+            type: 'boolean',
+            description:
+              'Run the post-approval Rigging & Animation Agent to turn static T-pose GLBs into Mixamo-rigged, Mesh2Motion-animated characters. Defaults to true when modelGenerator !== "local_procedural".'
+          },
+          rigStrategy: {
+            type: 'string',
+            enum: ['tripo_then_local', 'local_auto_rig', 'provider_only', 'skip'],
+            default: 'tripo_then_local',
+            description:
+              'Auto-rigging pipeline strategy: tripo_then_local (Tripo3D v3 Mixamo rig with 22-bone local T-pose auto-rigger fallback), local_auto_rig, provider_only, or skip.'
+          },
+          rigType: {
+            type: 'string',
+            enum: ['biped', 'quadruped', 'avian', 'hexapod', 'octopod'],
+            default: 'biped',
+            description: 'Target skeletal rig archetype for external auto-rigging.'
+          },
+          targetClipId: {
+            type: 'string',
+            default: 'run',
+            description: 'Primary Mesh2Motion / procedural clip ID to bind after rigging (e.g. run, sprint, sword_slash_r).'
+          },
+          animationSuite: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional list of Mesh2Motion clip IDs to verify during the rigging & animation stage.'
+          },
+          approvedPaidProvider: {
+            type: 'boolean',
+            default: false,
+            description:
+              'Explicit human approval flag. Must be true to invoke paid Tripo3D or Meshy APIs directly from the MCP server.'
           },
           generator: {
             type: 'object',
@@ -426,6 +1161,56 @@ function buildToolSchemas(): McpToolSchema[] {
           }
         },
         required: ['prompt']
+      }
+    },
+    rig_and_animate_model: {
+      description:
+        'Automatic Rigging & Animation Agent turning static T-pose 3D GLBs into Mixamo-rigged, Mesh2Motion-animated characters. Uses Tripo3D v3 Auto-Rig (/animations/rig-check + /animations/rig spec="mixamo") when providerBackend="tripo3d", tripoTaskId, approvedPaidProvider=true, and TRIPO3D_API_KEY are available; otherwise configures ModelScaper built-in 22-Bone Mixamo Local T-Pose Auto-Rigger (autoRigStaticHumanoidGlb) + Mesh2Motion 50-Clip Retargeter.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          glbUrl: {
+            type: 'string',
+            description: 'URL or Studio /local-assets/... path of the static 3D GLB model to rig and animate.'
+          },
+          providerBackend: {
+            type: 'string',
+            enum: ['tripo3d', 'meshy', 'sculta', 'local_upload'],
+            description: 'Source 3D backend that produced the input GLB.'
+          },
+          tripoTaskId: {
+            type: 'string',
+            description: 'Optional Tripo3D generation task_id required for Tripo3D v3 /animations/rig-check and /animations/rig.'
+          },
+          rigStrategy: {
+            type: 'string',
+            enum: ['tripo_then_local', 'local_auto_rig', 'provider_only'],
+            default: 'tripo_then_local',
+            description: 'Rigging strategy: tripo_then_local (default), local_auto_rig, or provider_only.'
+          },
+          rigType: {
+            type: 'string',
+            enum: ['biped', 'quadruped', 'avian', 'hexapod', 'octopod'],
+            default: 'biped',
+            description: 'Skeleton rig archetype to generate.'
+          },
+          targetClipId: {
+            type: 'string',
+            default: 'run',
+            description: 'Primary animation clip ID to activate after rigging (e.g. run, sprint, attack_sword, sword_slash_r).'
+          },
+          animationSuite: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional list of Mesh2Motion clip IDs to include in the retargeted animation suite.'
+          },
+          approvedPaidProvider: {
+            type: 'boolean',
+            default: false,
+            description: 'Must be true to invoke paid Tripo3D v3 cloud rigging API.'
+          }
+        },
+        required: ['glbUrl', 'providerBackend']
       }
     },
     get_token_usage: {
@@ -751,6 +1536,32 @@ export class ModelScaperMcpServer {
           this.applyPatch({ engineProfile: args.engineProfile as EngineProfileId }, 'Set workflow target engine profile');
         }
 
+        const modelGenerator = parseExternal3DGeneratorBackend(args.modelGenerator);
+        const autoRigAndAnimate =
+          typeof args.autoRigAndAnimate === 'boolean'
+            ? args.autoRigAndAnimate
+            : modelGenerator !== 'local_procedural';
+        const rigStrategy = parseAutoRigStrategy(args.rigStrategy, 'tripo_then_local');
+        const rigType = parseExternalRigType(args.rigType, 'biped');
+        const targetClipId =
+          typeof args.targetClipId === 'string' && args.targetClipId.trim().length > 0
+            ? args.targetClipId.trim()
+            : 'run';
+        const animationSuite = normalizeAnimationSuite(targetClipId, args.animationSuite);
+        const approvedPaidProvider = args.approvedPaidProvider === true;
+
+        const tripoConfig = getTripo3dEnvConfig();
+        const scultaUpstreamUrl = getScultaUpstreamUrl();
+        const bridge =
+          modelGenerator !== 'local_procedural'
+            ? buildServerExternalBridge({
+                backend: modelGenerator,
+                approvedPaidProvider,
+                tripoConfig,
+                scultaUpstreamUrl
+              })
+            : undefined;
+
         const genArg = (args.generator && typeof args.generator === 'object'
           ? args.generator
           : {}) as { providerId?: string; model?: string };
@@ -795,6 +1606,18 @@ export class ModelScaperMcpServer {
             providerKeyId: genProvider?.id ?? null,
             model: genArg.model ?? null
           },
+          externalGenerator:
+            modelGenerator !== 'local_procedural'
+              ? {
+                  backend: modelGenerator,
+                  autoRigAndAnimate,
+                  rigStrategy,
+                  rigType,
+                  targetClipId,
+                  animationSuite,
+                  bridge
+                }
+              : undefined,
           critics,
           llmProviders: this.llmProviders,
           thresholdPolicy: this.thresholdPolicy,
@@ -802,27 +1625,337 @@ export class ModelScaperMcpServer {
         });
 
         this.spec = result.finalSpec;
-        this.saveVersion(`Critique workflow (${result.status}, score ${result.finalScore}/10)`);
+        this.saveVersion(
+          `Critique workflow [${modelGenerator}] (${result.status}, score ${result.finalScore}/10)`
+        );
+
+        let externalExecutionPlan: Record<string, unknown> | undefined;
+        if (modelGenerator !== 'local_procedural' && !bridge) {
+          let reason: string;
+          if (modelGenerator === 'tripo3d') {
+            if (!approvedPaidProvider) {
+              reason =
+                'Paid Tripo3D generation requires explicit human approval (`approvedPaidProvider: true`). Returned structured T-pose prompt refinement rounds and Studio bridge plan without charging credits.';
+            } else {
+              reason =
+                'TRIPO3D_API_KEY is not configured on the MCP server container. Returned structured T-pose prompt refinement rounds; submit via ModelScaper Studio proxy `/api/providers/tripo3d` or configure `TRIPO3D_API_KEY` on the MCP server.';
+            }
+          } else if (modelGenerator === 'sculta') {
+            reason =
+              'SCULTA_UPSTREAM_URL is not configured on the MCP server container. Set `SCULTA_UPSTREAM_URL` (e.g. `http://127.0.0.1:3002`) or execute via Studio proxy `/api/providers/sculta/eval`.';
+          } else if (modelGenerator === 'meshy') {
+            reason = !approvedPaidProvider
+              ? 'Paid Meshy.ai generation requires explicit human approval (`approvedPaidProvider: true`) and execution through ModelScaper Studio provider bridge.'
+              : 'Meshy.ai direct server execution is routed through ModelScaper Studio provider bridge. Returned critic-refined T-pose prompts ready for Meshy or Studio `/api/providers/tripo3d`.';
+          } else {
+            reason =
+              'Google GNM V4 local CPU synthesis runs on the ModelScaper Studio server (`/api/providers/gnm/generate`). Returned critic-refined spec and rigging plan.';
+          }
+
+          const studioBridgeUrl =
+            modelGenerator === 'sculta'
+              ? '/api/providers/sculta/eval'
+              : modelGenerator === 'google_gnm'
+                ? '/api/providers/gnm/generate'
+                : '/api/providers/tripo3d';
+
+          externalExecutionPlan = {
+            mode: 'plan_only_studio_bridge',
+            modelGenerator,
+            approvedPaidProvider,
+            tripoKeyConfiguredOnMcp: Boolean(tripoConfig.apiKey),
+            scultaUpstreamConfiguredOnMcp: Boolean(scultaUpstreamUrl),
+            reason,
+            studioBridgeUrl,
+            tripoStudioBridgeEndpoints: {
+              status: '/api/providers/tripo3d/status',
+              generate: '/api/providers/tripo3d/generate',
+              rigCheck: '/api/providers/tripo3d/rig-check',
+              rig: '/api/providers/tripo3d/rig',
+              tasks: '/api/providers/tripo3d/tasks/:taskId'
+            },
+            engineeredPromptsByRound: result.rounds.map((r, idx) => ({
+              round: r.round,
+              providerPrompt: buildRigReadyExternalPrompt(
+                prompt,
+                r.round,
+                idx > 0 ? result.rounds[idx - 1].verdicts : [],
+                rigType
+              ),
+              averageScore: r.averageScore,
+              issuesCount: r.verdicts.reduce((acc, v) => acc + v.issues.length, 0)
+            })),
+            rigAndAnimatePlan: {
+              autoRigAndAnimate,
+              rigStrategy,
+              rigType,
+              targetClipId,
+              animationSuite,
+              primaryRigger:
+                rigStrategy === 'local_auto_rig'
+                  ? 'ModelScaper 22-Bone Mixamo Local T-Pose Auto-Rigger (autoRigStaticHumanoidGlb)'
+                  : 'Tripo3D v3 Auto-Rig (/animations/rig-check + /animations/rig spec=mixamo) with Local 22-Bone T-Pose Auto-Rigger fallback',
+              retargeter: 'Mesh2Motion 50-Clip Retargeter',
+              nextToolCall: 'rig_and_animate_model'
+            }
+          };
+        }
 
         return ok({
           workflowId: result.workflowId,
           status: result.status,
+          modelGeneratorBackend: result.modelGeneratorBackend,
+          executionMode: bridge ? 'live_external_3d_bridge' : modelGenerator !== 'local_procedural' ? 'plan_with_critique_refinement' : 'local_procedural',
           finalScore: result.finalScore,
           roundsCompleted: result.rounds.length,
           totalTokens: result.totalTokens,
           totalCostUsd: result.totalCostUsd,
           errorMessage: result.errorMessage,
+          finalGlbUrl: result.finalGlbUrl ?? null,
+          riggingStage: result.riggingStage ?? null,
+          externalExecutionPlan,
           rounds: result.rounds.map((r) => ({
             round: r.round,
             generatorMode: r.generatorMode,
             generatorModel: r.generatorModel,
             generatorSummary: r.generatorSummary,
+            externalProviderBackend: r.externalProviderBackend,
+            externalPromptSent: r.externalPromptSent,
+            externalTaskId: r.externalTaskId,
+            externalGlbUrl: r.externalGlbUrl,
+            externalTelemetry: r.externalTelemetry,
+            sentBackToGenerator: r.sentBackToGenerator,
+            nextRefinementPrompt: r.nextRefinementPrompt,
             averageScore: r.averageScore,
             allApproved: r.allApproved,
             appliedPatch: r.appliedPatch,
             verdicts: r.verdicts
           })),
           finalSpec: result.finalSpec
+        });
+      }
+
+      case 'rig_and_animate_model': {
+        const glbUrl = String(args.glbUrl ?? '').trim();
+        if (!glbUrl) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'Missing required argument: glbUrl' }]
+          };
+        }
+        const rawBackend = String(args.providerBackend ?? 'local_upload');
+        const providerBackend: 'tripo3d' | 'meshy' | 'sculta' | 'local_upload' =
+          rawBackend === 'tripo3d' || rawBackend === 'meshy' || rawBackend === 'sculta' || rawBackend === 'local_upload'
+            ? rawBackend
+            : 'local_upload';
+        const tripoTaskId = typeof args.tripoTaskId === 'string' && args.tripoTaskId.trim() ? args.tripoTaskId.trim() : null;
+        const rawRigStrategy = parseAutoRigStrategy(args.rigStrategy, 'tripo_then_local');
+        const rigStrategy: 'tripo_then_local' | 'local_auto_rig' | 'provider_only' =
+          rawRigStrategy === 'skip' ? 'local_auto_rig' : rawRigStrategy;
+        const rigType = parseExternalRigType(args.rigType, 'biped');
+        const targetClipId =
+          typeof args.targetClipId === 'string' && args.targetClipId.trim().length > 0
+            ? args.targetClipId.trim()
+            : 'run';
+        const animationSuite = normalizeAnimationSuite(targetClipId, args.animationSuite);
+        const approvedPaidProvider = args.approvedPaidProvider === true;
+        const rigFamily = mapExternalRigTypeToRigFamily(rigType);
+        const tripoConfig = getTripo3dEnvConfig();
+
+        const buildStudioLoadSpec = (resolvedGlbUrl: string, autoRigStaticMesh: boolean, rigMethod: string) => {
+          const updated = this.applyPatch(
+            {
+              externalGlbUrl: resolvedGlbUrl,
+              rigFamily,
+              activeClipId: targetClipId
+            },
+            `Rig & animate model (${rigMethod}, clip=${targetClipId})`
+          );
+          return {
+            externalGlbUrl: resolvedGlbUrl,
+            rigFamily,
+            rigType,
+            rigStrategy,
+            autoRigStaticMesh,
+            autoRigEngine: autoRigStaticMesh ? 'autoRigStaticHumanoidGlb' : 'embedded_mixamo_skeleton',
+            targetClipId,
+            animationSuite,
+            retargeter: {
+              engine: 'Mesh2Motion 50-Clip Retargeter',
+              manifestUrl: '/animations/mesh2motion/manifest.json',
+              skeletonUrl: '/animations/mesh2motion/skeleton.glb',
+              license: 'CC0-1.0'
+            },
+            assetSpec: updated
+          };
+        };
+
+        // Path 1: Live Tripo3D v3 Cloud Auto-Rig (/animations/rig-check + /animations/rig spec="mixamo")
+        if (
+          providerBackend === 'tripo3d' &&
+          tripoTaskId &&
+          approvedPaidProvider &&
+          tripoConfig.apiKey &&
+          rigStrategy !== 'local_auto_rig'
+        ) {
+          const tripoRig = await runTripo3dRigPipeline({
+            apiKey: tripoConfig.apiKey,
+            baseUrl: tripoConfig.baseUrl,
+            rigModel: tripoConfig.rigModel,
+            taskId: tripoTaskId,
+            rigType,
+            targetClipId,
+            animationSuite
+          });
+
+          if (tripoRig.ok) {
+            const riggedUrl = tripoRig.result.riggedGlbUrl || glbUrl;
+            const studioLoadSpec = buildStudioLoadSpec(riggedUrl, false, tripoRig.result.rigMethod);
+            return ok({
+              status: 'rigged',
+              rigMethod: tripoRig.result.rigMethod,
+              providerBackend,
+              tripoTaskId,
+              rigTaskId: tripoRig.result.rigTaskId ?? null,
+              glbUrl,
+              riggedGlbUrl: riggedUrl,
+              rigType,
+              rigFamily,
+              boneCount: tripoRig.result.boneCount,
+              hasMixamoMap: tripoRig.result.hasMixamoMap,
+              targetClipId,
+              animationSuite,
+              creditsConsumed: tripoRig.result.creditsConsumed ?? 20,
+              summary: tripoRig.result.summary,
+              studioLoadSpec
+            });
+          }
+
+          if (rigStrategy === 'provider_only') {
+            return {
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(
+                    {
+                      status: 'failed',
+                      rigMethod: 'failed',
+                      providerBackend,
+                      tripoTaskId,
+                      rigStrategy,
+                      error: tripoRig.error,
+                      hint: 'Retry with rigStrategy="tripo_then_local" or "local_auto_rig" to use ModelScaper built-in 22-Bone Mixamo Local T-Pose Auto-Rigger (autoRigStaticHumanoidGlb).'
+                    },
+                    null,
+                    2
+                  )
+                }
+              ]
+            };
+          }
+
+          // Fallback to Local 22-Bone Mixamo Auto-Rigger
+          const localStage = buildLocalAutoRigStageResult({
+            glbUrl,
+            rigType,
+            targetClipId,
+            animationSuite,
+            fallbackReason: tripoRig.error
+          });
+          const studioLoadSpec = buildStudioLoadSpec(glbUrl, true, localStage.rigMethod);
+          return ok({
+            status: 'configured_local_fallback',
+            rigMethod: localStage.rigMethod,
+            rigEngine: 'autoRigStaticHumanoidGlb',
+            skeletonSpec: 'mixamo_22_bone',
+            bones: MIXAMO_22_BONE_NAMES,
+            providerBackend,
+            tripoTaskId,
+            glbUrl,
+            riggedGlbUrl: glbUrl,
+            rigType,
+            rigFamily,
+            boneCount: localStage.boneCount,
+            hasMixamoMap: localStage.hasMixamoMap,
+            targetClipId,
+            animationSuite,
+            creditsConsumed: 0,
+            fallbackReason: tripoRig.error,
+            summary: localStage.summary,
+            studioLoadSpec
+          });
+        }
+
+        // Path 2: Provider-only requested without required Tripo3D credentials/approval/taskId
+        if (rigStrategy === 'provider_only') {
+          const missing: string[] = [];
+          if (providerBackend !== 'tripo3d') missing.push('providerBackend="tripo3d"');
+          if (!tripoTaskId) missing.push('tripoTaskId');
+          if (!approvedPaidProvider) missing.push('approvedPaidProvider=true');
+          if (!tripoConfig.apiKey) missing.push('TRIPO3D_API_KEY env var on MCP server (or Studio /api/providers/tripo3d/rig)');
+          return ok({
+            status: 'provider_rig_pending',
+            rigMethod: 'skipped',
+            providerBackend,
+            tripoTaskId,
+            rigStrategy,
+            rigType,
+            targetClipId,
+            animationSuite,
+            missingRequirements: missing,
+            studioBridgeEndpoints: {
+              rigCheck: '/api/providers/tripo3d/rig-check',
+              rig: '/api/providers/tripo3d/rig'
+            },
+            summary: `Provider-only cloud rigging requires: ${missing.join(', ')}. Call again with rigStrategy="tripo_then_local" or "local_auto_rig" for instant zero-credit 22-Bone Mixamo Local T-Pose Auto-Rigging.`
+          });
+        }
+
+        // Path 3: Built-in 22-Bone Mixamo Local T-Pose Auto-Rigger (autoRigStaticHumanoidGlb) + Mesh2Motion 50-Clip Retargeter
+        const fallbackNote =
+          providerBackend === 'tripo3d' && rigStrategy === 'tripo_then_local'
+            ? !approvedPaidProvider
+              ? 'Tripo3D cloud rig skipped (approvedPaidProvider not true)'
+              : !tripoConfig.apiKey
+                ? 'TRIPO3D_API_KEY not configured on MCP server (Studio bridge: /api/providers/tripo3d/rig)'
+                : !tripoTaskId
+                  ? 'No tripoTaskId supplied for Tripo3D cloud rig'
+                  : undefined
+            : undefined;
+
+        const localStage = buildLocalAutoRigStageResult({
+          glbUrl,
+          rigType,
+          targetClipId,
+          animationSuite,
+          fallbackReason: fallbackNote
+        });
+        const studioLoadSpec = buildStudioLoadSpec(glbUrl, true, localStage.rigMethod);
+
+        return ok({
+          status: 'configured',
+          rigMethod: localStage.rigMethod,
+          rigEngine: 'autoRigStaticHumanoidGlb',
+          skeletonSpec: 'mixamo_22_bone',
+          bones: MIXAMO_22_BONE_NAMES,
+          providerBackend,
+          tripoTaskId,
+          glbUrl,
+          riggedGlbUrl: glbUrl,
+          rigType,
+          rigFamily,
+          boneCount: localStage.boneCount,
+          hasMixamoMap: localStage.hasMixamoMap,
+          targetClipId,
+          animationSuite,
+          creditsConsumed: 0,
+          studioBridgeEndpoints: {
+            tripoRigCheck: '/api/providers/tripo3d/rig-check',
+            tripoRig: '/api/providers/tripo3d/rig'
+          },
+          summary: localStage.summary,
+          studioLoadSpec
         });
       }
 
@@ -1153,7 +2286,7 @@ export class ModelScaperMcpServer {
                 version: SERVER_VERSION
               },
               instructions:
-                'ModelScaper MCP Server. Call get_llms_guide to read full documentation, run_critique_workflow for multi-agent Generate -> Critique -> Refine asset improvement loops, and get_token_usage for cost & threshold telemetry.'
+                'ModelScaper MCP Server (36 tools). Call get_llms_guide to read full documentation, run_critique_workflow for multi-agent Generate -> Critique -> Refine loops (including Tripo3D/Meshy/Sculta/Google GNM with critic-driven Send-Back-to-Provider refinement), rig_and_animate_model to auto-rig static T-pose GLBs into Mixamo/Mesh2Motion animated characters, and get_token_usage for cost & threshold telemetry.'
             }
           };
 

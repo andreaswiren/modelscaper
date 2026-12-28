@@ -61,6 +61,7 @@ export const MCP_TOOL_CATALOG = [
   'inspect_asset',
   'export_package',
   'run_critique_workflow',
+  'rig_and_animate_model',
   'get_token_usage',
   'get_llms_guide',
   'list_skills',

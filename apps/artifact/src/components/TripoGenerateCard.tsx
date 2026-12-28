@@ -80,7 +80,7 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const settingsKey = providerEnabled !== false ? (providerApiKey || '').trim() : '';
+  const settingsKey = (providerApiKey || '').trim();
   const settingsBaseUrl = (providerBaseUrl || '').trim();
 
   const buildTripoHeaders = (extra: Record<string, string> = {}): Record<string, string> => {

@@ -25,6 +25,7 @@ import {
   type CreatureRigHandle,
   type DungeonInteractiveRefs,
   type ExternalGlbCharacterHandle,
+  type ExternalMeshDiagnostics,
   type ObstacleCourseHandle,
   type ProceduralAssetHandle,
   type QuadrupedRigHandle,
@@ -105,6 +106,7 @@ export type CameraPreset =
 export interface StudioViewportHandle {
   getActiveExportObject: () => THREE.Object3D | null;
   getActiveBones: () => Record<string, THREE.Object3D> | undefined;
+  getActiveRigDiagnostics: () => ExternalMeshDiagnostics | null;
   captureThumbnail: (width?: number, height?: number) => string;
   captureEightDirectionSpriteSheet: (frameSize?: number) => { dataUrl: string; metadata: object } | null;
   capturePixelSprites: (config: PixelConverterConfig) => PixelConversionResult | null;
@@ -293,6 +295,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       externalGlbRef.current?.bones ??
       quadRef.current?.bones ??
       creatureRef.current?.bones,
+    getActiveRigDiagnostics: () => externalGlbRef.current?.diagnostics ?? null,
     captureThumbnail(width = 360, height = 240) {
       const renderer = rendererRef.current;
       const scene = sceneRef.current;
