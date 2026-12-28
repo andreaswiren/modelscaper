@@ -182,20 +182,54 @@ function resolveCliBinSync(name) {
   return null;
 }
 
+function ensureCodexFileStoreConfig(codexDir) {
+  try {
+    ensureSecureDir(codexDir);
+    const cfgPath = path.join(codexDir, 'config.toml');
+    if (!fs.existsSync(cfgPath)) {
+      writeAtomicSecureFile(cfgPath, 'cli_auth_credentials_store = "file"\n');
+      return;
+    }
+    const existing = fs.readFileSync(cfgPath, 'utf8');
+    if (!/cli_auth_credentials_store\s*=/.test(existing)) {
+      writeAtomicSecureFile(cfgPath, `${existing.trimEnd()}\ncli_auth_credentials_store = "file"\n`);
+    }
+  } catch {
+    // non-fatal if directory is read-only
+  }
+}
+
 export function buildCliChildEnv(providerId, explicitApiKey = '') {
   const dirs = getCliProviderDirs();
   ensureSecureDir(dirs.claudeDir);
   ensureSecureDir(dirs.codexDir);
   ensureSecureDir(dirs.copilotDir);
   ensureSecureDir(dirs.agyDir);
+  if (providerId === 'codex_cli') {
+    ensureCodexFileStoreConfig(dirs.codexDir);
+  }
 
   const env = {
     ...process.env,
     CLAUDE_CONFIG_DIR: dirs.claudeDir,
     CODEX_HOME: dirs.codexDir,
     COPILOT_HOME: dirs.copilotDir,
+    AGY_HOME: dirs.agyDir,
     COPILOT_AUTO_UPDATE: 'false'
   };
+
+  if (providerId === 'antigravity_cli') {
+    const agyConfig = path.join(dirs.agyDir, '.config');
+    const agyData = path.join(dirs.agyDir, '.local', 'share');
+    const agyState = path.join(dirs.agyDir, '.local', 'state');
+    ensureSecureDir(agyConfig);
+    ensureSecureDir(agyData);
+    ensureSecureDir(agyState);
+    env.HOME = dirs.agyDir;
+    env.XDG_CONFIG_HOME = agyConfig;
+    env.XDG_DATA_HOME = agyData;
+    env.XDG_STATE_HOME = agyState;
+  }
 
   const storedToken = getDecryptedCliOAuthToken(providerId);
   const token = String(explicitApiKey || '').trim() || storedToken;
@@ -371,8 +405,24 @@ export async function inspectSingleCliOAuthStatus(providerId) {
     }
   } else if (providerId === 'antigravity_cli') {
     const { agyDir } = getCliProviderDirs();
+    let agyStatusOk = false;
+    const agyBin = resolveCliBinSync(process.env.AGY_CLI_BIN || 'agy');
+    if (agyBin) {
+      try {
+        await execFileAsync(agyBin, ['login', '--status'], {
+          timeout: 6000,
+          env: buildCliChildEnv('antigravity_cli')
+        });
+        agyStatusOk = true;
+      } catch {
+        agyStatusOk = false;
+      }
+    }
     const hasAgyDisk =
+      agyStatusOk ||
       fs.existsSync(path.join(agyDir, 'credentials.json')) ||
+      fs.existsSync(path.join(agyDir, '.antigravity')) ||
+      fs.existsSync(path.join(agyDir, '.gemini', 'antigravity-cli')) ||
       fs.existsSync(path.join(os.homedir(), '.config', 'agy')) ||
       fs.existsSync(path.join(os.homedir(), '.antigravity'));
     if (hasAgyDisk) {
@@ -663,11 +713,11 @@ async function performRefreshUnlocked(providerId) {
     const agyBin = resolveCliBinSync(process.env.AGY_CLI_BIN || 'agy');
     if (agyBin) {
       try {
-        await execFileAsync(agyBin, ['--version'], { timeout: 5000, env: buildCliChildEnv('antigravity_cli') });
+        await execFileAsync(agyBin, ['login', '--status'], { timeout: 8000, env: buildCliChildEnv('antigravity_cli') });
         updateVaultProvider(providerId, { lastRefreshAt: nowIso, lastError: null });
-        return { ok: true, method: 'agy_cli', message: 'Antigravity CLI session checked.' };
+        return { ok: true, method: 'agy_cli', message: 'Google Antigravity CLI OAuth session verified.' };
       } catch (err) {
-        const msg = scrubSecrets(err.message);
+        const msg = scrubSecrets(err?.stderr || err?.message || 'Not signed in to Antigravity CLI');
         updateVaultProvider(providerId, { lastError: msg });
         return { ok: false, method: 'agy_cli', message: msg };
       }
@@ -709,6 +759,40 @@ export function saveCliOAuthToken(providerId, token, label) {
   if (clean.length < 8) {
     throw new Error('OAuth / setup token must be at least 8 characters.');
   }
+
+  // Allow pasting a full `~/.codex/auth.json` export directly for headless Codex CLI OAuth + auto-refresh!
+  if (providerId === 'codex_cli' && clean.startsWith('{')) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(clean);
+    } catch {
+      throw new Error('Invalid JSON pasted for Codex auth.json.');
+    }
+    const tokens = parsed?.tokens;
+    if (tokens && typeof tokens === 'object' && tokens.access_token) {
+      const dirs = getCliProviderDirs();
+      ensureCodexFileStoreConfig(dirs.codexDir);
+      const authPath = path.join(dirs.codexDir, 'auth.json');
+      writeAtomicSecureFile(authPath, `${JSON.stringify(parsed, null, 2)}\n`);
+      const jwt = decodeJwtPayload(tokens.access_token);
+      const idJwt = decodeJwtPayload(tokens.id_token);
+      const expiresAt = jwt?.exp ? new Date(Number(jwt.exp) * 1000).toISOString() : null;
+      const derivedLabel =
+        (label && String(label).trim().slice(0, 80)) ||
+        idJwt?.email ||
+        jwt?.email ||
+        'Imported Codex auth.json OAuth';
+      updateVaultProvider(providerId, {
+        encryptedToken: null,
+        accountLabel: derivedLabel,
+        expiresAt,
+        lastRefreshAt: new Date().toISOString(),
+        lastError: null
+      });
+      return inspectSingleCliOAuthStatus(providerId);
+    }
+  }
+
   const jwt = decodeJwtPayload(clean);
   const expiresAt = jwt?.exp ? new Date(Number(jwt.exp) * 1000).toISOString() : null;
   updateVaultProvider(providerId, {
@@ -753,6 +837,11 @@ export async function logoutCliOAuth(providerId) {
         const p = path.join(dirs.copilotDir, name);
         if (fs.existsSync(p)) fs.unlinkSync(p);
       }
+    } else if (providerId === 'antigravity_cli') {
+      const agyBin = resolveCliBinSync(process.env.AGY_CLI_BIN || 'agy');
+      if (agyBin) {
+        await execFileAsync(agyBin, ['logout'], { timeout: 5000, env: buildCliChildEnv('antigravity_cli') }).catch(() => {});
+      }
     }
   } catch {
     // ignore cleanup errors
@@ -760,8 +849,15 @@ export async function logoutCliOAuth(providerId) {
   return inspectSingleCliOAuthStatus(providerId);
 }
 
+function stripAnsi(text) {
+  // Remove CSI & OSC terminal escape codes so extracted URLs and device codes are never corrupted by color sequences
+  return String(text || '')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '');
+}
+
 function extractUrlAndCode(bufferText) {
-  const clean = scrubSecrets(bufferText);
+  const clean = scrubSecrets(stripAnsi(bufferText));
   const urlMatch = clean.match(/https:\/\/[^\s"'<>)\]]+/i);
   // Match GitHub/OpenAI device codes like ABCD-1234 or ABCD-EFGH
   const codeMatch =
@@ -777,6 +873,10 @@ function pruneOldFlows() {
   const cutoff = Date.now() - FLOW_TTL_MS;
   for (const [id, flow] of activeFlows.entries()) {
     if (flow.createdAtMs < cutoff) {
+      if (flow.pollTimer) {
+        clearTimeout(flow.pollTimer);
+        flow.pollTimer = null;
+      }
       try {
         flow.child?.kill('SIGTERM');
       } catch {
@@ -796,7 +896,7 @@ function serializeFlow(flow) {
     userCode: flow.userCode,
     needsCodePaste: flow.needsCodePaste,
     message: flow.message,
-    logTail: scrubSecrets(flow.log).slice(-1400),
+    logTail: scrubSecrets(stripAnsi(flow.log)).slice(-1400),
     createdAt: flow.createdAt,
     updatedAt: flow.updatedAt
   };
@@ -1001,7 +1101,8 @@ export async function startCliOAuthFlow(providerId, options = {}) {
   if (providerId === 'codex_cli') {
     bin = resolveCliBinSync(process.env.CODEX_CLI_BIN || 'codex');
     args = ['login', '--device-auth'];
-    hint = 'Open the OpenAI device verification URL and enter the one-time code to sign in with ChatGPT/Codex.';
+    hint =
+      'Open the OpenAI device verification URL and enter the one-time code. Ensure "Device code authorization for Codex" is enabled in ChatGPT → Settings → Security (or use Paste Token with ~/.codex/auth.json).';
   } else if (providerId === 'claude_code_cli') {
     bin = resolveCliBinSync(process.env.CLAUDE_CLI_BIN || 'claude');
     args = options.mode === 'setup_token' ? ['setup-token'] : ['auth', 'login'];
@@ -1009,8 +1110,9 @@ export async function startCliOAuthFlow(providerId, options = {}) {
     hint = 'Open the Anthropic OAuth URL in your browser, approve access, then paste the returned authorization code below.';
   } else if (providerId === 'antigravity_cli') {
     bin = resolveCliBinSync(process.env.AGY_CLI_BIN || 'agy');
-    args = ['auth', 'login'];
-    hint = 'Complete Google Antigravity sign-in using the verification link.';
+    args = ['login', '--no-browser'];
+    needsCodePaste = true;
+    hint = 'Open the Google Antigravity OAuth URL in your browser, sign in, then paste the returned authorization code (or full callback URL) below.';
   }
 
   if (!bin) {
@@ -1040,6 +1142,9 @@ export async function startCliOAuthFlow(providerId, options = {}) {
     ...buildCliChildEnv(providerId),
     BROWSER: 'echo',
     NO_COLOR: '1',
+    CLICOLOR: '0',
+    TERM: 'dumb',
+    SSH_CONNECTION: '1',
     CI: '0'
   };
 

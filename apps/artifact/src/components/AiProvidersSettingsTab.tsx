@@ -1009,12 +1009,35 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                           )}
                         </div>
 
+                        {selectedProvider.providerId === 'codex_cli' &&
+                          selectedFlowForProvider.state === 'awaiting_user' && (
+                            <div className="rounded border border-amber-500/30 bg-amber-500/8 px-2 py-1.5 text-[10.5px] leading-snug text-amber-200/95">
+                              <strong>Tip if ChatGPT shows “You’ve been logged out”:</strong> Enable{' '}
+                              <em>Device code authorization for Codex</em> in{' '}
+                              <a
+                                href="https://chatgpt.com/#settings/Security"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline hover:text-amber-100"
+                              >
+                                ChatGPT → Settings → Security
+                              </a>{' '}
+                              or open the verification URL in an Incognito/Private window. Alternatively, click{' '}
+                              <strong>Paste Token</strong> below to import your local{' '}
+                              <code className="font-mono">~/.codex/auth.json</code> directly (auto-refresh supported).
+                            </div>
+                          )}
+
                         {selectedFlowForProvider.needsCodePaste &&
                           selectedFlowForProvider.state === 'awaiting_user' && (
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Input
                                 value={oauthCallbackCode}
-                                placeholder="Paste authorization code from browser callback…"
+                                placeholder={
+                                  selectedProvider.providerId === 'antigravity_cli'
+                                    ? 'Paste authorization code or full callback URL from Antigravity…'
+                                    : 'Paste authorization code from browser callback…'
+                                }
                                 onChange={(e) => setOauthCallbackCode(e.target.value)}
                                 className="flex-1"
                               />
@@ -1044,7 +1067,8 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                         <div className="text-[10.5px] text-muted-foreground">
                           Store a long-lived setup/OAuth token (e.g.{' '}
                           <code className="font-mono">CLAUDE_CODE_OAUTH_TOKEN</code>,{' '}
-                          <code className="font-mono">gho_...</code>, or OpenAI key) encrypted at rest with
+                          <code className="font-mono">gho_...</code>, OpenAI key, or full{' '}
+                          <code className="font-mono">~/.codex/auth.json</code> JSON) encrypted at rest with
                           AES-256-GCM on the server.
                         </div>
                         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_180px_auto]">

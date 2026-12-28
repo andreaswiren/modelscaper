@@ -78,8 +78,8 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 curl ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g --no-audit --no-fund @anthropic-ai/claude-code @openai/codex @github/copilot \
-  && (curl -fsSL https://antigravity.google/cli/install.sh | HOME=/usr/local bash || true) \
-  && if [ -x /usr/local/.local/bin/agy ]; then ln -sf /usr/local/.local/bin/agy /usr/local/bin/agy; fi \
+  && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr/local/bin \
+  && chmod 755 /usr/local/bin/agy \
   && mkdir -p /data/generated /data/cli/claude /data/cli/codex /data/cli/copilot /data/cli/agy /data/cli/oauth-vault /app/builtin-generated /app/workers/gnm /app/workers/sculta /app/.agents/skills /opt/gnm \
   && chown -R node:node /app /data /opt/gnm
 
