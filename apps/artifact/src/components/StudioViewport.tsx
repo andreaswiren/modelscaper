@@ -427,45 +427,51 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       const camera = cameraRef.current;
       const controls = controlsRef.current;
       if (!camera || !controls) return;
+      const activeCharRoot = charRef.current?.root ?? externalGlbRef.current?.root;
+      const cx = activeCharRoot ? activeCharRoot.position.x : 0;
+      const cy = activeCharRoot ? activeCharRoot.position.y : 0;
+      const cz = activeCharRoot ? activeCharRoot.position.z : 0;
+      const yaw = activeCharRoot ? activeCharRoot.rotation.y : 0;
+
       const target = controls.target.clone();
       const offset = camera.position.clone().sub(target);
-      const dist = Math.max(1.2, Math.min(8.5, offset.length()));
+      const dist = Math.max(1.4, Math.min(8.5, offset.length()));
       const h = stateRef.current.spec.measurements.heightM || 1.75;
       const midY = h * 0.54;
 
+      const placeRelative = (focusY: number, ox: number, oy: number, oz: number) => {
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const rx = ox * cosY + oz * sinY;
+        const rz = -ox * sinY + oz * cosY;
+        controls.target.set(cx, cy + focusY, cz);
+        camera.position.set(cx + rx, cy + focusY + oy, cz + rz);
+      };
+
       if (preset === 'zoom_in') {
         offset.multiplyScalar(0.76);
-        if (offset.length() < 0.65) offset.setLength(0.65);
+        if (offset.length() < 0.75) offset.setLength(0.75);
         camera.position.copy(target).add(offset);
       } else if (preset === 'zoom_out') {
         offset.multiplyScalar(1.32);
-        if (offset.length() > 14) offset.setLength(14);
+        if (offset.length() > 22) offset.setLength(22);
         camera.position.copy(target).add(offset);
       } else if (preset === 'front') {
-        camera.position.set(0, midY + 0.25, Math.max(2.6, dist));
-        controls.target.set(0, midY, 0);
+        placeRelative(midY, 0, 0.25, Math.max(2.6, dist));
       } else if (preset === 'back') {
-        camera.position.set(0, midY + 0.25, -Math.max(2.6, dist));
-        controls.target.set(0, midY, 0);
+        placeRelative(midY, 0, 0.25, -Math.max(2.6, dist));
       } else if (preset === 'left') {
-        camera.position.set(Math.max(2.6, dist), midY + 0.22, 0);
-        controls.target.set(0, midY, 0);
+        placeRelative(midY, Math.max(2.6, dist), 0.22, 0);
       } else if (preset === 'right') {
-        camera.position.set(-Math.max(2.6, dist), midY + 0.22, 0);
-        controls.target.set(0, midY, 0);
+        placeRelative(midY, -Math.max(2.6, dist), 0.22, 0);
       } else if (preset === 'top') {
-        camera.position.set(0, h + 2.35, 0.72);
-        controls.target.set(0, midY, 0);
+        placeRelative(midY, 0, h * 0.46 + 2.35, 0.72);
       } else if (preset === 'head') {
-        const headY = h * 0.91;
-        camera.position.set(0.32, headY + 0.06, 0.82);
-        controls.target.set(0, headY, 0);
+        placeRelative(h * 0.91, 0.32, 0.06, 0.82);
       } else if (preset === 'boots') {
-        camera.position.set(0.55, 0.42, 0.98);
-        controls.target.set(0, 0.26, 0.04);
+        placeRelative(0.26, 0.55, 0.16, 0.94);
       } else {
-        camera.position.set(2.2, midY + 0.78, 3.0);
-        controls.target.set(0, midY, 0);
+        placeRelative(midY, 2.2, 0.78, 3.0);
       }
       controls.update();
     }
@@ -493,6 +499,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.style.userSelect = 'none';
+    renderer.domElement.style.webkitUserSelect = 'none';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
@@ -500,17 +508,37 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.enableRotate = true;
     controls.enablePan = true;
     controls.enableZoom = true;
-    controls.rotateSpeed = 0.85;
+    controls.rotateSpeed = 0.95;
     controls.minDistance = 0.75;
-    controls.maxDistance = 18;
+    controls.maxDistance = 24;
+    controls.minPolarAngle = 0.08;
+    controls.maxPolarAngle = Math.PI - 0.06;
     controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_PAN
     };
     controls.target.set(0, 0.95, 0);
     controlsRef.current = controls;
+
+    // Track active touch/mouse orbit interaction so Auto-Orbit yields immediately while dragging
+    let userDragging = false;
+    const onControlsStart = () => {
+      userDragging = true;
+    };
+    const onControlsEnd = () => {
+      userDragging = false;
+    };
+    controls.addEventListener('start', onControlsStart);
+    controls.addEventListener('end', onControlsEnd);
+
+    // Prevent Android Chrome / iOS Safari from hijacking canvas touch drags for pull-to-refresh or page zoom
+    const onCanvasTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    renderer.domElement.addEventListener('touchmove', onCanvasTouchMove, { passive: false });
 
     // Studio PBR environment reflections (makes metals, stone, armor, & conduits gleam cleanly)
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -641,6 +669,39 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     let lastNow = performance.now();
     const frameTimes: number[] = [];
     let lastMetricEmit = 0;
+    let lastCamTrackMode = 'studio';
+    const tmpPrevTarget = new THREE.Vector3();
+    const tmpTargetDelta = new THREE.Vector3();
+    const tmpDesiredTarget = new THREE.Vector3();
+
+    const followTargetSmoothly = (
+      modeKey: string,
+      tx: number,
+      ty: number,
+      tz: number,
+      defaultOffsetX: number,
+      defaultOffsetY: number,
+      defaultOffsetZ: number,
+      lerpAlpha = 0.16
+    ) => {
+      tmpDesiredTarget.set(tx, ty, tz);
+      if (lastCamTrackMode !== modeKey) {
+        // Set default framing ONCE when entering a new mode, then let the user freely orbit/zoom/preset/spin!
+        lastCamTrackMode = modeKey;
+        controls.target.copy(tmpDesiredTarget);
+        camera.position.set(tx + defaultOffsetX, ty + defaultOffsetY, tz + defaultOffsetZ);
+        return;
+      }
+      tmpPrevTarget.copy(controls.target);
+      if (tmpPrevTarget.distanceTo(tmpDesiredTarget) > 10.0) {
+        // Sudden loop wrap (e.g. Stride 35m -> 0m or 2D Auto-Demo restart): preserve exact user orbit offset!
+        controls.target.copy(tmpDesiredTarget);
+      } else {
+        controls.target.lerp(tmpDesiredTarget, lerpAlpha);
+      }
+      tmpTargetDelta.subVectors(controls.target, tmpPrevTarget);
+      camera.position.add(tmpTargetDelta);
+    };
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate);
@@ -689,8 +750,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           activeCharRoot.position.set(demo.x, demo.y, 0);
           activeCharRoot.rotation.y = demo.yaw;
           lvl.updateAmbient(evalTime, demo);
-          controls.target.lerp(new THREE.Vector3(demo.x + 1.4, demo.y + 1.35, 0), 0.14);
-          camera.position.lerp(new THREE.Vector3(demo.x + camOx, demo.y + camOy, camOz), 0.12);
+          followTargetSmoothly('platformer_demo', demo.x + 1.1, demo.y + 1.35, 0, camOx - 1.1, camOy - 1.35, camOz, 0.14);
           if (lastCourseZoneRef.current !== demo.zoneLabel) {
             lastCourseZoneRef.current = demo.zoneLabel;
             onCourseZoneChange?.(demo.zoneLabel);
@@ -733,10 +793,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           effectiveClip = nextState.activeClipId;
           activeCharRoot.position.set(nextState.x, nextState.y, 0);
           activeCharRoot.rotation.y = nextState.yaw;
-          controls.target.lerp(new THREE.Vector3(nextState.x + nextState.facing * 1.1, nextState.y + 1.35, 0), 0.14);
-          camera.position.lerp(
-            new THREE.Vector3(nextState.x + nextState.facing * 1.2, nextState.y + camOy, camOz),
-            0.12
+          followTargetSmoothly(
+            'platformer_manual',
+            nextState.x + nextState.facing * 1.1,
+            nextState.y + 1.35,
+            0,
+            0.1,
+            camOy - 1.35,
+            camOz,
+            0.14
           );
           const hudKey = `${nextState.coinsCollected}:${nextState.enemiesDefeated}:${nextState.score}:${nextState.zoneLabel}:${nextState.goalReached}`;
           if (lastPlatformerHudKeyRef.current !== hudKey) {
@@ -761,10 +826,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         effectiveClip = sample.clipId;
         activeCharRoot.position.set(0, sample.y, sample.z);
         activeCharRoot.rotation.y = 0; // faces +Z down the obstacle track
-        controls.target.lerp(new THREE.Vector3(0, sample.y + 1.05, sample.z + 1.15), 0.14);
-        // Side-3/4 chase camera outside beam width (x = 3.35) so it never clips into overhead beams or arches
-        const desiredCam = new THREE.Vector3(3.35, sample.y + 2.25, sample.z - 2.95);
-        camera.position.lerp(desiredCam, 0.1);
+        // Follow the runner relatively so the user can touch-orbit 360°, tap Front/Back/Left/Right, or Auto-Orbit!
+        followTargetSmoothly('course_auto', 0, sample.y + 1.05, sample.z + 0.35, 3.25, 1.2, -3.3, 0.16);
         if (lastCourseZoneRef.current !== sample.zoneLabel) {
           lastCourseZoneRef.current = sample.zoneLabel;
           onCourseZoneChange?.(sample.zoneLabel);
@@ -886,8 +949,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
           activeCharRoot.position.set(ps.x, ps.y, ps.z);
           activeCharRoot.rotation.y = ps.yaw;
-          controls.target.lerp(new THREE.Vector3(ps.x, ps.y + 1.1, ps.z + 1.8), 0.14);
-          camera.position.lerp(new THREE.Vector3(ps.x * 0.65 + 0.55, ps.y + 2.45, ps.z - 4.4), 0.1);
+          followTargetSmoothly('course_manual', ps.x, ps.y + 1.1, ps.z + 0.5, 0.55, 1.35, -4.4, 0.14);
         } else {
           ps.x = THREE.MathUtils.clamp(nextX, -4.4, 4.4);
           ps.z = THREE.MathUtils.clamp(nextZ, -14.5, 3.6);
@@ -923,11 +985,18 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
           activeCharRoot.position.set(ps.x, ps.y, ps.z);
           activeCharRoot.rotation.y = ps.yaw;
-          controls.target.lerp(new THREE.Vector3(ps.x, ps.y + 1.0, ps.z), 0.14);
+          followTargetSmoothly('dungeon_play', ps.x, ps.y + 1.0, ps.z, 0, 1.4, 3.4, 0.14);
         }
       } else if (activeCharRoot) {
         activeCharRoot.position.set(0, 0, 0);
         activeCharRoot.rotation.y = 0;
+        if (lastCamTrackMode !== 'studio') {
+          lastCamTrackMode = 'studio';
+          const h = st.spec.measurements.heightM || 1.75;
+          const midY = h * 0.54;
+          controls.target.set(0, midY, 0);
+          camera.position.set(2.2, midY + 0.78, 3.0);
+        }
       }
 
       // Evaluate Humanoid animation + IK + Face + Lip Sync + Toes
@@ -1049,11 +1118,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         });
       }
 
-      const isGameplayCamera =
-        st.overlays.playMode ||
-        st.overlays.obstacleCourseMode !== 'off' ||
-        st.overlays.platformerMode !== 'off';
-      controls.autoRotate = Boolean(st.overlays.autoOrbit && !isGameplayCamera);
+      controls.autoRotate = Boolean(st.overlays.autoOrbit && !userDragging);
       controls.autoRotateSpeed =
         st.overlays.autoOrbitSpeed === 3 ? 4.4 : st.overlays.autoOrbitSpeed === 2 ? 2.4 : 1.15;
 
@@ -1146,6 +1211,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      renderer.domElement.removeEventListener('touchmove', onCanvasTouchMove);
+      controls.removeEventListener('start', onControlsStart);
+      controls.removeEventListener('end', onControlsEnd);
       controls.dispose();
       renderer.dispose();
     };
@@ -1417,8 +1485,26 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   ]);
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-      <div ref={containerRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
+    <div
+      style={{
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        touchAction: 'none',
+        userSelect: 'none',
+        WebkitUserSelect: 'none'
+      }}
+    >
+      <div
+        ref={containerRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none'
+        }}
+      />
       {overlays.multiView && (
         <div
           style={{
