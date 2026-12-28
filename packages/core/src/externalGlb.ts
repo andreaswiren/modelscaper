@@ -162,6 +162,8 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     foreArmR: findBone(/mixamorig:?rightforearm$|lowerarm_r/i),
     handL: findBone(/mixamorig:?lefthand$|hand.?l$/i),
     handR: findBone(/mixamorig:?righthand$|hand.?r$/i),
+    middle1L: findBone(/mixamorig:?lefthandmiddle1$|middle.?0?1.?l$/i),
+    middle1R: findBone(/mixamorig:?righthandmiddle1$|middle.?0?1.?r$/i),
     upLegL: findBone(/mixamorig:?leftupleg$|thigh_l/i),
     upLegR: findBone(/mixamorig:?rightupleg$|thigh_r/i),
     legL: findBone(/mixamorig:?leftleg$|calf_l/i),
@@ -793,11 +795,13 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       mode: 'segment_up',
       alignTargetBone: mBones.foreArmR
     }),
-    handL: makeSlotAnchor('handL', [0.25 * s, h * 0.49, 0.06 * s], [0.005 * s, -0.015 * s, 0.025 * s], {
-      mode: 'bone_delta'
+    handL: makeSlotAnchor('handL', [0.25 * s, h * 0.49, 0.06 * s], [0.004 * s, -0.006 * s, 0.010 * s], {
+      mode: 'bone_delta',
+      midpointBone: mBones.middle1L
     }),
-    handR: makeSlotAnchor('handR', [-0.25 * s, h * 0.49, 0.06 * s], [-0.005 * s, -0.015 * s, 0.025 * s], {
-      mode: 'bone_delta'
+    handR: makeSlotAnchor('handR', [-0.25 * s, h * 0.49, 0.06 * s], [-0.004 * s, -0.006 * s, 0.010 * s], {
+      mode: 'bone_delta',
+      midpointBone: mBones.middle1R
     }),
     thighL: makeSlotAnchor('thighL', [0.1 * s, h * 0.52, 0], [0, 0, 0], {
       mode: 'segment_down',
@@ -832,6 +836,216 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     bodyProfile
   };
 
+  // ---------------------------------------------------------------------------
+  // Articulated 40-bone Finger Weapon-Grip Rig (bone-roll-invariant rest-pose math)
+  // ---------------------------------------------------------------------------
+  type FingerName = 'thumb' | 'index' | 'middle' | 'ring' | 'pinky';
+  interface FingerJointRig {
+    bone: THREE.Object3D;
+    finger: FingerName;
+    phalanx: 0 | 1 | 2;
+    restLocalQuat: THREE.Quaternion;
+    localCurlAxis: THREE.Vector3;
+  }
+
+  const buildHandFingerRig = (side: 'left' | 'right'): FingerJointRig[] => {
+    const entries: FingerJointRig[] = [];
+    const prefix = side === 'left' ? 'left' : 'right';
+    const sideSign = side === 'left' ? 1 : -1;
+    const fingerNames: FingerName[] = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+    const pCur = new THREE.Vector3();
+    const pNext = new THREE.Vector3();
+    const dirRoot = new THREE.Vector3();
+    const palmInward = new THREE.Vector3();
+    const curlAxisRoot = new THREE.Vector3();
+    const fallbackDir = new THREE.Vector3(sideSign, 0, 0);
+
+    for (const fName of fingerNames) {
+      const chain: Array<THREE.Object3D | undefined> = [
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}1$|^${prefix}.*${fName}.?0?1$`, 'i')),
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}2$|^${prefix}.*${fName}.?0?2$`, 'i')),
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}3$|^${prefix}.*${fName}.?0?3$`, 'i')),
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}4$|^${prefix}.*${fName}.?0?4$`, 'i'))
+      ];
+      for (let ph = 0; ph < 3; ph++) {
+        const bone = chain[ph];
+        if (!bone) continue;
+        const restLocalQuat = restQuats.get(bone)?.clone() ?? bone.quaternion.clone();
+        const invRest = invRestBoneRootQuats.get(bone);
+        if (!invRest) continue;
+
+        bone.getWorldPosition(pCur);
+        root.worldToLocal(pCur);
+        const child = chain[ph + 1] ?? bone.children.find((c) => c instanceof THREE.Bone);
+        if (child) {
+          child.getWorldPosition(pNext);
+          root.worldToLocal(pNext);
+          dirRoot.subVectors(pNext, pCur);
+        } else {
+          dirRoot.copy(fallbackDir);
+        }
+        if (dirRoot.lengthSq() < 1e-7) dirRoot.copy(fallbackDir);
+        dirRoot.normalize();
+
+        // In rest T-pose (+Z fwd, +Y up, arms ±X, palms facing -Y):
+        // Fingers curl inward toward -Y; Thumb opposes across the palm toward (-sideSign*0.25, -0.82, -0.52)
+        if (fName === 'thumb') {
+          palmInward.set(-sideSign * 0.25, -0.82, -0.52).normalize();
+        } else {
+          palmInward.set(0, -1, 0);
+        }
+
+        curlAxisRoot.crossVectors(dirRoot, palmInward);
+        if (curlAxisRoot.lengthSq() < 1e-5) {
+          curlAxisRoot.set(0, 0, -sideSign);
+        } else {
+          curlAxisRoot.normalize();
+        }
+        const localCurlAxis = curlAxisRoot.clone().applyQuaternion(invRest).normalize();
+        entries.push({
+          bone,
+          finger: fName,
+          phalanx: ph as 0 | 1 | 2,
+          restLocalQuat,
+          localCurlAxis
+        });
+      }
+    }
+    return entries;
+  };
+
+  const fingerRigL = buildHandFingerRig('left');
+  const fingerRigR = buildHandFingerRig('right');
+
+  type FingerCurlMap = Record<FingerName, [number, number, number]>;
+  const HAND_CURL_PRESETS: Record<string, FingerCurlMap> = {
+    open: {
+      thumb: [0.04, 0.04, 0.02],
+      index: [0.02, 0.02, 0.02],
+      middle: [0.02, 0.02, 0.02],
+      ring: [0.03, 0.03, 0.02],
+      pinky: [0.04, 0.04, 0.02]
+    },
+    relaxed: {
+      thumb: [0.16, 0.18, 0.10],
+      index: [0.22, 0.28, 0.16],
+      middle: [0.28, 0.34, 0.20],
+      ring: [0.34, 0.40, 0.24],
+      pinky: [0.40, 0.44, 0.28]
+    },
+    fist: {
+      thumb: [0.58, 0.72, 0.50],
+      index: [1.32, 1.44, 1.05],
+      middle: [1.38, 1.48, 1.08],
+      ring: [1.40, 1.48, 1.08],
+      pinky: [1.36, 1.44, 1.04]
+    },
+    sword_grip: {
+      thumb: [0.52, 0.66, 0.45],
+      index: [1.14, 1.30, 0.92],
+      middle: [1.24, 1.36, 0.96],
+      ring: [1.28, 1.38, 0.98],
+      pinky: [1.24, 1.34, 0.94]
+    },
+    two_hand_grip: {
+      thumb: [0.50, 0.62, 0.42],
+      index: [1.12, 1.26, 0.88],
+      middle: [1.22, 1.34, 0.94],
+      ring: [1.26, 1.36, 0.96],
+      pinky: [1.22, 1.32, 0.92]
+    },
+    rifle_grip: {
+      thumb: [0.54, 0.64, 0.42],
+      index: [0.44, 0.56, 0.34],
+      middle: [1.26, 1.36, 0.96],
+      ring: [1.30, 1.38, 0.98],
+      pinky: [1.24, 1.34, 0.94]
+    },
+    bow_grip: {
+      thumb: [0.48, 0.56, 0.36],
+      index: [1.06, 1.20, 0.84],
+      middle: [1.16, 1.28, 0.88],
+      ring: [1.20, 1.30, 0.90],
+      pinky: [1.16, 1.26, 0.86]
+    },
+    staff_grip: {
+      thumb: [0.48, 0.60, 0.40],
+      index: [1.10, 1.24, 0.86],
+      middle: [1.18, 1.30, 0.90],
+      ring: [1.22, 1.32, 0.92],
+      pinky: [1.18, 1.28, 0.88]
+    },
+    shield_grip: {
+      thumb: [0.50, 0.62, 0.42],
+      index: [1.18, 1.32, 0.92],
+      middle: [1.26, 1.38, 0.96],
+      ring: [1.30, 1.38, 0.96],
+      pinky: [1.24, 1.34, 0.92]
+    },
+    point: {
+      thumb: [0.48, 0.55, 0.35],
+      index: [0.04, 0.04, 0.02],
+      middle: [1.28, 1.38, 0.98],
+      ring: [1.32, 1.40, 1.00],
+      pinky: [1.28, 1.36, 0.96]
+    },
+    peace: {
+      thumb: [0.52, 0.60, 0.40],
+      index: [0.04, 0.04, 0.02],
+      middle: [0.04, 0.04, 0.02],
+      ring: [1.30, 1.38, 0.98],
+      pinky: [1.28, 1.36, 0.96]
+    },
+    thumbs_up: {
+      thumb: [-0.15, -0.05, 0.02],
+      index: [1.30, 1.40, 1.02],
+      middle: [1.34, 1.44, 1.04],
+      ring: [1.36, 1.44, 1.04],
+      pinky: [1.32, 1.40, 1.00]
+    }
+  };
+
+  let currentMainHand: string = spec.gear?.mainHand ?? 'none';
+  let currentOffHand: string = spec.gear?.offHand ?? 'none';
+  let currentHandPoseL: string = spec.handPoseLeft ?? 'relaxed';
+  let currentHandPoseR: string = spec.handPoseRight ?? 'relaxed';
+
+  const resolveEffectiveHandPose = (side: 'left' | 'right'): string => {
+    if (side === 'right') {
+      if (currentMainHand === 'rifle') return 'rifle_grip';
+      if (currentMainHand === 'staff') return 'staff_grip';
+      if (currentMainHand === 'greatsword') return 'two_hand_grip';
+      if (
+        currentMainHand === 'sword' ||
+        currentMainHand === 'battle_axe' ||
+        currentMainHand === 'war_hammer' ||
+        currentMainHand === 'dagger'
+      ) {
+        return 'sword_grip';
+      }
+      return currentHandPoseR || 'relaxed';
+    }
+    if (currentMainHand === 'bow' || currentMainHand === 'rifle') return 'bow_grip';
+    if (currentOffHand && currentOffHand !== 'none') return 'shield_grip';
+    return currentHandPoseL || 'relaxed';
+  };
+
+  const _fingerCurlQ = new THREE.Quaternion();
+  const applyHandFingerPoses = () => {
+    const applyRig = (rig: FingerJointRig[], poseName: string) => {
+      if (rig.length === 0) return;
+      const preset = HAND_CURL_PRESETS[poseName] ?? HAND_CURL_PRESETS.relaxed;
+      for (let i = 0; i < rig.length; i++) {
+        const j = rig[i];
+        const angle = preset[j.finger][j.phalanx];
+        _fingerCurlQ.setFromAxisAngle(j.localCurlAxis, angle);
+        j.bone.quaternion.copy(j.restLocalQuat).multiply(_fingerCurlQ);
+      }
+    };
+    applyRig(fingerRigL, resolveEffectiveHandPose('left'));
+    applyRig(fingerRigR, resolveEffectiveHandPose('right'));
+  };
+
   // Pre-allocated scratch math objects (zero per-frame GC allocations)
   const tmpPos = new THREE.Vector3();
   const tmpMid = new THREE.Vector3();
@@ -860,11 +1074,16 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     return out.copy(tmpRootInvQ).multiply(tmpBoneQ).multiply(invRest).normalize();
   };
 
-  let currentMainHand: string = spec.gear?.mainHand ?? 'none';
-  const _rifleCarryPitchQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 1.18);
+  const _rifleCarryDir = new THREE.Vector3(-0.08, -0.32, 0.94).normalize();
+  const _staffCarryDir = new THREE.Vector3(0.05, 0.985, 0.165).normalize();
+  const _meleeCarryDir = new THREE.Vector3(-0.18, -0.32, 0.93).normalize();
+  const _staffForwardHint = new THREE.Vector3(0, 0, 1);
   const _rifleRecoilUp = new THREE.Vector3(0, 1, 0);
+  const _carryBasisQ = new THREE.Quaternion();
 
   const syncAnchorsToBones = () => {
+    // Apply articulated 40-bone finger weapon-grip curls before updating world matrices & palm anchors
+    applyHandFingerPoses();
     root.updateMatrixWorld(true);
     root.getWorldQuaternion(tmpRootQ);
     tmpRootInvQ.copy(tmpRootQ).invert();
@@ -876,8 +1095,16 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
 
     const isRifleEquipped = currentMainHand === 'rifle';
+    const isStaffEquipped = currentMainHand === 'staff';
+    const isMeleeEquipped =
+      currentMainHand === 'sword' ||
+      currentMainHand === 'greatsword' ||
+      currentMainHand === 'battle_axe' ||
+      currentMainHand === 'war_hammer' ||
+      currentMainHand === 'dagger';
     const isRifleAimClip =
       isRifleEquipped && /rifle|shoot|fire/i.test(requestedClipId);
+    const isAttackClip = /slash|attack|swing|strike|combo|cast/i.test(requestedClipId);
 
     for (const binding of boneBindings) {
       binding.bone.getWorldPosition(tmpPos);
@@ -911,12 +1138,38 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
             continue;
           }
         }
-        // Tactical low-ready carry during non-shooting locomotion (prevents barrel pointing straight up at sky)
-        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
-        tmpDeltaQ.multiply(_rifleCarryPitchQ).normalize();
-        binding.anchor.quaternion.copy(tmpDeltaQ);
-        tmpOffset.copy(binding.offset).applyQuaternion(tmpDeltaQ);
-        binding.anchor.position.copy(tmpPos).add(tmpOffset);
+        // Tactical low-ready carry during non-shooting locomotion (barrel angled forward-down visibly at right hip)
+        tmpZ.copy(_rifleCarryDir);
+        tmpX.crossVectors(_rifleRecoilUp, tmpZ).normalize();
+        tmpUp.crossVectors(tmpZ, tmpX).normalize();
+        tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
+        _carryBasisQ.setFromRotationMatrix(tmpBasis);
+        binding.anchor.quaternion.copy(tmpHipsDeltaQ).multiply(_carryBasisQ).normalize();
+        binding.anchor.position.copy(tmpPos).add(binding.offset);
+        continue;
+      }
+
+      // Arcane Staff upright carry: keep staff vertical beside right hand with crystal orb above shoulder height
+      if (isStaffEquipped && binding.anchor.name === 'gear_anchor_handR') {
+        tmpZ.copy(_staffCarryDir);
+        tmpX.crossVectors(_staffForwardHint, tmpZ).normalize();
+        tmpUp.crossVectors(tmpZ, tmpX).normalize();
+        tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
+        _carryBasisQ.setFromRotationMatrix(tmpBasis);
+        binding.anchor.quaternion.copy(tmpHipsDeltaQ).multiply(_carryBasisQ).normalize();
+        binding.anchor.position.copy(tmpPos).add(binding.offset);
+        continue;
+      }
+
+      // Melee weapon ready carry in curled right fist: extend blade cleanly forward-outward (or full bone swing during attacks)
+      if (isMeleeEquipped && !isAttackClip && binding.anchor.name === 'gear_anchor_handR') {
+        tmpZ.copy(_meleeCarryDir);
+        tmpX.crossVectors(_rifleRecoilUp, tmpZ).normalize();
+        tmpUp.crossVectors(tmpZ, tmpX).normalize();
+        tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
+        _carryBasisQ.setFromRotationMatrix(tmpBasis);
+        binding.anchor.quaternion.copy(tmpHipsDeltaQ).multiply(_carryBasisQ).normalize();
+        binding.anchor.position.copy(tmpPos).add(binding.offset);
         continue;
       }
 
@@ -1021,6 +1274,9 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   let mountedGearGroups: THREE.Group[] = [];
   const rebuildGear = (currentSpec: AssetSpec) => {
     currentMainHand = currentSpec.gear?.mainHand ?? 'none';
+    currentOffHand = currentSpec.gear?.offHand ?? 'none';
+    currentHandPoseL = currentSpec.handPoseLeft ?? 'relaxed';
+    currentHandPoseR = currentSpec.handPoseRight ?? 'relaxed';
     for (const grp of mountedGearGroups) {
       grp.parent?.remove(grp);
     }

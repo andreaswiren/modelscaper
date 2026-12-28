@@ -1,8 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { Backpack, Hammer, Palette, Shield, Shirt, Swords } from 'lucide-react';
+import {
+  AlertTriangle,
+  Backpack,
+  CheckCircle2,
+  Hammer,
+  Loader2,
+  Palette,
+  RefreshCw,
+  Shield,
+  Shirt,
+  Swords
+} from 'lucide-react';
 import type { AssetSpec, GearSlots, HandPoseId } from '@modelscaper/schema';
 import * as ModelScaperCore from '@modelscaper/core';
-import { GEAR_LOADOUT_PRESETS } from '@modelscaper/core';
+import {
+  GEAR_LOADOUT_PRESETS,
+  clearScultaGearCache,
+  getScultaForgeProgress,
+  subscribeScultaForgeProgress,
+  type ScultaForgeProgress
+} from '@modelscaper/core';
 import {
   Badge,
   Button,
@@ -189,11 +206,18 @@ export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({
 }) => {
   const [selectedSlot, setSelectedSlot] = useState<SlotKey>('back');
   const [scultaStatus, setScultaStatus] = useState<ScultaWardrobeStatus | null>(null);
+  const [forgeProgress, setForgeProgress] = useState<ScultaForgeProgress>(() => getScultaForgeProgress());
   const [internalScultaEnabled, setInternalScultaEnabled] = useState<boolean>(
     () => scultaCoreGearApi.isScultaGearEnabled?.() ?? true
   );
 
   const scultaEnabled = scultaEnabledProp ?? internalScultaEnabled;
+
+  useEffect(() => {
+    return subscribeScultaForgeProgress((next) => {
+      setForgeProgress(next);
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -223,9 +247,23 @@ export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({
     onToggleSculta?.(checked);
   };
 
+  const handleRetryForge = () => {
+    clearScultaGearCache();
+    scultaCoreGearApi.setScultaGearEnabled?.(true);
+    if (onToggleSculta) {
+      onToggleSculta(true);
+    } else {
+      onChangeGear({}, 'Re-forge Sculta PBR gear');
+    }
+  };
+
   const scultaVersion = (scultaStatus?.version ?? '0.5.1').replace(/^v/i, '');
   const scultaSubtitle = `Gloves, boots, armor & weapons forged as watertight PBR GLBs via Sculta v${scultaVersion}`;
   const isForgingActive = Boolean(scultaStatus?.available) && scultaEnabled;
+  const forgePct =
+    forgeProgress.total > 0
+      ? Math.min(100, Math.round(((forgeProgress.completed + forgeProgress.failed) / forgeProgress.total) * 100))
+      : 0;
 
   const g = spec.gear;
   const activeDef = SLOT_DEFINITIONS.find((s) => s.key === selectedSlot) ?? SLOT_DEFINITIONS[0];
@@ -282,7 +320,7 @@ export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({
               {scultaStatus === null
                 ? 'Checking Sculta...'
                 : isForgingActive
-                  ? 'Sculta CSG Forging Active'
+                  ? `Sculta ${forgeProgress.version} Forging Active`
                   : scultaStatus.available
                     ? 'Procedural Fallback (Paused)'
                     : 'Sculta Offline · Procedural'}
@@ -291,6 +329,69 @@ export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({
               v{scultaVersion}
             </span>
           </div>
+
+          {/* Live Sculta Forging Progress Telemetry */}
+          {isForgingActive && forgeProgress.total > 0 && (
+            <div className="flex flex-col gap-1 rounded-md border border-border/60 bg-background/55 px-2 py-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium">
+                  {forgeProgress.active > 0 ? (
+                    <>
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-400" />
+                      <span className="truncate text-amber-200">
+                        Forging {forgeProgress.completed}/{forgeProgress.total} Sculta {forgeProgress.version} pieces…
+                      </span>
+                    </>
+                  ) : forgeProgress.failed > 0 ? (
+                    <>
+                      <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+                      <span className="truncate text-amber-300">
+                        {forgeProgress.completed}/{forgeProgress.total} forged ({forgeProgress.failed} fallback)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                      <span className="truncate text-emerald-300">
+                        {forgeProgress.completed}/{forgeProgress.total} Sculta {forgeProgress.version} PBR Live
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {forgeProgress.active === 0 && (
+                  <Button
+                    type="button"
+                    variant={forgeProgress.failed > 0 ? 'active' : 'ghost'}
+                    size="xs"
+                    className="h-5 shrink-0 gap-1 px-1.5 text-[9.5px]"
+                    onClick={handleRetryForge}
+                    title="Clear local gear GLB cache and re-forge equipped pieces"
+                  >
+                    <RefreshCw className="h-2.5 w-2.5" />
+                    <span>{forgeProgress.failed > 0 ? 'Retry Forge' : 'Re-forge'}</span>
+                  </Button>
+                )}
+              </div>
+
+              {forgeProgress.active > 0 && (
+                <>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/60">
+                    <div
+                      className="h-full rounded-full bg-amber-400 transition-all duration-200"
+                      style={{ width: `${Math.max(8, forgePct)}%` }}
+                    />
+                  </div>
+                  {forgeProgress.lastSlotItem && (
+                    <span className="truncate text-[9px] text-muted-foreground">
+                      Active recipe: {forgeProgress.lastSlotItem}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           <p className="text-[10px] leading-snug text-muted-foreground">
             {scultaSubtitle}
           </p>

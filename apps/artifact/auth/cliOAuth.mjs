@@ -212,6 +212,8 @@ export function buildCliChildEnv(providerId, explicitApiKey = '') {
     env.OPENAI_API_KEY = token;
   } else if (providerId === 'github_copilot' && token) {
     env.COPILOT_GITHUB_TOKEN = token;
+    env.GH_TOKEN = token;
+    env.GITHUB_TOKEN = token;
   } else if (providerId === 'antigravity_cli' && token) {
     env.GEMINI_API_KEY = token;
   }
@@ -552,33 +554,12 @@ async function performRefreshUnlocked(providerId) {
   }
 
   if (providerId === 'github_copilot') {
-    const ghBin = resolveCliBinSync('gh');
-    if (ghBin) {
-      try {
-        const { stdout } = await execFileAsync(ghBin, ['auth', 'token'], {
-          timeout: 12_000,
-          env: buildCliChildEnv('github_copilot')
-        });
-        const fresh = stdout.trim();
-        if (fresh) {
-          updateVaultProvider(providerId, {
-            encryptedToken: encryptText(fresh),
-            accountLabel: 'GitHub CLI Auto-Refreshed OAuth',
-            lastRefreshAt: nowIso,
-            expiresAt: new Date(Date.now() + 7 * 3600 * 1000).toISOString(),
-            lastError: null
-          });
-          return { ok: true, method: 'gh_auth_token', message: 'GitHub OAuth token refreshed via `gh auth token`.' };
-        }
-      } catch {
-        // continue to copilot check
-      }
-    }
-
     const vault = getVaultProvider(providerId);
+    const clientId = process.env.GITHUB_COPILOT_OAUTH_CLIENT_ID || '178c6fc778ccc68e1d6a';
+
+    // 1. If we hold a refresh_token in the encrypted vault, rotate it first
     if (vault?.encryptedRefreshToken) {
       const refreshToken = decryptText(vault.encryptedRefreshToken);
-      const clientId = process.env.GITHUB_COPILOT_OAUTH_CLIENT_ID || 'Iv1.b507a08c87ecfe98';
       if (refreshToken) {
         try {
           const res = await fetch('https://github.com/login/oauth/access_token', {
@@ -608,6 +589,63 @@ async function performRefreshUnlocked(providerId) {
           updateVaultProvider(providerId, { lastError: msg });
           return { ok: false, method: 'github_oauth_refresh', message: msg };
         }
+      }
+    }
+
+    // 2. Verify existing encrypted vault token live against GitHub API
+    const existingToken = getDecryptedCliOAuthToken(providerId);
+    if (existingToken) {
+      try {
+        const res = await fetch('https://api.github.com/user', {
+          headers: {
+            Authorization: `Bearer ${existingToken}`,
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'ModelScaper-Studio'
+          },
+          signal: AbortSignal.timeout(12_000)
+        });
+        if (res.ok) {
+          const profile = await res.json().catch(() => ({}));
+          const label = profile?.login ? `GitHub Copilot (@${profile.login})` : vault?.accountLabel || 'GitHub Copilot OAuth';
+          updateVaultProvider(providerId, {
+            accountLabel: label,
+            lastRefreshAt: nowIso,
+            lastError: null
+          });
+          return { ok: true, method: 'github_oauth_verify', message: `Verified active GitHub Copilot OAuth session (${label}).` };
+        }
+        if (res.status === 401 || res.status === 403) {
+          const msg = `GitHub OAuth token rejected (HTTP ${res.status}). Click Sign In with OAuth to re-authorize.`;
+          updateVaultProvider(providerId, { lastError: msg, expiresAt: new Date(Date.now() - 1000).toISOString() });
+          return { ok: false, method: 'github_oauth_verify', message: msg };
+        }
+      } catch (err) {
+        const msg = scrubSecrets(err.message);
+        updateVaultProvider(providerId, { lastError: msg });
+        return { ok: false, method: 'github_oauth_verify', message: msg };
+      }
+    }
+
+    // 3. Fallback to `gh auth token` if present on host
+    const ghBin = resolveCliBinSync('gh');
+    if (ghBin) {
+      try {
+        const { stdout } = await execFileAsync(ghBin, ['auth', 'token'], {
+          timeout: 12_000,
+          env: buildCliChildEnv('github_copilot')
+        });
+        const fresh = stdout.trim();
+        if (fresh) {
+          updateVaultProvider(providerId, {
+            encryptedToken: encryptText(fresh),
+            accountLabel: 'GitHub CLI Auto-Refreshed OAuth',
+            lastRefreshAt: nowIso,
+            lastError: null
+          });
+          return { ok: true, method: 'gh_auth_token', message: 'GitHub OAuth token refreshed via `gh auth token`.' };
+        }
+      } catch {
+        // continue
       }
     }
 
@@ -773,6 +811,11 @@ export async function startCliOAuthFlow(providerId, options = {}) {
   // Cancel any previous pending flow for the same provider
   for (const [id, existing] of activeFlows.entries()) {
     if (existing.providerId === providerId && existing.state === 'awaiting_user') {
+      existing.state = 'cancelled';
+      if (existing.pollTimer) {
+        clearTimeout(existing.pollTimer);
+        existing.pollTimer = null;
+      }
       try {
         existing.child?.kill('SIGTERM');
       } catch {
@@ -782,22 +825,180 @@ export async function startCliOAuthFlow(providerId, options = {}) {
     }
   }
 
+  // Native RFC 8628 GitHub Device Flow for GitHub Copilot:
+  // Avoids `@github/copilot login` failing with "Install a system keychain or rerun login and accept plaintext storage" in headless Docker containers!
+  // Encrypts & stores the resulting `gho_...` token directly in ModelScaper's AES-256-GCM vault and injects it via COPILOT_GITHUB_TOKEN / GH_TOKEN.
+  if (providerId === 'github_copilot') {
+    const clientId = process.env.GITHUB_COPILOT_OAUTH_CLIENT_ID || '178c6fc778ccc68e1d6a';
+    const scope = process.env.GITHUB_COPILOT_OAUTH_SCOPE || 'read:user,repo,gist,workflow';
+    const devRes = await fetch('https://github.com/login/device/code', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'ModelScaper-Studio'
+      },
+      body: new URLSearchParams({ client_id: clientId, scope }).toString(),
+      signal: AbortSignal.timeout(15_000)
+    });
+    if (!devRes.ok) {
+      const errTxt = scrubSecrets(await devRes.text().catch(() => ''));
+      throw new Error(`GitHub OAuth device initiation failed (HTTP ${devRes.status}): ${errTxt.slice(0, 200)}`);
+    }
+    const devData = await devRes.json();
+    if (!devData?.device_code || !devData?.user_code) {
+      throw new Error(`GitHub OAuth device response missing device_code: ${scrubSecrets(JSON.stringify(devData)).slice(0, 200)}`);
+    }
+
+    const flowId = `oauth_${crypto.randomBytes(8).toString('hex')}`;
+    const now = new Date().toISOString();
+    const verificationUrl = devData.verification_uri || 'https://github.com/login/device';
+    const userCode = String(devData.user_code);
+    const expiresAtMs = Date.now() + Number(devData.expires_in || 900) * 1000;
+    let pollIntervalMs = Math.max(5000, Number(devData.interval || 5) * 1000);
+
+    const flow = {
+      flowId,
+      providerId,
+      state: 'awaiting_user',
+      verificationUrl,
+      userCode,
+      needsCodePaste: false,
+      message: `Open ${verificationUrl} and enter code ${userCode}. Token will be encrypted in ModelScaper Vault automatically (no OS keychain required).`,
+      log: `Initiated native GitHub OAuth Device Flow.\nVisit: ${verificationUrl}\nCode: ${userCode}\nWaiting for GitHub authorization...\n`,
+      createdAt: now,
+      updatedAt: now,
+      createdAtMs: Date.now(),
+      child: null,
+      pollTimer: null
+    };
+    activeFlows.set(flowId, flow);
+
+    const pollOnce = async () => {
+      if (flow.state !== 'awaiting_user') return;
+      if (Date.now() >= expiresAtMs) {
+        flow.state = 'failed';
+        flow.message = 'Device code expired before authorization completed. Click Sign In with OAuth to generate a new code.';
+        flow.log += 'Device code expired.\n';
+        flow.updatedAt = new Date().toISOString();
+        flow.pollTimer = null;
+        return;
+      }
+
+      try {
+        const tokRes = await fetch('https://github.com/login/oauth/access_token', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent': 'ModelScaper-Studio'
+          },
+          body: new URLSearchParams({
+            client_id: clientId,
+            device_code: devData.device_code,
+            grant_type: 'urn:ietf:params:oauth:grant-type:device_code'
+          }).toString(),
+          signal: AbortSignal.timeout(15_000)
+        });
+        const tokData = await tokRes.json().catch(() => ({}));
+
+        if (flow.state !== 'awaiting_user') return;
+
+        if (tokData?.access_token) {
+          let loginName = '';
+          try {
+            const uRes = await fetch('https://api.github.com/user', {
+              headers: {
+                Authorization: `Bearer ${tokData.access_token}`,
+                Accept: 'application/vnd.github+json',
+                'User-Agent': 'ModelScaper-Studio'
+              },
+              signal: AbortSignal.timeout(10_000)
+            });
+            if (uRes.ok) {
+              const u = await uRes.json();
+              if (u?.login) loginName = String(u.login);
+            }
+          } catch {
+            // optional profile enrichment
+          }
+
+          const label = loginName ? `GitHub Copilot (@${loginName})` : 'GitHub Copilot OAuth';
+          const tokExpiresAt = tokData.expires_in
+            ? new Date(Date.now() + Number(tokData.expires_in) * 1000).toISOString()
+            : null;
+          const nowDone = new Date().toISOString();
+          updateVaultProvider('github_copilot', {
+            encryptedToken: encryptText(tokData.access_token),
+            ...(tokData.refresh_token ? { encryptedRefreshToken: encryptText(tokData.refresh_token) } : {}),
+            accountLabel: label,
+            expiresAt: tokExpiresAt,
+            lastRefreshAt: nowDone,
+            lastError: null
+          });
+
+          flow.state = 'completed';
+          flow.message = `Signed in to ${label}. OAuth token encrypted in ModelScaper Vault and wired to Copilot CLI & SDK.`;
+          flow.log += `Authorization succeeded (${label}). Token encrypted in persistent AES-256-GCM vault.\n`;
+          flow.updatedAt = nowDone;
+          flow.pollTimer = null;
+          return;
+        }
+
+        const errCode = String(tokData?.error || '');
+        if (errCode === 'authorization_pending') {
+          // keep waiting
+        } else if (errCode === 'slow_down') {
+          pollIntervalMs += 5000;
+        } else if (errCode === 'access_denied') {
+          flow.state = 'failed';
+          flow.message = 'GitHub authorization was denied by user.';
+          flow.log += 'Authorization denied.\n';
+          flow.updatedAt = new Date().toISOString();
+          flow.pollTimer = null;
+          return;
+        } else if (errCode === 'expired_token') {
+          flow.state = 'failed';
+          flow.message = 'GitHub device code expired. Start OAuth login again.';
+          flow.log += 'Device code expired.\n';
+          flow.updatedAt = new Date().toISOString();
+          flow.pollTimer = null;
+          return;
+        } else if (errCode) {
+          flow.state = 'failed';
+          flow.message = `GitHub OAuth error: ${tokData?.error_description || errCode}`;
+          flow.log += `OAuth error: ${errCode}\n`;
+          flow.updatedAt = new Date().toISOString();
+          flow.pollTimer = null;
+          return;
+        }
+      } catch (err) {
+        flow.log += `Transient poll error: ${scrubSecrets(err.message)}\n`;
+        flow.updatedAt = new Date().toISOString();
+      }
+
+      if (flow.state === 'awaiting_user') {
+        flow.pollTimer = setTimeout(() => {
+          void pollOnce();
+        }, pollIntervalMs);
+        flow.pollTimer.unref?.();
+      }
+    };
+
+    flow.pollTimer = setTimeout(() => {
+      void pollOnce();
+    }, pollIntervalMs);
+    flow.pollTimer.unref?.();
+
+    return serializeFlow(flow);
+  }
+
   let bin = null;
   let args = [];
   let needsCodePaste = false;
   let hint = '';
 
-  if (providerId === 'github_copilot') {
-    bin = resolveCliBinSync(process.env.COPILOT_CLI_BIN || 'copilot');
-    if (bin) {
-      args = ['login'];
-      hint = 'Open the GitHub verification URL and enter the one-time device code.';
-    } else {
-      bin = resolveCliBinSync('gh');
-      args = ['auth', 'login', '--web', '-h', 'github.com'];
-      hint = 'Open https://github.com/login/device and enter the one-time code from GitHub CLI.';
-    }
-  } else if (providerId === 'codex_cli') {
+  if (providerId === 'codex_cli') {
     bin = resolveCliBinSync(process.env.CODEX_CLI_BIN || 'codex');
     args = ['login', '--device-auth'];
     hint = 'Open the OpenAI device verification URL and enter the one-time code to sign in with ChatGPT/Codex.';
@@ -924,6 +1125,10 @@ export function cancelCliOAuthFlow(flowId) {
   if (!flow) return { ok: true, cancelled: false };
   flow.state = 'cancelled';
   flow.message = 'Cancelled by user.';
+  if (flow.pollTimer) {
+    clearTimeout(flow.pollTimer);
+    flow.pollTimer = null;
+  }
   try {
     flow.child?.kill('SIGTERM');
   } catch {

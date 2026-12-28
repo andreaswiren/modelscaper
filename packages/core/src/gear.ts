@@ -183,9 +183,61 @@ export const GEAR_LOADOUT_PRESETS: GearLoadoutPreset[] = [
 // Live Sculta-forged PBR GLB Gear Cache & Async Hot-Swap Loader
 // ============================================================================
 
-const SCULTA_GEAR_RECIPE_VERSION = 'v5';
+const SCULTA_GEAR_RECIPE_VERSION = 'v7';
 const scultaGlbCache = new Map<string, Promise<THREE.Group | null>>();
 let scultaGearEnabled = true;
+
+export interface ScultaForgeProgress {
+  active: number;
+  completed: number;
+  failed: number;
+  total: number;
+  version: string;
+  lastSlotItem: string | null;
+}
+
+const forgeProgress: ScultaForgeProgress = {
+  active: 0,
+  completed: 0,
+  failed: 0,
+  total: 0,
+  version: SCULTA_GEAR_RECIPE_VERSION,
+  lastSlotItem: null
+};
+const forgeProgressListeners = new Set<(p: ScultaForgeProgress) => void>();
+
+function emitForgeProgress(): void {
+  const snapshot: ScultaForgeProgress = { ...forgeProgress };
+  for (const cb of forgeProgressListeners) {
+    try {
+      cb(snapshot);
+    } catch {
+      // Ignore UI subscriber errors
+    }
+  }
+}
+
+export function getScultaForgeProgress(): ScultaForgeProgress {
+  return { ...forgeProgress };
+}
+
+export function subscribeScultaForgeProgress(cb: (p: ScultaForgeProgress) => void): () => void {
+  forgeProgressListeners.add(cb);
+  cb({ ...forgeProgress });
+  return () => {
+    forgeProgressListeners.delete(cb);
+  };
+}
+
+export function clearScultaGearCache(): void {
+  scultaGlbCache.clear();
+  forgeProgress.active = 0;
+  forgeProgress.completed = 0;
+  forgeProgress.failed = 0;
+  forgeProgress.total = 0;
+  forgeProgress.lastSlotItem = null;
+  emitForgeProgress();
+}
 
 export function setScultaGearEnabled(enabled: boolean): void {
   scultaGearEnabled = enabled;
@@ -223,15 +275,26 @@ function fetchScultaGearGlb(url: string): Promise<THREE.Group | null> {
   const pending = (async (): Promise<THREE.Group | null> => {
     try {
       const res = await fetch(url, { credentials: 'same-origin' });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        scultaGlbCache.delete(url);
+        return null;
+      }
       const buf = await res.arrayBuffer();
-      if (!buf || buf.byteLength < 12) return null;
+      if (!buf || buf.byteLength < 12) {
+        scultaGlbCache.delete(url);
+        return null;
+      }
       const loader = new GLTFLoader();
       const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
         loader.parse(buf, '', resolve, reject);
       });
-      return gltf.scene ?? null;
+      if (!gltf.scene) {
+        scultaGlbCache.delete(url);
+        return null;
+      }
+      return gltf.scene;
     } catch {
+      scultaGlbCache.delete(url);
       return null;
     }
   })();
@@ -265,7 +328,24 @@ function tryMountScultaGear(
     `${side ? `&side=${encodeURIComponent(side)}` : ''}` +
     `&v=${SCULTA_GEAR_RECIPE_VERSION}`;
 
+  if (forgeProgress.active === 0) {
+    forgeProgress.completed = 0;
+    forgeProgress.failed = 0;
+    forgeProgress.total = 0;
+  }
+  forgeProgress.active += 1;
+  forgeProgress.total += 1;
+  forgeProgress.lastSlotItem = `${slot}:${item}`;
+  emitForgeProgress();
+
   void fetchScultaGearGlb(url).then((template) => {
+    forgeProgress.active = Math.max(0, forgeProgress.active - 1);
+    if (template) {
+      forgeProgress.completed += 1;
+    } else {
+      forgeProgress.failed += 1;
+    }
+    emitForgeProgress();
     if (!template || !targetGroup.parent) return;
 
     const instance = template.clone(true);
@@ -1461,20 +1541,22 @@ export function attachFullGearLoadout(
 
     if (g.children.length > 0) {
       register(anchors.chest, g);
+      const isMageRobe = gear.torso === 'mage_robe';
+      const isExoVest = gear.torso === 'exo_vest';
       const torsoBounds = isExternalGlb
         ? {
-            w: Math.max(0.43 * scale, body.chestWidth * 1.34),
-            h: body.torsoHeight * (gear.torso === 'mage_robe' ? 1.24 : 1.15),
-            d: Math.max(0.39 * scale, body.chestDepth * 1.68)
+            w: Math.max((isMageRobe ? 0.46 : isExoVest ? 0.40 : 0.43) * scale, body.chestWidth * (isMageRobe ? 1.48 : isExoVest ? 1.26 : 1.34)),
+            h: body.torsoHeight * (isMageRobe ? 1.30 : 1.15),
+            d: Math.max((isMageRobe ? 0.50 : isExoVest ? 0.36 : 0.39) * scale, body.chestDepth * (isMageRobe ? 2.15 : isExoVest ? 1.50 : 1.68))
           }
         : {
             w: 0.44 * scale * expand,
-            h: (gear.torso === 'mage_robe' ? 0.62 : 0.5) * scale,
+            h: (isMageRobe ? 0.62 : 0.5) * scale,
             d: 0.36 * scale * expand
           };
       const torsoOffset: [number, number, number] = isExternalGlb
-        ? [0, (gear.torso === 'mage_robe' ? -0.065 : -0.025) * scale, -0.016 * scale]
-        : [0, yBase - (gear.torso === 'mage_robe' ? 0.11 : 0.06) * scale, 0.015 * scale];
+        ? [0, (isMageRobe ? -0.055 : -0.025) * scale, (isMageRobe ? 0.022 : isExoVest ? -0.008 : -0.016) * scale]
+        : [0, yBase - (isMageRobe ? 0.11 : 0.06) * scale, 0.015 * scale];
       tryMountScultaGear(g, 'torso', gear.torso, {
         primary,
         accent,
@@ -2624,11 +2706,11 @@ export function attachFullGearLoadout(
         side,
         targetBounds: isExternalGlb
           ? {
-              w: 0.158 * scale,
-              h: body.ankleHeight + 0.18 * scale,
-              d: Math.max(0.34 * scale, body.footLen * 1.24)
+              w: 0.154 * scale,
+              h: body.ankleHeight + (isSteel ? 0.048 : 0.084) * scale,
+              d: Math.max(0.33 * scale, body.footLen * 1.22)
             }
-          : { w: 0.135 * scale, h: 0.24 * scale, d: 0.3 * scale },
+          : { w: 0.135 * scale, h: (isSteel ? 0.145 : 0.185) * scale, d: 0.3 * scale },
         offset: isExternalGlb ? [0, soleBottomY, 0.006 * scale] : [0, soleBottomY, 0.075 * scale],
         alignY: 'bottom',
         alignZ: isExternalGlb ? 'origin' : 'center',
@@ -2945,9 +3027,13 @@ export function attachFullGearLoadout(
         mainAlignY = 'origin';
         scultaOffset = [0, 0.01 * scale, 0];
         g.rotation.set(0, 0, 0);
+      } else if (gear.mainHand === 'staff') {
+        // externalGlb.ts aligns gear_anchor_handR +Z vertically upright; seat grip cleanly in palm
+        scultaOffset = [0, 0, -0.06 * scale];
+        g.rotation.set(0, 0, 0);
       } else {
         scultaOffset = [0, 0, 0];
-        g.rotation.set(-0.55, 0.32, -0.22);
+        g.rotation.set(0, 0, 0);
       }
     }
 

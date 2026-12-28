@@ -1090,23 +1090,43 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         );
       }
 
-      // Sync Skeleton overlay nodes
+      // Sync X-Ray Skeleton overlay (bone hierarchy lines + color-coded joint octahedrons)
       if (skeletonGroupRef.current && skeletonGroupRef.current.visible) {
-        const bones =
-          charRef.current?.bones ??
-          externalGlbRef.current?.bones ??
-          quadRef.current?.bones ??
-          creatureRef.current?.bones;
-        if (bones) {
-          const pts = Object.values(bones);
-          const markers = skeletonGroupRef.current.children;
-          const worldPos = new THREE.Vector3();
-          pts.forEach((b, idx) => {
-            if (markers[idx]) {
-              b.getWorldPosition(worldPos);
-              markers[idx].position.copy(worldPos);
+        const ud = skeletonGroupRef.current.userData as {
+          boneList?: THREE.Object3D[];
+          parentPairs?: Array<[THREE.Object3D, THREE.Object3D]>;
+          lineGeo?: THREE.BufferGeometry;
+          jointMarkers?: THREE.Mesh[];
+          tmpA?: THREE.Vector3;
+          tmpB?: THREE.Vector3;
+        };
+        if (ud.boneList && ud.jointMarkers) {
+          const tmpA = ud.tmpA ?? (ud.tmpA = new THREE.Vector3());
+          const tmpB = ud.tmpB ?? (ud.tmpB = new THREE.Vector3());
+          for (let i = 0; i < ud.boneList.length; i++) {
+            const marker = ud.jointMarkers[i];
+            if (marker) {
+              ud.boneList[i].getWorldPosition(tmpA);
+              marker.position.copy(tmpA);
             }
-          });
+          }
+          if (ud.lineGeo && ud.parentPairs && ud.parentPairs.length > 0) {
+            const posAttr = ud.lineGeo.getAttribute('position') as THREE.BufferAttribute;
+            const arr = posAttr.array as Float32Array;
+            for (let i = 0; i < ud.parentPairs.length; i++) {
+              const [parentBone, childBone] = ud.parentPairs[i];
+              parentBone.getWorldPosition(tmpA);
+              childBone.getWorldPosition(tmpB);
+              const off = i * 6;
+              arr[off] = tmpA.x;
+              arr[off + 1] = tmpA.y;
+              arr[off + 2] = tmpA.z;
+              arr[off + 3] = tmpB.x;
+              arr[off + 4] = tmpB.y;
+              arr[off + 5] = tmpB.z;
+            }
+            posAttr.needsUpdate = true;
+          }
         }
       }
 
@@ -1352,15 +1372,130 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const creatureKind = CREATURE_CATEGORY_MAP[spec.category];
     const worldPropKind = WORLD_PROP_CATEGORY_MAP[spec.category];
 
+    const buildSkeletonOverlay = (bonesRecord: Record<string, THREE.Object3D>, visible: boolean) => {
+      if (skeletonGroupRef.current) {
+        scene.remove(skeletonGroupRef.current);
+        skeletonGroupRef.current = null;
+      }
+      const boneList = Object.values(bonesRecord);
+      if (boneList.length === 0) return;
+
+      const boneSet = new Set<THREE.Object3D>(boneList);
+      const parentPairs: Array<[THREE.Object3D, THREE.Object3D]> = [];
+      for (const b of boneList) {
+        let p = b.parent;
+        while (p && !boneSet.has(p)) {
+          p = p.parent;
+        }
+        if (p && p !== b) {
+          parentPairs.push([p, b]);
+        }
+      }
+
+      const skelGroup = new THREE.Group();
+      skelGroup.name = 'xray_skeleton_overlay';
+      skelGroup.visible = visible;
+
+      // Color-coded X-ray bone hierarchy lines (cyan body/limbs, amber hands/fingers, emerald feet/hips)
+      const linePositions = new Float32Array(parentPairs.length * 6);
+      const lineColors = new Float32Array(parentPairs.length * 6);
+      const colCyan = new THREE.Color('#38bdf8');
+      const colAmber = new THREE.Color('#fbbf24');
+      const colEmerald = new THREE.Color('#34d399');
+      const tmpA = new THREE.Vector3();
+      const tmpB = new THREE.Vector3();
+
+      for (let i = 0; i < parentPairs.length; i++) {
+        const [pBone, cBone] = parentPairs[i];
+        pBone.getWorldPosition(tmpA);
+        cBone.getWorldPosition(tmpB);
+        const off = i * 6;
+        linePositions[off] = tmpA.x;
+        linePositions[off + 1] = tmpA.y;
+        linePositions[off + 2] = tmpA.z;
+        linePositions[off + 3] = tmpB.x;
+        linePositions[off + 4] = tmpB.y;
+        linePositions[off + 5] = tmpB.z;
+
+        const n = cBone.name.toLowerCase();
+        const col =
+          /thumb|index|middle|ring|pinky|hand/.test(n)
+            ? colAmber
+            : /foot|toe|hips|pelvis/.test(n)
+              ? colEmerald
+              : colCyan;
+        lineColors[off] = col.r;
+        lineColors[off + 1] = col.g;
+        lineColors[off + 2] = col.b;
+        lineColors[off + 3] = col.r;
+        lineColors[off + 4] = col.g;
+        lineColors[off + 5] = col.b;
+      }
+
+      let lineGeo: THREE.BufferGeometry | undefined;
+      if (parentPairs.length > 0) {
+        lineGeo = new THREE.BufferGeometry();
+        lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+        lineGeo.setAttribute('color', new THREE.BufferAttribute(lineColors, 3));
+        const lineMat = new THREE.LineBasicMaterial({
+          vertexColors: true,
+          depthTest: false,
+          depthWrite: false,
+          transparent: true,
+          opacity: 0.94
+        });
+        const lines = new THREE.LineSegments(lineGeo, lineMat);
+        lines.frustumCulled = false;
+        lines.renderOrder = 998;
+        skelGroup.add(lines);
+      }
+
+      const majorJointGeo = new THREE.OctahedronGeometry(0.022, 0);
+      const fingerJointGeo = new THREE.OctahedronGeometry(0.0085, 0);
+      const majorMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', depthTest: false, depthWrite: false });
+      const fingerMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', depthTest: false, depthWrite: false });
+      const rootMat = new THREE.MeshBasicMaterial({ color: '#34d399', depthTest: false, depthWrite: false });
+
+      const jointMarkers: THREE.Mesh[] = [];
+      for (const b of boneList) {
+        const n = b.name.toLowerCase();
+        const isFinger = /thumb|index|middle|ring|pinky/.test(n);
+        const isRootOrFoot = /hips|pelvis|foot|toe/.test(n);
+        const m = new THREE.Mesh(
+          isFinger ? fingerJointGeo : majorJointGeo,
+          isFinger ? fingerMat : isRootOrFoot ? rootMat : majorMat
+        );
+        b.getWorldPosition(tmpA);
+        m.position.copy(tmpA);
+        m.frustumCulled = false;
+        m.renderOrder = 999;
+        skelGroup.add(m);
+        jointMarkers.push(m);
+      }
+
+      skelGroup.userData = {
+        boneList,
+        parentPairs,
+        lineGeo,
+        jointMarkers,
+        tmpA: new THREE.Vector3(),
+        tmpB: new THREE.Vector3()
+      };
+      scene.add(skelGroup);
+      skeletonGroupRef.current = skelGroup;
+    };
+
     if (spec.externalGlbUrl && spec.category !== 'dungeon') {
       scene.add(holder);
       activeGroupRef.current = holder;
       void loadAndFitExternalGlb(spec.externalGlbUrl, spec)
         .then((loaded) => {
           if (cancelled) return;
-          loaded.setWireframe(overlays.wireframe);
+          loaded.setWireframe(stateRef.current.overlays.wireframe);
           externalGlbRef.current = loaded;
           holder.add(loaded.root);
+          loaded.root.updateMatrixWorld(true);
+          buildSkeletonOverlay(loaded.bones, stateRef.current.overlays.skeleton);
         })
         .catch((err) => {
           console.error('Failed to load external GLB:', err);
@@ -1411,20 +1546,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       activeGroupRef.current = holder;
     }
 
-    // Skeleton joint overlay markers
+    // Skeleton joint & bone-line overlay markers for procedural rigs (external GLBs build inside .then above)
     const bones = charRef.current?.bones ?? quadRef.current?.bones ?? creatureRef.current?.bones;
     if (bones) {
-      const skelGroup = new THREE.Group();
-      skelGroup.visible = overlays.skeleton;
-      const jointGeo = new THREE.OctahedronGeometry(0.032, 0);
-      const jointMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', depthTest: false });
-      Object.keys(bones).forEach(() => {
-        const m = new THREE.Mesh(jointGeo, jointMat);
-        m.renderOrder = 999;
-        skelGroup.add(m);
-      });
-      scene.add(skelGroup);
-      skeletonGroupRef.current = skelGroup;
+      holder.updateMatrixWorld(true);
+      buildSkeletonOverlay(bones, overlays.skeleton);
 
       const limGroup = new THREE.Group();
       limGroup.visible = overlays.jointLimits;
