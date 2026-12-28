@@ -35,7 +35,7 @@ interface TripoGenerateCardProps {
 
 interface ServerTripoStatus {
   configured: boolean;
-  keySource?: 'settings' | 'server_env' | 'none';
+  keySource?: 'settings' | 'server_vault' | 'server_env' | 'none';
   baseUrl: string;
   balance?: { data?: { balance?: number; frozen?: number } } | null;
   balanceError?: string | null;

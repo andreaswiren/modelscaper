@@ -289,6 +289,23 @@ async function handleRequest(req, res) {
   const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
   const pathname = urlObj.pathname;
 
+  function getVaultTripoConfig() {
+    try {
+      const saved = authService.db.getEncryptedStudioConfig('providers');
+      if (!Array.isArray(saved)) return { apiKey: '', baseUrl: '' };
+      const preferred =
+        saved.find((p) => p?.adapterId === 'tripo3d' && p?.enabled !== false && String(p?.secrets?.apiKey || '').trim()) ||
+        saved.find((p) => p?.adapterId === 'tripo3d' && String(p?.secrets?.apiKey || '').trim());
+      if (!preferred) return { apiKey: '', baseUrl: '' };
+      return {
+        apiKey: String(preferred.secrets?.apiKey || '').trim(),
+        baseUrl: String(preferred.settings?.regionEndpoint || preferred.baseUrl || '').trim().replace(/\/$/, '')
+      };
+    } catch {
+      return { apiKey: '', baseUrl: '' };
+    }
+  }
+
   // Healthcheck (public)
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/health') {
     if (req.method === 'HEAD') {
@@ -298,12 +315,13 @@ async function handleRequest(req, res) {
     }
     const authPub = authService.getPublicAuthState(req);
     const scultaProbe = await probeScultaHealth(600, false);
+    const vaultTripo = getVaultTripoConfig();
     return sendJson(res, 200, {
       ok: true,
       service: 'modelscaper-studio',
       nodeVersion: process.version,
       publicUrl: PUBLIC_URL,
-      tripoConfigured: Boolean(process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY),
+      tripoConfigured: Boolean(process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || vaultTripo.apiKey),
       scultaAvailable: scultaProbe.available,
       gnmAvailable: fs.existsSync(GNM_PYTHON) && fs.existsSync(GNM_SCRIPT),
       gnmBodyCached: fs.existsSync(path.join(GENERATED_DIR, 'gnm-body-v4.glb')),
@@ -1036,9 +1054,10 @@ async function handleRequest(req, res) {
     if (!auth) return;
 
     const headerKey = typeof req.headers['x-tripo-api-key'] === 'string' ? req.headers['x-tripo-api-key'].trim() : '';
+    const vaultTripo = getVaultTripoConfig();
     const envKey = (process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || '').trim();
-    const apiKey = headerKey || envKey;
-    const keySource = headerKey ? 'settings' : envKey ? 'server_env' : 'none';
+    const apiKey = headerKey || vaultTripo.apiKey || envKey;
+    const keySource = headerKey ? 'settings' : vaultTripo.apiKey ? 'server_vault' : envKey ? 'server_env' : 'none';
     const ALLOWED_TRIPO_BASES = new Set(['https://openapi.tripo3d.ai/v3', 'https://openapi.tripo3d.com/v3']);
     const headerBase =
       typeof req.headers['x-tripo-base-url'] === 'string'
@@ -1046,7 +1065,9 @@ async function handleRequest(req, res) {
         : '';
     const baseUrl = ALLOWED_TRIPO_BASES.has(headerBase)
       ? headerBase
-      : (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
+      : ALLOWED_TRIPO_BASES.has(vaultTripo.baseUrl)
+        ? vaultTripo.baseUrl
+        : (process.env.TRIPO3D_BASE_URL || 'https://openapi.tripo3d.ai/v3').replace(/\/$/, '');
     const subPath = pathname.replace('/api/providers/tripo3d', '');
     let reqBody = null;
 

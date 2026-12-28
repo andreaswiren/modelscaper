@@ -18,12 +18,12 @@ const buttonVariants = cva(
         link: 'text-primary underline-offset-4 hover:underline'
       },
       size: {
-        default: 'h-8 px-3 py-1',
-        sm: 'h-7 px-2.5 text-[11.5px]',
-        xs: 'h-6 px-2 text-[11px] rounded',
-        lg: 'h-9 px-4 text-[13px]',
-        icon: 'h-7 w-7 p-0',
-        iconXs: 'h-6 w-6 p-0 rounded'
+        default: 'h-9 px-3.5 py-1.5 text-[13px]',
+        sm: 'h-8.5 px-3 text-[12px]',
+        xs: 'h-8 px-2.5 text-[11.5px] rounded-md',
+        lg: 'h-10 px-4 text-[13.5px]',
+        icon: 'h-8.5 w-8.5 p-0',
+        iconXs: 'h-8 w-8 p-0 rounded-md'
       }
     },
     defaultVariants: {

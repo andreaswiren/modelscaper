@@ -2132,6 +2132,37 @@ export function createAuthService({ dbPath, publicUrl, repoRoot } = {}) {
         }
       }
 
+      // GET / PUT /api/auth/studio-config — Encrypted persistent server storage for Tripo3D, external providers, AI LLMs & budget caps
+      if (pathname === '/api/auth/studio-config' && (method === 'GET' || method === 'PUT')) {
+        const ALLOWED_CFG_KEYS = ['providers', 'llm_providers', 'budget_policy', 'token_threshold_policy'];
+        const auth = requireAuth(req, res, {
+          minRole: method === 'PUT' ? 'creator' : 'viewer',
+          scope: method === 'PUT' ? 'studio:write' : 'studio:read',
+          sendJson
+        });
+        if (!auth) return true;
+
+        if (method === 'GET') {
+          const data = {};
+          for (const k of ALLOWED_CFG_KEYS) {
+            const val = db.getEncryptedStudioConfig(k);
+            if (val !== null) data[k] = val;
+          }
+          sendJson(res, 200, { ok: true, data });
+          return true;
+        }
+
+        const body = await readJsonBody(req);
+        const key = String(body?.key || '');
+        if (!ALLOWED_CFG_KEYS.includes(key)) {
+          sendJson(res, 400, { error: 'INVALID_KEY', message: `Unsupported studio config key: ${key}` });
+          return true;
+        }
+        db.setEncryptedStudioConfig(key, body.value ?? null, auth.user?.username || 'studio');
+        sendJson(res, 200, { ok: true, key });
+        return true;
+      }
+
       // Unmatched /api/auth/* or /api/admin/* route
       sendJson(res, 404, { error: 'NOT_FOUND', message: `Unknown auth route: ${method} ${pathname}` });
       return true;

@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { AssetSpec, ClipVariant, PerformanceMetrics } from '@modelscaper/schema';
 import {
@@ -19,6 +20,7 @@ import {
   resetSideScrollerState,
   solveTwoBoneIK,
   stepSideScrollerPhysics,
+  type BonePoseOverride,
   type CreatureClipMode,
   type CreatureRigHandle,
   type DungeonInteractiveRefs,
@@ -82,6 +84,10 @@ export interface ViewportOverlayState {
   doorOpen: boolean;
   chestOpen: boolean;
   leverPulled: boolean;
+  shadowsEnabled: boolean;
+  modelShadows: boolean;
+  envShadows: boolean;
+  shadowQuality: 'soft' | 'crisp';
 }
 
 export type CameraPreset =
@@ -117,6 +123,13 @@ interface StudioViewportProps {
   scrubTimeSec: number | null;
   lipSyncTrack: LipSyncTrack | null;
   lipSyncPlaying: boolean;
+  boneOverrides?: Record<string, BonePoseOverride>;
+  selectedBoneName?: string | null;
+  rigEditEnabled?: boolean;
+  rigGizmoMode?: 'rotate' | 'translate';
+  onSelectBone?: (boneName: string | null) => void;
+  onChangeBoneOverride?: (boneName: string, override: BonePoseOverride) => void;
+  onBonesListChange?: (boneNames: string[]) => void;
   onTimeUpdate: (timeSec: number) => void;
   onMetricsUpdate: (metrics: PerformanceMetrics) => void;
   onPlayInteract?: (msg: string) => void;
@@ -155,6 +168,13 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     scrubTimeSec,
     lipSyncTrack,
     lipSyncPlaying,
+    boneOverrides,
+    selectedBoneName,
+    rigEditEnabled,
+    rigGizmoMode,
+    onSelectBone,
+    onChangeBoneOverride,
+    onBonesListChange,
     onTimeUpdate,
     onMetricsUpdate,
     onPlayInteract,
@@ -169,6 +189,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const studioStageRefs = useRef<THREE.Object3D[]>([]);
 
   const activeGroupRef = useRef<THREE.Group | null>(null);
@@ -188,6 +210,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   const skeletonGroupRef = useRef<THREE.Group | null>(null);
   const limitsGroupRef = useRef<THREE.Group | null>(null);
   const stressClonesRef = useRef<THREE.Group[]>([]);
+  const transformControlsRef = useRef<TransformControls | null>(null);
+  const boneGizmoProxyRef = useRef<THREE.Object3D | null>(null);
+  const boneGizmoDraggingRef = useRef<boolean>(false);
+
+  const onSelectBoneRef = useRef(onSelectBone);
+  onSelectBoneRef.current = onSelectBone;
+  const onChangeBoneOverrideRef = useRef(onChangeBoneOverride);
+  onChangeBoneOverrideRef.current = onChangeBoneOverride;
+  const onBonesListChangeRef = useRef(onBonesListChange);
+  onBonesListChangeRef.current = onBonesListChange;
 
   const stateRef = useRef({
     spec,
@@ -197,9 +229,26 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     playing,
     scrubTimeSec,
     lipSyncTrack,
-    lipSyncPlaying
+    lipSyncPlaying,
+    boneOverrides: boneOverrides ?? {},
+    selectedBoneName: selectedBoneName ?? null,
+    rigEditEnabled: Boolean(rigEditEnabled),
+    rigGizmoMode: rigGizmoMode ?? 'rotate'
   });
-  stateRef.current = { spec, clipVariant, overlays, ik, playing, scrubTimeSec, lipSyncTrack, lipSyncPlaying };
+  stateRef.current = {
+    spec,
+    clipVariant,
+    overlays,
+    ik,
+    playing,
+    scrubTimeSec,
+    lipSyncTrack,
+    lipSyncPlaying,
+    boneOverrides: boneOverrides ?? {},
+    selectedBoneName: selectedBoneName ?? null,
+    rigEditEnabled: Boolean(rigEditEnabled),
+    rigGizmoMode: rigGizmoMode ?? 'rotate'
+  };
 
   const impactRef = useRef<ImpactImpulseState>({
     active: false,
@@ -215,11 +264,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     x: 0,
     y: 0,
     z: 1.5,
+    vx: 0,
+    vz: 0,
     yaw: Math.PI,
     vy: 0,
     grounded: true,
     crouching: false,
     wasSliding: false,
+    slideDirX: 0,
+    slideDirZ: -1,
+    slideMomentum: 0,
     slideEnterTimer: 0,
     slideExitTimer: 0,
     slashTimer: 0,
@@ -534,6 +588,144 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     controls.addEventListener('start', onControlsStart);
     controls.addEventListener('end', onControlsEnd);
 
+    // Interactive Manual Rig Bone Gizmo (TransformControls on bone proxy + click-to-select joint diamonds)
+    const boneGizmoProxy = new THREE.Object3D();
+    boneGizmoProxy.name = 'rig_bone_gizmo_proxy';
+    scene.add(boneGizmoProxy);
+    boneGizmoProxyRef.current = boneGizmoProxy;
+
+    const transformControls = new TransformControls(camera, renderer.domElement);
+    transformControls.setSize(0.72);
+    transformControls.setSpace('local');
+    const gizmoHelper = transformControls.getHelper();
+    gizmoHelper.visible = false;
+    gizmoHelper.renderOrder = 1005;
+    scene.add(gizmoHelper);
+    transformControlsRef.current = transformControls;
+
+    const gizmoDrag = {
+      boneName: null as string | null,
+      startProxyPos: new THREE.Vector3(),
+      startProxyQuat: new THREE.Quaternion(),
+      startProxyInvQuat: new THREE.Quaternion(),
+      startParentInvQuat: new THREE.Quaternion(),
+      startOverride: { rotDeg: [0, 0, 0] as [number, number, number], posOffset: [0, 0, 0] as [number, number, number] },
+      startOverrideQ: new THREE.Quaternion()
+    };
+    const _gizmoDeltaQ = new THREE.Quaternion();
+    const _gizmoNextQ = new THREE.Quaternion();
+    const _gizmoEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+    const _gizmoDeltaP = new THREE.Vector3();
+
+    const getActiveBonesMap = (): Record<string, THREE.Object3D> | undefined =>
+      externalGlbRef.current?.bones ??
+      charRef.current?.bones ??
+      quadRef.current?.bones ??
+      creatureRef.current?.bones;
+
+    const onTransformDraggingChanged = (ev: { value: unknown }) => {
+      const dragging = Boolean(ev.value);
+      boneGizmoDraggingRef.current = dragging;
+      controls.enabled = !dragging;
+      if (dragging) {
+        const st = stateRef.current;
+        const bName = st.selectedBoneName;
+        const bonesMap = getActiveBonesMap();
+        const bone = bName && bonesMap ? bonesMap[bName] : undefined;
+        gizmoDrag.boneName = bone ? bName : null;
+        gizmoDrag.startProxyPos.copy(boneGizmoProxy.position);
+        gizmoDrag.startProxyQuat.copy(boneGizmoProxy.quaternion);
+        gizmoDrag.startProxyInvQuat.copy(boneGizmoProxy.quaternion).invert();
+        if (bone?.parent) {
+          bone.parent.getWorldQuaternion(gizmoDrag.startParentInvQuat).invert();
+        } else {
+          gizmoDrag.startParentInvQuat.identity();
+        }
+        const cur = (bName && st.boneOverrides[bName]) || { rotDeg: [0, 0, 0], posOffset: [0, 0, 0] };
+        gizmoDrag.startOverride = {
+          rotDeg: [cur.rotDeg[0], cur.rotDeg[1], cur.rotDeg[2]],
+          posOffset: cur.posOffset ? [cur.posOffset[0], cur.posOffset[1], cur.posOffset[2]] : [0, 0, 0]
+        };
+        _gizmoEuler.set(
+          THREE.MathUtils.degToRad(cur.rotDeg[0]),
+          THREE.MathUtils.degToRad(cur.rotDeg[1]),
+          THREE.MathUtils.degToRad(cur.rotDeg[2]),
+          'XYZ'
+        );
+        gizmoDrag.startOverrideQ.setFromEuler(_gizmoEuler);
+      } else {
+        gizmoDrag.boneName = null;
+      }
+    };
+
+    const onTransformObjectChange = () => {
+      if (!boneGizmoDraggingRef.current || !gizmoDrag.boneName) return;
+      const mode = transformControls.getMode();
+      if (mode === 'rotate') {
+        _gizmoDeltaQ.copy(gizmoDrag.startProxyInvQuat).multiply(boneGizmoProxy.quaternion).normalize();
+        _gizmoNextQ.copy(gizmoDrag.startOverrideQ).multiply(_gizmoDeltaQ).normalize();
+        _gizmoEuler.setFromQuaternion(_gizmoNextQ, 'XYZ');
+        const rx = Math.round(THREE.MathUtils.radToDeg(_gizmoEuler.x) * 2) / 2;
+        const ry = Math.round(THREE.MathUtils.radToDeg(_gizmoEuler.y) * 2) / 2;
+        const rz = Math.round(THREE.MathUtils.radToDeg(_gizmoEuler.z) * 2) / 2;
+        onChangeBoneOverrideRef.current?.(gizmoDrag.boneName, {
+          rotDeg: [rx, ry, rz],
+          posOffset: gizmoDrag.startOverride.posOffset
+        });
+      } else if (mode === 'translate') {
+        _gizmoDeltaP.subVectors(boneGizmoProxy.position, gizmoDrag.startProxyPos);
+        _gizmoDeltaP.applyQuaternion(gizmoDrag.startParentInvQuat);
+        const clampM = (v: number) => Math.round(THREE.MathUtils.clamp(v, -0.35, 0.35) * 1000) / 1000;
+        const px = clampM(gizmoDrag.startOverride.posOffset[0] + _gizmoDeltaP.x);
+        const py = clampM(gizmoDrag.startOverride.posOffset[1] + _gizmoDeltaP.y);
+        const pz = clampM(gizmoDrag.startOverride.posOffset[2] + _gizmoDeltaP.z);
+        onChangeBoneOverrideRef.current?.(gizmoDrag.boneName, {
+          rotDeg: gizmoDrag.startOverride.rotDeg,
+          posOffset: [px, py, pz]
+        });
+      }
+    };
+
+    transformControls.addEventListener('dragging-changed', onTransformDraggingChanged);
+    transformControls.addEventListener('objectChange', onTransformObjectChange);
+
+    // Click-to-select any bone joint diamond when X-Ray Skeleton or Interactive Rig Editor is active
+    const pickRaycaster = new THREE.Raycaster();
+    const pickNdc = new THREE.Vector2();
+    let pointerDownX = 0;
+    let pointerDownY = 0;
+    const onCanvasPointerDown = (e: PointerEvent) => {
+      pointerDownX = e.clientX;
+      pointerDownY = e.clientY;
+    };
+    const onCanvasPointerUp = (e: PointerEvent) => {
+      if (boneGizmoDraggingRef.current) return;
+      if (Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) > 6) return;
+      const st = stateRef.current;
+      if (!st.rigEditEnabled && !st.overlays.skeleton) return;
+      const skel = skeletonGroupRef.current;
+      if (!skel || !skel.visible) return;
+      const markers = (skel.userData as { jointMarkers?: THREE.Mesh[] }).jointMarkers;
+      if (!markers || markers.length === 0) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const effWidth = st.overlays.multiView ? rect.width * 0.66 : rect.width;
+      if (e.clientX - rect.left > effWidth) return;
+      pickNdc.x = ((e.clientX - rect.left) / effWidth) * 2 - 1;
+      pickNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      pickRaycaster.setFromCamera(pickNdc, camera);
+      const hits = pickRaycaster.intersectObjects(markers, false);
+      if (hits.length > 0) {
+        const hitName = hits[0].object.userData?.boneName as string | undefined;
+        if (hitName) {
+          onSelectBoneRef.current?.(hitName);
+        }
+      }
+    };
+    renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+    renderer.domElement.addEventListener('pointerup', onCanvasPointerUp);
+
     // Prevent Android Chrome / iOS Safari from hijacking canvas touch drags for pull-to-refresh or page zoom
     const onCanvasTouchMove = (e: TouchEvent) => {
       if (e.cancelable) e.preventDefault();
@@ -551,20 +743,24 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     // Studio 3-point lighting with crisp 2048px soft shadows and zero shadow acne
     const hemi = new THREE.HemisphereLight('#e8f1ff', '#1e293b', 0.95);
     scene.add(hemi);
+    hemiLightRef.current = hemi;
 
     const keyLight = new THREE.DirectionalLight('#fff5e6', 2.2);
     keyLight.position.set(5.5, 9.5, 6.2);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.035;
+    keyLight.shadow.normalBias = 0.032;
+    keyLight.shadow.radius = 2.5;
     keyLight.shadow.camera.near = 0.5;
     keyLight.shadow.camera.far = 48;
-    keyLight.shadow.camera.left = -16;
-    keyLight.shadow.camera.right = 16;
-    keyLight.shadow.camera.top = 16;
-    keyLight.shadow.camera.bottom = -16;
+    keyLight.shadow.camera.left = -8;
+    keyLight.shadow.camera.right = 8;
+    keyLight.shadow.camera.top = 8;
+    keyLight.shadow.camera.bottom = -8;
     scene.add(keyLight);
+    scene.add(keyLight.target);
+    keyLightRef.current = keyLight;
 
     const rimLight = new THREE.DirectionalLight('#38bdf8', 0.85);
     rimLight.position.set(-5.0, 4.2, -5.5);
@@ -623,8 +819,12 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         return;
       }
       if (k === ' ' && (playStateRef.current.grounded || playStateRef.current.y <= 0.02)) {
+        // Jumping interrupts a slide smoothly while preserving forward slide momentum into a long-jump!
         playStateRef.current.vy = ov.obstacleCourseMode === 'manual' ? 6.5 : 5.6;
         playStateRef.current.grounded = false;
+        if (playStateRef.current.crouching) {
+          playStateRef.current.crouching = false;
+        }
       }
       if (k === 'c') {
         playStateRef.current.crouching = !playStateRef.current.crouching;
@@ -647,11 +847,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         playStateRef.current.x = 0;
         playStateRef.current.y = 0;
         playStateRef.current.z = 0.4;
+        playStateRef.current.vx = 0;
+        playStateRef.current.vz = 0;
         playStateRef.current.yaw = 0;
         playStateRef.current.vy = 0;
         playStateRef.current.grounded = true;
         playStateRef.current.crouching = false;
         playStateRef.current.wasSliding = false;
+        playStateRef.current.slideMomentum = 0;
         playStateRef.current.slideEnterTimer = 0;
         playStateRef.current.slideExitTimer = 0;
         playStateRef.current.slashTimer = 0;
@@ -664,12 +867,20 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
+    // Shortest-arc smooth angular interpolation for fluid, non-snappy turning
+    const lerpAngle = (current: number, target: number, alpha: number): number => {
+      let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      return current + diff * Math.min(1, alpha);
+    };
+
     // Render loop with real frame-time & 1% low profiling
     let rafId = 0;
     let lastNow = performance.now();
     const frameTimes: number[] = [];
     let lastMetricEmit = 0;
     let lastCamTrackMode = 'studio';
+    let lastShadowHalfExtent = 8;
     const tmpPrevTarget = new THREE.Vector3();
     const tmpTargetDelta = new THREE.Vector3();
     const tmpDesiredTarget = new THREE.Vector3();
@@ -792,7 +1003,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           lvl.updateAmbient(evalTime);
           effectiveClip = nextState.activeClipId;
           activeCharRoot.position.set(nextState.x, nextState.y, 0);
-          activeCharRoot.rotation.y = nextState.yaw;
+          activeCharRoot.rotation.y = lerpAngle(activeCharRoot.rotation.y, nextState.yaw, 1 - Math.exp(-16 * dt));
           followTargetSmoothly(
             'platformer_manual',
             nextState.x + nextState.facing * 1.1,
@@ -852,21 +1063,40 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           if (keys.has('d') || keys.has('arrowright')) mx += 1;
         }
 
-        const moving = mx !== 0 || mz !== 0;
+        const hasInput = mx !== 0 || mz !== 0;
+        const inputLen = hasInput ? Math.hypot(mx, mz) : 1;
+        const dirX = hasInput ? mx / inputLen : 0;
+        const dirZ = hasInput ? mz / inputLen : 0;
+
         const sprinting = keys.has('shift');
-        const isCrouching = ps.crouching || keys.has('control');
-        const isSlidingNow = isCrouching && moving && ps.grounded;
-        if (isSlidingNow && !ps.wasSliding) {
-          ps.slideEnterTimer = 0.36;
+        const crouchHeld = ps.crouching || keys.has('control');
+        const currentSpeed = Math.hypot(ps.vx, ps.vz);
+        const targetMaxSpeed = crouchHeld ? (sprinting ? 4.4 : 3.0) : sprinting ? 6.6 : 4.25;
+
+        // Fluid momentum-carrying slide entry & smooth interruptible exit
+        const wantsSlide = crouchHeld && ps.grounded && (currentSpeed > 1.35 || (ps.wasSliding && currentSpeed > 0.65));
+        if (wantsSlide && !ps.wasSliding) {
+          ps.slideEnterTimer = 0.34;
           ps.slideExitTimer = 0;
-        } else if (!isSlidingNow && ps.wasSliding && ps.grounded) {
-          ps.slideExitTimer = 0.38;
+          const entrySpeed = Math.max(currentSpeed, targetMaxSpeed);
+          const launchDirX = currentSpeed > 0.4 ? ps.vx / currentSpeed : hasInput ? dirX : Math.sin(ps.yaw);
+          const launchDirZ = currentSpeed > 0.4 ? ps.vz / currentSpeed : hasInput ? dirZ : Math.cos(ps.yaw);
+          ps.slideDirX = launchDirX;
+          ps.slideDirZ = launchDirZ;
+          ps.slideMomentum = Math.min(8.2, entrySpeed * 1.24);
+          ps.vx = launchDirX * ps.slideMomentum;
+          ps.vz = launchDirZ * ps.slideMomentum;
+        } else if (!wantsSlide && ps.wasSliding && ps.grounded) {
+          ps.slideExitTimer = 0.34;
           ps.slideEnterTimer = 0;
+          ps.slideMomentum = 0;
         }
-        ps.wasSliding = isSlidingNow;
+        ps.wasSliding = wantsSlide;
+
         if (!ps.grounded) {
           ps.slideEnterTimer = 0;
           ps.slideExitTimer = 0;
+          ps.slideMomentum = 0;
         }
         if (ps.slideEnterTimer > 0) ps.slideEnterTimer = Math.max(0, ps.slideEnterTimer - dt);
         if (ps.slideExitTimer > 0) ps.slideExitTimer = Math.max(0, ps.slideExitTimer - dt);
@@ -876,20 +1106,52 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           ps.shootTimer = Math.max(0, ps.shootTimer - dt);
         }
 
-        const slideBoost = isSlidingNow && ps.slideEnterTimer > 0 ? 1.3 : 1.0;
-        const speed = isCrouching ? (sprinting ? 4.8 : 3.2) * slideBoost : sprinting ? 6.6 : 4.2;
+        // Spring-damped velocity integration (smooth acceleration, coasting friction, & carving slide momentum)
+        if (wantsSlide) {
+          // Allow gentle directional steering while sliding + natural surface friction
+          if (hasInput) {
+            const steerRate = 1 - Math.exp(-3.6 * dt);
+            ps.slideDirX = THREE.MathUtils.lerp(ps.slideDirX, dirX, steerRate);
+            ps.slideDirZ = THREE.MathUtils.lerp(ps.slideDirZ, dirZ, steerRate);
+            const sLen = Math.hypot(ps.slideDirX, ps.slideDirZ) || 1;
+            ps.slideDirX /= sLen;
+            ps.slideDirZ /= sLen;
+            // Sustained slide keeps fluid forward glide if direction held
+            const targetSlideSpeed = sprinting ? 4.6 : 3.2;
+            ps.slideMomentum = THREE.MathUtils.lerp(ps.slideMomentum, targetSlideSpeed, 1 - Math.exp(-2.8 * dt));
+          } else {
+            // Coast down naturally when input released during slide
+            ps.slideMomentum = Math.max(0, ps.slideMomentum - 5.2 * dt);
+          }
+          ps.vx = ps.slideDirX * ps.slideMomentum;
+          ps.vz = ps.slideDirZ * ps.slideMomentum;
+        } else {
+          const desiredVx = hasInput ? dirX * targetMaxSpeed : 0;
+          const desiredVz = hasInput ? dirZ * targetMaxSpeed : 0;
+          const responseRate = !ps.grounded ? 5.5 : hasInput ? 12.5 : 11.0;
+          const blend = 1 - Math.exp(-responseRate * dt);
+          ps.vx = THREE.MathUtils.lerp(ps.vx, desiredVx, blend);
+          ps.vz = THREE.MathUtils.lerp(ps.vz, desiredVz, blend);
+          if (!hasInput && Math.hypot(ps.vx, ps.vz) < 0.08) {
+            ps.vx = 0;
+            ps.vz = 0;
+          }
+        }
+
+        const velSpeed = Math.hypot(ps.vx, ps.vz);
+        const moving = velSpeed > 0.22;
+
+        // Smooth angular yaw turning toward velocity/input (never instant 8-way snap!)
+        if (velSpeed > 0.18 || hasInput) {
+          const targetYaw = velSpeed > 0.35 ? Math.atan2(ps.vx, ps.vz) : Math.atan2(dirX, dirZ);
+          const turnRate = wantsSlide ? 6.0 : ps.grounded ? 11.5 : 6.5;
+          ps.yaw = lerpAngle(ps.yaw, targetYaw, 1 - Math.exp(-turnRate * dt));
+        }
 
         const prevX = ps.x;
         const prevZ = ps.z;
-        let nextX = ps.x;
-        let nextZ = ps.z;
-
-        if (moving) {
-          const len = Math.hypot(mx, mz);
-          nextX = ps.x + (mx / len) * speed * dt;
-          nextZ = ps.z + (mz / len) * speed * dt;
-          ps.yaw = Math.atan2(mx, mz);
-        }
+        const nextX = ps.x + ps.vx * dt;
+        const nextZ = ps.z + ps.vz * dt;
 
         if (isCourseManual && courseRef.current) {
           ps.vy -= 15.5 * dt;
@@ -899,10 +1161,12 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             nextZ,
             nextY,
             ps.vy,
-            isCrouching || ps.slideExitTimer > 0.18,
+            crouchHeld || ps.slideExitTimer > 0.16,
             prevX,
             prevZ
           );
+          if (Math.abs(col.x - nextX) > 0.02) ps.vx *= 0.25;
+          if (Math.abs(col.z - nextZ) > 0.02) ps.vz *= 0.25;
           ps.x = col.x;
           ps.y = col.y;
           ps.z = col.z;
@@ -920,10 +1184,10 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           } else if (ps.shootTimer > 0) {
             if (!ps.grounded && ps.y > col.groundY + 0.14) {
               effectiveClip = 'jump_shoot';
-            } else if (isSlidingNow || col.underBeam) {
+            } else if (wantsSlide || col.underBeam) {
               effectiveClip = 'slide_shoot';
             } else if (moving) {
-              effectiveClip = sprinting ? 'sprint_shoot' : 'run_shoot';
+              effectiveClip = velSpeed > 5.0 ? 'sprint_shoot' : 'run_shoot';
             } else {
               effectiveClip = 'rifle_aim_fire';
             }
@@ -931,16 +1195,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             effectiveClip = 'long_fall';
           } else if (!ps.grounded && ps.y > col.groundY + 0.14) {
             effectiveClip = 'jump_running';
-          } else if (isCrouching) {
-            if (moving) {
-              effectiveClip = ps.slideEnterTimer > 0 ? 'slide_enter' : 'slide_hold';
-            } else {
-              effectiveClip = 'crouch_idle';
-            }
+          } else if (wantsSlide) {
+            effectiveClip = ps.slideEnterTimer > 0 ? 'slide_enter' : 'slide_hold';
+          } else if (crouchHeld) {
+            effectiveClip = moving ? 'crouch_walk' : 'crouch_idle';
           } else if (ps.slideExitTimer > 0) {
             effectiveClip = 'slide_exit';
           } else if (moving) {
-            effectiveClip = sprinting ? 'sprint' : 'run';
+            effectiveClip = velSpeed > 5.0 ? 'sprint' : velSpeed > 2.2 ? 'run' : 'walk';
           } else if (col.finished) {
             effectiveClip = 'celebrate';
           } else {
@@ -951,8 +1213,12 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           activeCharRoot.rotation.y = ps.yaw;
           followTargetSmoothly('course_manual', ps.x, ps.y + 1.1, ps.z + 0.5, 0.55, 1.35, -4.4, 0.14);
         } else {
-          ps.x = THREE.MathUtils.clamp(nextX, -4.4, 4.4);
-          ps.z = THREE.MathUtils.clamp(nextZ, -14.5, 3.6);
+          const clampedX = THREE.MathUtils.clamp(nextX, -4.4, 4.4);
+          const clampedZ = THREE.MathUtils.clamp(nextZ, -14.5, 3.6);
+          if (Math.abs(clampedX - nextX) > 0.005) ps.vx *= 0.2;
+          if (Math.abs(clampedZ - nextZ) > 0.005) ps.vz *= 0.2;
+          ps.x = clampedX;
+          ps.z = clampedZ;
           ps.vy -= 14.5 * dt;
           ps.y = Math.max(0, ps.y + ps.vy * dt);
           if (ps.y <= 0.001) {
@@ -967,18 +1233,19 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             effectiveClip = 'sword_slash_r';
           } else if (ps.shootTimer > 0) {
             if (ps.y > 0.15) effectiveClip = 'jump_shoot';
-            else if (isSlidingNow) effectiveClip = 'slide_shoot';
-            else if (moving) effectiveClip = sprinting ? 'sprint_shoot' : 'run_shoot';
+            else if (wantsSlide) effectiveClip = 'slide_shoot';
+            else if (moving) effectiveClip = velSpeed > 5.0 ? 'sprint_shoot' : 'run_shoot';
             else effectiveClip = 'rifle_aim_fire';
           } else if (ps.y > 0.15) {
             effectiveClip = 'jump_running';
-          } else if (isCrouching) {
-            if (moving) effectiveClip = ps.slideEnterTimer > 0 ? 'slide_enter' : 'slide_hold';
-            else effectiveClip = 'crouch_idle';
+          } else if (wantsSlide) {
+            effectiveClip = ps.slideEnterTimer > 0 ? 'slide_enter' : 'slide_hold';
+          } else if (crouchHeld) {
+            effectiveClip = moving ? 'crouch_walk' : 'crouch_idle';
           } else if (ps.slideExitTimer > 0) {
             effectiveClip = 'slide_exit';
           } else if (moving) {
-            effectiveClip = sprinting ? 'sprint' : 'run';
+            effectiveClip = velSpeed > 5.0 ? 'sprint' : velSpeed > 2.2 ? 'run' : 'walk';
           } else {
             effectiveClip = 'idle';
           }
@@ -998,6 +1265,78 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           camera.position.set(2.2, midY + 0.78, 3.0);
         }
       }
+
+      // Dynamically track directional shadow frustum to active character so shadows stay crisp along Stride (36m), 2D Run (120m) & Dungeon
+      if (keyLightRef.current && st.overlays.shadowsEnabled) {
+        const kl = keyLightRef.current;
+        const isWorldEnv =
+          st.overlays.platformerMode !== 'off' ||
+          st.overlays.obstacleCourseMode !== 'off' ||
+          st.overlays.playMode ||
+          st.overlays.showDungeonAroundChar ||
+          st.spec.category === 'dungeon';
+        const desiredHalf =
+          st.overlays.platformerMode !== 'off'
+            ? 15
+            : st.overlays.obstacleCourseMode !== 'off'
+              ? 14
+              : isWorldEnv
+                ? 11
+                : 5.5;
+        if (Math.abs(desiredHalf - lastShadowHalfExtent) > 0.25) {
+          lastShadowHalfExtent = desiredHalf;
+          kl.shadow.camera.left = -desiredHalf;
+          kl.shadow.camera.right = desiredHalf;
+          kl.shadow.camera.top = desiredHalf;
+          kl.shadow.camera.bottom = -desiredHalf;
+          kl.shadow.camera.updateProjectionMatrix();
+        }
+        const focusX = activeCharRoot ? activeCharRoot.position.x : 0;
+        const focusY = activeCharRoot ? activeCharRoot.position.y : 0;
+        const focusZ = activeCharRoot ? activeCharRoot.position.z : 0;
+        // Texel-snap shadow origin to prevent sub-pixel shadow swimming while running
+        const snap = (desiredHalf * 2) / 512;
+        const sx = Math.round(focusX / snap) * snap;
+        const sy = Math.round(focusY / snap) * snap;
+        const sz = Math.round(focusZ / snap) * snap;
+        kl.target.position.set(sx, sy, sz);
+        kl.target.updateMatrixWorld();
+        if (st.overlays.platformerMode !== 'off') {
+          kl.position.set(sx + 6.5, sy + 12.5, sz + 8.0);
+        } else if (st.overlays.obstacleCourseMode !== 'off') {
+          kl.position.set(sx + 7.0, sy + 12.0, sz + 5.5);
+        } else if (isWorldEnv) {
+          kl.position.set(sx + 4.5, sy + 9.5, sz + 5.0);
+        } else {
+          kl.position.set(sx + 4.8, sy + 8.2, sz + 5.4);
+        }
+      }
+
+      const applyProceduralBoneOverrides = (bonesMap: Record<string, THREE.Object3D> | undefined) => {
+        if (!bonesMap) return;
+        const entries = Object.entries(st.boneOverrides);
+        if (entries.length === 0) return;
+        for (const [bName, ov] of entries) {
+          const bone = bonesMap[bName];
+          if (!bone || !ov) continue;
+          const [rx, ry, rz] = ov.rotDeg;
+          if (Math.abs(rx) > 0.01 || Math.abs(ry) > 0.01 || Math.abs(rz) > 0.01) {
+            _gizmoEuler.set(
+              THREE.MathUtils.degToRad(rx),
+              THREE.MathUtils.degToRad(ry),
+              THREE.MathUtils.degToRad(rz),
+              'XYZ'
+            );
+            _gizmoDeltaQ.setFromEuler(_gizmoEuler);
+            bone.quaternion.multiply(_gizmoDeltaQ);
+          }
+          if (ov.posOffset) {
+            bone.position.x += ov.posOffset[0];
+            bone.position.y += ov.posOffset[1];
+            bone.position.z += ov.posOffset[2];
+          }
+        }
+      };
 
       // Evaluate Humanoid animation + IK + Face + Lip Sync + Toes
       if (charRef.current) {
@@ -1022,6 +1361,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           charRef.current.applyJointRotation('elbow_l', solvedL.lowerBendX, 0, 0);
         }
 
+        applyProceduralBoneOverrides(charRef.current.bones);
+
         // Auto blink + Eye look-at + Lip sync
         const autoBlink = Math.sin(timeRef.current * 0.9) > 0.985 ? 1 : 0;
         const blink = Math.max(st.overlays.blinkAmount, autoBlink);
@@ -1039,6 +1380,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
 
       if (externalGlbRef.current) {
+        externalGlbRef.current.setBonePoseOverrides(st.boneOverrides);
         const shouldAnimate = (st.playing || forcePlayback) && st.scrubTimeSec === null;
         externalGlbRef.current.updateAnimation(
           dt,
@@ -1060,6 +1402,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       if (quadRef.current) {
         evaluateQuadrupedPose(quadRef.current, st.spec.activeClipId, evalTime, st.clipVariant.speed ?? 1);
+        applyProceduralBoneOverrides(quadRef.current.bones);
       }
 
       if (creatureRef.current) {
@@ -1071,6 +1414,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
               ? 'idle'
               : 'move';
         creatureRef.current.update(evalTime * (st.clipVariant.speed ?? 1), mode);
+        applyProceduralBoneOverrides(creatureRef.current.bones);
       }
 
       if (worldPropRef.current?.update) {
@@ -1090,13 +1434,17 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         );
       }
 
-      // Sync X-Ray Skeleton overlay (bone hierarchy lines + color-coded joint octahedrons)
+      // Sync X-Ray Skeleton overlay (bone hierarchy lines + clickable/highlighted joint octahedrons)
       if (skeletonGroupRef.current && skeletonGroupRef.current.visible) {
         const ud = skeletonGroupRef.current.userData as {
           boneList?: THREE.Object3D[];
+          boneNames?: string[];
           parentPairs?: Array<[THREE.Object3D, THREE.Object3D]>;
           lineGeo?: THREE.BufferGeometry;
           jointMarkers?: THREE.Mesh[];
+          origMats?: THREE.Material[];
+          selectedMat?: THREE.Material;
+          modifiedMat?: THREE.Material;
           tmpA?: THREE.Vector3;
           tmpB?: THREE.Vector3;
         };
@@ -1108,6 +1456,29 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             if (marker) {
               ud.boneList[i].getWorldPosition(tmpA);
               marker.position.copy(tmpA);
+              const bName = ud.boneNames?.[i] ?? (marker.userData?.boneName as string | undefined);
+              const isSelected = Boolean(bName && st.selectedBoneName === bName);
+              const ov = bName ? st.boneOverrides[bName] : undefined;
+              const isModified = Boolean(
+                ov &&
+                  (Math.abs(ov.rotDeg[0]) > 0.1 ||
+                    Math.abs(ov.rotDeg[1]) > 0.1 ||
+                    Math.abs(ov.rotDeg[2]) > 0.1 ||
+                    (ov.posOffset &&
+                      (Math.abs(ov.posOffset[0]) > 1e-3 ||
+                        Math.abs(ov.posOffset[1]) > 1e-3 ||
+                        Math.abs(ov.posOffset[2]) > 1e-3)))
+              );
+              if (isSelected && ud.selectedMat) {
+                marker.material = ud.selectedMat;
+                marker.scale.setScalar(1.85);
+              } else if (isModified && ud.modifiedMat) {
+                marker.material = ud.modifiedMat;
+                marker.scale.setScalar(1.35);
+              } else if (ud.origMats?.[i]) {
+                marker.material = ud.origMats[i];
+                marker.scale.setScalar(1.0);
+              }
             }
           }
           if (ud.lineGeo && ud.parentPairs && ud.parentPairs.length > 0) {
@@ -1130,6 +1501,32 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         }
       }
 
+      // Sync interactive 3D TransformControls gizmo to the selected rig bone
+      {
+        const bonesMap = getActiveBonesMap();
+        const selBone =
+          st.rigEditEnabled && st.selectedBoneName && bonesMap ? bonesMap[st.selectedBoneName] : undefined;
+        if (selBone) {
+          if (transformControls.getMode() !== st.rigGizmoMode) {
+            transformControls.setMode(st.rigGizmoMode);
+          }
+          if (!boneGizmoDraggingRef.current) {
+            selBone.getWorldPosition(boneGizmoProxy.position);
+            selBone.getWorldQuaternion(boneGizmoProxy.quaternion);
+            boneGizmoProxy.updateMatrixWorld(true);
+          }
+          if (transformControls.object !== boneGizmoProxy) {
+            transformControls.attach(boneGizmoProxy);
+          }
+          gizmoHelper.visible = true;
+        } else {
+          if (transformControls.object) {
+            transformControls.detach();
+          }
+          gizmoHelper.visible = false;
+        }
+      }
+
       // Animate stress test clones gently
       if (stressClonesRef.current.length > 0) {
         stressClonesRef.current.forEach((clone, idx) => {
@@ -1138,7 +1535,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         });
       }
 
-      controls.autoRotate = Boolean(st.overlays.autoOrbit && !userDragging);
+      controls.autoRotate = Boolean(st.overlays.autoOrbit && !userDragging && !boneGizmoDraggingRef.current);
       controls.autoRotateSpeed =
         st.overlays.autoOrbitSpeed === 3 ? 4.4 : st.overlays.autoOrbitSpeed === 2 ? 2.4 : 1.15;
 
@@ -1231,7 +1628,13 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onCanvasPointerUp);
       renderer.domElement.removeEventListener('touchmove', onCanvasTouchMove);
+      transformControls.removeEventListener('dragging-changed', onTransformDraggingChanged);
+      transformControls.removeEventListener('objectChange', onTransformObjectChange);
+      transformControls.detach();
+      transformControls.dispose();
       controls.removeEventListener('start', onControlsStart);
       controls.removeEventListener('end', onControlsEnd);
       controls.dispose();
@@ -1343,7 +1746,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     ) {
       externalGlbRef.current.rebuildGear(spec);
       externalGlbRef.current.setWireframe(overlays.wireframe);
-      if (skeletonGroupRef.current) skeletonGroupRef.current.visible = overlays.skeleton;
+      if (skeletonGroupRef.current) skeletonGroupRef.current.visible = overlays.skeleton || Boolean(rigEditEnabled);
       return;
     }
 
@@ -1377,7 +1780,10 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         scene.remove(skeletonGroupRef.current);
         skeletonGroupRef.current = null;
       }
-      const boneList = Object.values(bonesRecord);
+      const boneEntries = Object.entries(bonesRecord);
+      const boneNames = boneEntries.map(([k]) => k);
+      const boneList = boneEntries.map(([, b]) => b);
+      onBonesListChangeRef.current?.(boneNames);
       if (boneList.length === 0) return;
 
       const boneSet = new Set<THREE.Object3D>(boneList);
@@ -1394,7 +1800,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       const skelGroup = new THREE.Group();
       skelGroup.name = 'xray_skeleton_overlay';
-      skelGroup.visible = visible;
+      skelGroup.visible = visible || Boolean(stateRef.current.rigEditEnabled);
 
       // Color-coded X-ray bone hierarchy lines (cyan body/limbs, amber hands/fingers, emerald feet/hips)
       const linePositions = new Float32Array(parentPairs.length * 6);
@@ -1455,34 +1861,122 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       const majorMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', depthTest: false, depthWrite: false });
       const fingerMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', depthTest: false, depthWrite: false });
       const rootMat = new THREE.MeshBasicMaterial({ color: '#34d399', depthTest: false, depthWrite: false });
+      const selectedMat = new THREE.MeshBasicMaterial({ color: '#facc15', depthTest: false, depthWrite: false });
+      const modifiedMat = new THREE.MeshBasicMaterial({ color: '#f472b6', depthTest: false, depthWrite: false });
 
       const jointMarkers: THREE.Mesh[] = [];
-      for (const b of boneList) {
+      const origMats: THREE.Material[] = [];
+      for (let i = 0; i < boneList.length; i++) {
+        const b = boneList[i];
+        const bKey = boneNames[i];
         const n = b.name.toLowerCase();
         const isFinger = /thumb|index|middle|ring|pinky/.test(n);
         const isRootOrFoot = /hips|pelvis|foot|toe/.test(n);
-        const m = new THREE.Mesh(
-          isFinger ? fingerJointGeo : majorJointGeo,
-          isFinger ? fingerMat : isRootOrFoot ? rootMat : majorMat
-        );
+        const baseMat = isFinger ? fingerMat : isRootOrFoot ? rootMat : majorMat;
+        const m = new THREE.Mesh(isFinger ? fingerJointGeo : majorJointGeo, baseMat);
         b.getWorldPosition(tmpA);
         m.position.copy(tmpA);
         m.frustumCulled = false;
         m.renderOrder = 999;
+        m.userData.boneName = bKey;
         skelGroup.add(m);
         jointMarkers.push(m);
+        origMats.push(baseMat);
       }
 
       skelGroup.userData = {
         boneList,
+        boneNames,
         parentPairs,
         lineGeo,
         jointMarkers,
+        origMats,
+        selectedMat,
+        modifiedMat,
         tmpA: new THREE.Vector3(),
         tmpB: new THREE.Vector3()
       };
       scene.add(skelGroup);
       skeletonGroupRef.current = skelGroup;
+    };
+
+    const applyShadowSettings = (ov: ViewportOverlayState) => {
+      const renderer = rendererRef.current;
+      const kl = keyLightRef.current;
+      const masterOn = ov.shadowsEnabled !== false;
+      const modelOn = masterOn && ov.modelShadows !== false;
+      const envOn = masterOn && ov.envShadows !== false;
+
+      if (renderer) {
+        renderer.shadowMap.enabled = masterOn && (modelOn || envOn);
+        const wantType = ov.shadowQuality === 'crisp' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+        if (renderer.shadowMap.type !== wantType) {
+          renderer.shadowMap.type = wantType;
+          renderer.shadowMap.needsUpdate = true;
+        }
+      }
+
+      if (kl) {
+        kl.castShadow = masterOn && (modelOn || envOn);
+        kl.shadow.radius = ov.shadowQuality === 'crisp' ? 1.0 : 2.8;
+        kl.shadow.bias = ov.shadowQuality === 'crisp' ? -0.00035 : -0.00055;
+        kl.shadow.normalBias = ov.shadowQuality === 'crisp' ? 0.024 : 0.034;
+      }
+
+      const applyToModelTree = (root: THREE.Object3D | null | undefined) => {
+        if (!root) return;
+        root.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          if (mesh.userData._origCastShadow === undefined) {
+            mesh.userData._origCastShadow = mesh.castShadow;
+          }
+          if (mesh.userData._origReceiveShadow === undefined) {
+            mesh.userData._origReceiveShadow = mesh.receiveShadow;
+          }
+          mesh.castShadow = modelOn;
+          mesh.receiveShadow = modelOn;
+        });
+      };
+
+      const applyToEnvTree = (root: THREE.Object3D | null | undefined) => {
+        if (!root) return;
+        root.traverse((obj) => {
+          const light = obj as THREE.PointLight;
+          if (light.isPointLight && light.userData?.dungeonShadowLight) {
+            light.castShadow = masterOn && (modelOn || envOn);
+            return;
+          }
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          if (mesh.userData._origCastShadow === undefined) {
+            mesh.userData._origCastShadow = mesh.castShadow;
+          }
+          if (mesh.userData._origReceiveShadow === undefined) {
+            mesh.userData._origReceiveShadow = mesh.receiveShadow;
+          }
+          const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+          const isTransparent = Array.isArray(mat)
+            ? mat.some((m) => (m as THREE.MeshStandardMaterial)?.transparent)
+            : Boolean((mat as THREE.MeshStandardMaterial)?.transparent);
+          mesh.castShadow = envOn && (mesh.userData._origCastShadow !== false) && !isTransparent;
+          mesh.receiveShadow = masterOn && (envOn || modelOn) && (mesh.userData._origReceiveShadow !== false || !isTransparent);
+        });
+      };
+
+      if (spec.category !== 'dungeon') {
+        applyToModelTree(activeGroupRef.current);
+      }
+      stressClonesRef.current.forEach((c) => applyToModelTree(c));
+      applyToEnvTree(courseRef.current?.group);
+      applyToEnvTree(platformerRef.current?.group);
+      applyToEnvTree(dungeonRef.current?.group);
+      studioStageRefs.current.forEach((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.receiveShadow = masterOn && (envOn || modelOn);
+        }
+      });
     };
 
     if (spec.externalGlbUrl && spec.category !== 'dungeon') {
@@ -1496,6 +1990,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           holder.add(loaded.root);
           loaded.root.updateMatrixWorld(true);
           buildSkeletonOverlay(loaded.bones, stateRef.current.overlays.skeleton);
+          applyShadowSettings(stateRef.current.overlays);
         })
         .catch((err) => {
           console.error('Failed to load external GLB:', err);
@@ -1583,6 +2078,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
     }
 
+    applyShadowSettings(overlays);
+
     return () => {
       cancelled = true;
     };
@@ -1609,6 +2106,85 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     overlays.skeleton,
     overlays.jointLimits
   ]);
+
+  // Fast shadow toggle synchronization (updates model & environment shadows in <1ms without rebuilding scene)
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const kl = keyLightRef.current;
+    const masterOn = overlays.shadowsEnabled !== false;
+    const modelOn = masterOn && overlays.modelShadows !== false;
+    const envOn = masterOn && overlays.envShadows !== false;
+
+    if (renderer) {
+      renderer.shadowMap.enabled = masterOn && (modelOn || envOn);
+      const wantType = overlays.shadowQuality === 'crisp' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      if (renderer.shadowMap.type !== wantType) {
+        renderer.shadowMap.type = wantType;
+        renderer.shadowMap.needsUpdate = true;
+      }
+    }
+    if (kl) {
+      kl.castShadow = masterOn && (modelOn || envOn);
+      kl.shadow.radius = overlays.shadowQuality === 'crisp' ? 1.0 : 2.8;
+      kl.shadow.bias = overlays.shadowQuality === 'crisp' ? -0.00035 : -0.00055;
+      kl.shadow.normalBias = overlays.shadowQuality === 'crisp' ? 0.024 : 0.034;
+    }
+
+    const syncModel = (root: THREE.Object3D | null | undefined) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = modelOn;
+        mesh.receiveShadow = modelOn;
+      });
+    };
+    const syncEnv = (root: THREE.Object3D | null | undefined) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        const light = obj as THREE.PointLight;
+        if (light.isPointLight && light.userData?.dungeonShadowLight) {
+          light.castShadow = masterOn && (modelOn || envOn);
+          return;
+        }
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (mesh.userData._origCastShadow === undefined) mesh.userData._origCastShadow = mesh.castShadow;
+        if (mesh.userData._origReceiveShadow === undefined) mesh.userData._origReceiveShadow = mesh.receiveShadow;
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        const isTransparent = Array.isArray(mat)
+          ? mat.some((m) => (m as THREE.MeshStandardMaterial)?.transparent)
+          : Boolean((mat as THREE.MeshStandardMaterial)?.transparent);
+        mesh.castShadow = envOn && mesh.userData._origCastShadow !== false && !isTransparent;
+        mesh.receiveShadow = masterOn && (envOn || modelOn) && (mesh.userData._origReceiveShadow !== false || !isTransparent);
+      });
+    };
+
+    if (spec.category !== 'dungeon') {
+      syncModel(activeGroupRef.current);
+    }
+    stressClonesRef.current.forEach((c) => syncModel(c));
+    syncEnv(courseRef.current?.group);
+    syncEnv(platformerRef.current?.group);
+    syncEnv(dungeonRef.current?.group);
+    studioStageRefs.current.forEach((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.receiveShadow = masterOn && (envOn || modelOn);
+    });
+  }, [
+    overlays.shadowsEnabled,
+    overlays.modelShadows,
+    overlays.envShadows,
+    overlays.shadowQuality,
+    spec.category,
+    spec.gear
+  ]);
+
+  useEffect(() => {
+    if (skeletonGroupRef.current) {
+      skeletonGroupRef.current.visible = Boolean(overlays.skeleton || rigEditEnabled);
+    }
+  }, [overlays.skeleton, rigEditEnabled]);
 
   return (
     <div

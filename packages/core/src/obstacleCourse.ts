@@ -255,14 +255,14 @@ export function buildStrideObstacleCourse(style: StyleConfig): ObstacleCourseHan
     return m;
   };
 
-  // Continuous well-lit 38.5m runway deck (z: -1.8 to +36.7)
+  // Continuous well-lit 38.5m runway deck (z: -1.8 to +36.7, top surface flush at Y=0.000)
   const deck = mk(new THREE.BoxGeometry(5.6, 0.24, 38.5), '#1e293b', { roughness: 0.82, metalness: 0.08 });
-  deck.position.set(0, -0.12, 17.45);
+  deck.position.set(0, -0.124, 17.45);
   group.add(deck);
 
-  // Subtle center sprint lane inlay
+  // Subtle center sprint lane inlay (top flush at Y=0.000 so boot soles rest cleanly on top)
   const laneInlay = mk(new THREE.BoxGeometry(2.6, 0.01, 37.6), '#273549', { roughness: 0.78 });
-  laneInlay.position.set(0, 0.005, 17.4);
+  laneInlay.position.set(0, -0.005, 17.4);
   group.add(laneInlay);
 
   // Side guide curbs & glowing beacon posts every 6m
@@ -279,14 +279,14 @@ export function buildStrideObstacleCourse(style: StyleConfig): ObstacleCourseHan
     group.add(railGlow);
   }
 
-  // Metre ticks every 2m along the runway
+  // Metre ticks every 2m along the runway (flush at Y=+0.001)
   for (let z = 0; z <= 36; z += 2) {
     const major = z % 6 === 0;
-    const stripe = mk(new THREE.BoxGeometry(4.8, 0.014, major ? 0.12 : 0.07), major ? '#38bdf8' : '#475569', {
+    const stripe = mk(new THREE.BoxGeometry(4.8, 0.006, major ? 0.12 : 0.07), major ? '#38bdf8' : '#475569', {
       emissive: major ? '#0284c7' : undefined,
       emissiveIntensity: major ? 0.65 : 0
     });
-    stripe.position.set(0, 0.009, z);
+    stripe.position.set(0, -0.001, z);
     group.add(stripe);
   }
 
@@ -347,13 +347,13 @@ export function buildStrideObstacleCourse(style: StyleConfig): ObstacleCourseHan
     emissiveIntensity: 0.75
   });
   beamClearanceStrip.position.set(0, M.lowBeamClearanceY + 0.04, beamCenterZ);
-  // Slide mat beneath the beam
-  const slideMat = mk(new THREE.BoxGeometry(2.8, 0.02, 3.6), '#3b0764', {
+  // Slide mat beneath the beam (flush at Y=+0.002)
+  const slideMat = mk(new THREE.BoxGeometry(2.8, 0.008, 3.6), '#3b0764', {
     emissive: '#701a75',
     emissiveIntensity: 0.25,
     roughness: 0.35
   });
-  slideMat.position.set(0, 0.01, beamCenterZ);
+  slideMat.position.set(0, -0.002, beamCenterZ);
   group.add(slideBeam, beamClearanceStrip, slideMat);
 
   // OBSTACLE 3: Vault Box / Platform at z = 15.0..17.2 (height = 1.05m)

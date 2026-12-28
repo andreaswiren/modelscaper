@@ -183,7 +183,7 @@ export const GEAR_LOADOUT_PRESETS: GearLoadoutPreset[] = [
 // Live Sculta-forged PBR GLB Gear Cache & Async Hot-Swap Loader
 // ============================================================================
 
-const SCULTA_GEAR_RECIPE_VERSION = 'v7';
+const SCULTA_GEAR_RECIPE_VERSION = 'v9';
 const scultaGlbCache = new Map<string, Promise<THREE.Group | null>>();
 let scultaGearEnabled = true;
 
@@ -1126,8 +1126,8 @@ export function attachFullGearLoadout(
         scultaOffset = [0, 0.13 * scale, 0.005 * scale];
       } else if (gear.head === 'wizard_hat') {
         scultaAlignY = 'bottom';
-        scultaBounds = { w: hh * 2.15, h: hh * 1.75, d: hh * 2.15 };
-        scultaOffset = [0, 0.12 * scale, -0.01 * scale];
+        scultaBounds = { w: hh * 2.32, h: hh * 1.82, d: hh * 2.32 };
+        scultaOffset = [0, 0.078 * scale, -0.012 * scale];
       } else if (gear.head === 'visor') {
         scultaAlignY = 'center';
         scultaBounds = { w: hh * 1.24, h: hh * 0.40, d: hh * 0.98 };
@@ -1545,9 +1545,9 @@ export function attachFullGearLoadout(
       const isExoVest = gear.torso === 'exo_vest';
       const torsoBounds = isExternalGlb
         ? {
-            w: Math.max((isMageRobe ? 0.46 : isExoVest ? 0.40 : 0.43) * scale, body.chestWidth * (isMageRobe ? 1.48 : isExoVest ? 1.26 : 1.34)),
-            h: body.torsoHeight * (isMageRobe ? 1.30 : 1.15),
-            d: Math.max((isMageRobe ? 0.50 : isExoVest ? 0.36 : 0.39) * scale, body.chestDepth * (isMageRobe ? 2.15 : isExoVest ? 1.50 : 1.68))
+            w: Math.max((isMageRobe ? 0.50 : isExoVest ? 0.40 : 0.43) * scale, body.chestWidth * (isMageRobe ? 1.56 : isExoVest ? 1.26 : 1.34)),
+            h: body.torsoHeight * (isMageRobe ? 1.32 : 1.15),
+            d: Math.max((isMageRobe ? 0.52 : isExoVest ? 0.36 : 0.39) * scale, body.chestDepth * (isMageRobe ? 2.22 : isExoVest ? 1.50 : 1.68))
           }
         : {
             w: 0.44 * scale * expand,
@@ -1828,7 +1828,10 @@ export function attachFullGearLoadout(
         h: isExternalGlb ? 1.18 * scale : 0.96 * scale,
         d: isExternalGlb ? 0.28 * scale : 0.24 * scale
       };
-      scultaOffset = isExternalGlb ? [0, 0.25 * scale, -0.105 * scale] : [0, 0.08 * scale, zFlush];
+      const isBulkyArmorTorso = gear.torso === 'cuirass' || gear.torso === 'exo_vest';
+      scultaOffset = isExternalGlb
+        ? [0, 0.25 * scale, (isBulkyArmorTorso ? -0.228 : gear.torso !== 'none' ? -0.148 : -0.155) * scale]
+        : [0, 0.08 * scale, zFlush];
     }
 
     register(anchors.back, g);
@@ -1937,8 +1940,13 @@ export function attachFullGearLoadout(
     }
 
     register(anchors.hips, g);
-    const beltW = isExternalGlb ? Math.max(body.hipWidth * 1.12, body.chestWidth * 1.06) : 0.36 * scale;
-    const beltD = isExternalGlb ? Math.max(body.chestDepth * 1.14, 0.25 * scale) : 0.31 * scale;
+    const isKnightBelt = gear.belt === 'knight_belt';
+    const beltW = isExternalGlb
+      ? Math.max(body.hipWidth * (isKnightBelt ? 1.24 : 1.12), body.chestWidth * (isKnightBelt ? 1.14 : 1.06))
+      : 0.36 * scale;
+    const beltD = isExternalGlb
+      ? Math.max(body.chestDepth * (isKnightBelt ? 1.26 : 1.14), (isKnightBelt ? 0.285 : 0.25) * scale)
+      : 0.31 * scale;
     tryMountScultaGear(g, 'belt', gear.belt, {
       primary,
       accent,
@@ -2067,7 +2075,11 @@ export function attachFullGearLoadout(
       knuckleShield.position.set(sign * 0.034 * scale, -0.042 * scale, 0.004 * scale);
       knuckleShield.rotation.z = -sign * 0.12;
 
-      g.add(vambrace, cuffBand, wristStrap, strapBuckle, handShell, knuckleShield);
+      if (isExternalGlb) {
+        g.add(vambrace, cuffBand, wristStrap, strapBuckle);
+      } else {
+        g.add(vambrace, cuffBand, wristStrap, strapBuckle, handShell, knuckleShield);
+      }
 
       // Style-specific accents
       if (isCyber) {
@@ -2078,14 +2090,17 @@ export function attachFullGearLoadout(
           { emissive: accent, emissiveIntensity: 1.15, roughness: 0.12 }
         );
         energyStrip.position.set(sign * 0.048 * scale, 0.052 * scale, 0.004 * scale);
-        const knuckleGlow = gearMesh(
-          createBeveledPlate(0.01 * scale, 0.014 * scale, 0.046 * scale, 0.003 * scale, 0.002 * scale),
-          accent,
-          style,
-          { emissive: accent, emissiveIntensity: 1.1, roughness: 0.12 }
-        );
-        knuckleGlow.position.set(sign * 0.043 * scale, -0.05 * scale, 0.004 * scale);
-        g.add(energyStrip, knuckleGlow);
+        g.add(energyStrip);
+        if (!isExternalGlb) {
+          const knuckleGlow = gearMesh(
+            createBeveledPlate(0.01 * scale, 0.014 * scale, 0.046 * scale, 0.003 * scale, 0.002 * scale),
+            accent,
+            style,
+            { emissive: accent, emissiveIntensity: 1.1, roughness: 0.12 }
+          );
+          knuckleGlow.position.set(sign * 0.043 * scale, -0.05 * scale, 0.004 * scale);
+          g.add(knuckleGlow);
+        }
       } else if (isMage) {
         for (let w = 0; w < 3; w++) {
           const wrapBand = gearMesh(
@@ -2118,19 +2133,98 @@ export function attachFullGearLoadout(
         side,
         targetBounds: isExternalGlb
           ? {
-              w: 0.145 * scale,
-              h: 0.28 * scale,
-              d: 0.145 * scale
+              w: 0.120 * scale,
+              h: 0.196 * scale,
+              d: 0.116 * scale
             }
           : {
               w: 0.11 * scale,
               h: 0.19 * scale,
               d: 0.105 * scale
             },
-        offset: [0, 0.02 * scale, 0],
+        offset: isExternalGlb ? [0, -0.004 * scale, 0] : [0, 0.02 * scale, 0],
+        alignY: isExternalGlb ? 'bottom' : 'center',
         fitMode: isExternalGlb ? 'fill' : 'uniform',
         style
       });
+
+      // Sculpted Armored Gauntlet / Glove Fist Hand Shell mounted directly on anchors.handL / handR
+      // Takes over the bare hand mesh (masked underneath in externalGlb.ts) so curled armored fingers
+      // wrap seamlessly around sword/axe/hammer/staff/rifle hilts with zero pinched skin artifacts!
+      const handAnchor = side === 'l' ? anchors.handL : anchors.handR;
+      const hasEnclosedHandArmor =
+        isExternalGlb &&
+        handAnchor &&
+        (gear.gloves === 'steel_gauntlets' || gear.gloves === 'leather_gloves' || gear.gloves === 'cyber_gloves');
+      if (hasEnclosedHandArmor && handAnchor) {
+        const hg = new THREE.Group();
+        hg.name = `gear_glove_hand_${side}`;
+        const handSign = side === 'l' ? -1 : 1; // Right hand fingertips toward +X in meleeFistBasisQ; Left mirrored -X
+
+        // Instant sculpted procedural fallback fist (replaced asynchronously by Sculta v9 watertight gauntlet hand GLB)
+        const backPlate = gearMesh(
+          createBeveledPlate(0.088 * scale, 0.022 * scale, 0.092 * scale, 0.012 * scale, 0.005 * scale),
+          mainCol,
+          style,
+          mainMatOpts
+        );
+        backPlate.position.set(-handSign * 0.022 * scale, -0.026 * scale, 0);
+
+        const knuckleRidge = gearMesh(
+          createBeveledPlate(0.022 * scale, 0.016 * scale, 0.094 * scale, 0.006 * scale, 0.004 * scale),
+          isCyber ? accent : trimCol,
+          style,
+          isCyber
+            ? { emissive: accent, emissiveIntensity: 1.0, roughness: 0.15 }
+            : { metalness: isSteel ? 0.88 : 0.12, roughness: isSteel ? 0.22 : 0.72 }
+        );
+        knuckleRidge.position.set(handSign * 0.018 * scale, -0.026 * scale, 0);
+
+        // 4 curled armored finger lames wrapping around the weapon grip tunnel at (0,0,0) along Z
+        for (let fi = 0; fi < 4; fi++) {
+          const fz = (-0.033 + fi * 0.022) * scale;
+          const fingerArc = gearMesh(
+            new THREE.TorusGeometry(0.027 * scale, 0.0095 * scale, 8, 14, Math.PI * 1.45),
+            mainCol,
+            style,
+            mainMatOpts
+          );
+          fingerArc.position.set(0, 0, fz);
+          fingerArc.rotation.z = side === 'l' ? Math.PI * 0.35 : -Math.PI * 0.65;
+          hg.add(fingerArc);
+        }
+
+        // Opposed sculpted armored thumb wrapping across index/middle fingers
+        const thumbShell = gearMesh(
+          createBeveledPlate(0.048 * scale, 0.018 * scale, 0.022 * scale, 0.006 * scale, 0.004 * scale),
+          mainCol,
+          style,
+          mainMatOpts
+        );
+        thumbShell.position.set(-handSign * 0.012 * scale, 0.026 * scale, 0.024 * scale);
+        thumbShell.rotation.z = handSign * 0.35;
+
+        hg.add(backPlate, knuckleRidge, thumbShell);
+        register(handAnchor, hg);
+
+        tryMountScultaGear(hg, 'gloves', `${gear.gloves}_hand`, {
+          primary,
+          accent,
+          metal,
+          side,
+          targetBounds: {
+            w: 0.118 * scale,
+            h: 0.088 * scale,
+            d: 0.106 * scale
+          },
+          offset: [0, 0, 0],
+          alignX: 'origin',
+          alignY: 'origin',
+          alignZ: 'origin',
+          fitMode: 'uniform',
+          style
+        });
+      }
     }
   }
 
@@ -2178,8 +2272,8 @@ export function attachFullGearLoadout(
           ? { metalness: 0.04, roughness: 0.64, materialHint: 'leather_dark' }
           : { metalness: 0.03, roughness: 0.86, materialHint: 'cloth_dark' };
 
-      const hipRx = Math.max(0.195 * scale, body.hipWidth * 0.60);
-      const hipRz = Math.max(0.155 * scale, body.chestDepth * 0.68);
+      const hipRx = Math.max(0.214 * scale, body.hipWidth * 0.65);
+      const hipRz = Math.max(0.172 * scale, body.chestDepth * 0.74);
       const pelvisShell = gearMesh(
         createContouredLathe(
           [
@@ -2339,16 +2433,16 @@ export function attachFullGearLoadout(
           side,
           targetBounds: isExternalGlb
             ? {
-                w: 0.255 * scale,
-                h: thighH,
-                d: 0.275 * scale
+                w: 0.242 * scale,
+                h: thighH * 0.92,
+                d: 0.260 * scale
               }
             : {
                 w: 0.175 * scale,
                 h: thighH,
                 d: 0.185 * scale
               },
-          offset: isExternalGlb ? [0, 0.03 * scale, 0.004 * scale] : [0, 0.02 * scale, 0],
+          offset: isExternalGlb ? [0, -0.018 * scale, 0.002 * scale] : [0, 0.02 * scale, 0],
           alignY: 'top',
           fitMode: isExternalGlb ? 'fill' : 'uniform',
           style
@@ -2918,11 +3012,15 @@ export function attachFullGearLoadout(
       bowGroup.add(bowLimb, gripWrap, bowString, arrow);
       refs.bowString = bowString;
       refs.arrow = arrow;
+      if (isExternalGlb) {
+        // Counter-rotate left arm's downward hang so bow sits vertically/diagonally alongside the left side
+        bowGroup.rotation.set(0.14, 0.22, 1.15);
+      }
       register(anchors.handL ?? anchors.handR, bowGroup);
 
       scultaTargetGroup = bowGroup;
       scultaBounds = { w: 0.08 * scale, h: 1.2 * scale, d: 0.28 * scale };
-      scultaOffset = [0, 0, 0.08 * scale];
+      scultaOffset = isExternalGlb ? [0.02 * scale, 0, 0.04 * scale] : [0, 0, 0.08 * scale];
       preserveChildren = [bowString, arrow];
     } else if (gear.mainHand === 'rifle') {
       const body = gearMesh(
@@ -3057,22 +3155,28 @@ export function attachFullGearLoadout(
   // ==========================================================================
   // 10. OFF HAND (shield, buckler, torch, off_dagger, spellbook)
   // ==========================================================================
-  if (gear.offHand !== 'none' && anchors.handL) {
+  const isShieldOffHand = gear.offHand === 'shield' || gear.offHand === 'buckler';
+  const offHandAnchor =
+    isExternalGlb && isShieldOffHand ? (anchors.wristL ?? anchors.handL) : anchors.handL;
+
+  if (gear.offHand !== 'none' && offHandAnchor) {
     const g = new THREE.Group();
     g.name = 'gear_off_hand';
 
     let scultaBounds = { w: 0.45 * scale, h: 0.58 * scale, d: 0.14 * scale };
     let scultaOffset: [number, number, number] = [0.04 * scale, 0, 0.06 * scale];
+    let scultaRotation: [number, number, number] | undefined;
 
     if (gear.offHand === 'shield') {
       // Sculpted beveled medieval heater shield + metallic trim + domed boss
+      const shieldFallback = new THREE.Group();
       const board = gearMesh(
         createHeaterShieldGeometry(0.46 * scale, 0.62 * scale, 0.036 * scale),
         primary,
         style,
         { metalness: 0.45, roughness: 0.38 }
       );
-      board.position.set(0.04 * scale, -0.02 * scale, 0.06 * scale);
+      board.position.set(0, 0, 0);
 
       const boss = gearMesh(
         new THREE.SphereGeometry(0.088 * scale, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
@@ -3081,7 +3185,7 @@ export function attachFullGearLoadout(
         { metalness: 0.88, roughness: 0.18 }
       );
       boss.rotation.x = Math.PI / 2;
-      boss.position.set(0.04 * scale, 0.04 * scale, 0.074 * scale);
+      boss.position.set(0, 0.06 * scale, 0.014 * scale);
 
       const trimBar = gearMesh(
         createBeveledPlate(0.44 * scale, 0.045 * scale, 0.042 * scale, 0.01 * scale, 0.006 * scale),
@@ -3089,12 +3193,20 @@ export function attachFullGearLoadout(
         style,
         { metalness: 0.86, roughness: 0.22 }
       );
-      trimBar.position.set(0.04 * scale, 0.25 * scale, 0.062 * scale);
+      trimBar.position.set(0, 0.27 * scale, 0.002 * scale);
 
-      g.add(board, boss, trimBar);
+      shieldFallback.add(board, boss, trimBar);
+      if (isExternalGlb) {
+        shieldFallback.position.set(0.115 * scale, 0.06 * scale, 0.02 * scale);
+        shieldFallback.rotation.set(0, 1.32, 0);
+      } else {
+        shieldFallback.position.set(0.04 * scale, -0.02 * scale, 0.06 * scale);
+      }
+      g.add(shieldFallback);
       scultaBounds = { w: 0.48 * scale, h: 0.64 * scale, d: 0.15 * scale };
       scultaOffset = [0.04 * scale, -0.02 * scale, 0.06 * scale];
     } else if (gear.offHand === 'buckler') {
+      const bucklerFallback = new THREE.Group();
       const dish = gearMesh(
         createContouredLathe(
           [
@@ -3112,7 +3224,7 @@ export function attachFullGearLoadout(
         { metalness: 0.74, roughness: 0.26 }
       );
       dish.rotation.x = Math.PI / 2;
-      dish.position.set(0.04 * scale, 0, 0.065 * scale);
+      dish.position.set(0, 0, 0.005 * scale);
 
       const rim = gearMesh(
         new THREE.TorusGeometry(0.206 * scale, 0.014 * scale, 8, 22),
@@ -3120,7 +3232,7 @@ export function attachFullGearLoadout(
         style,
         { metalness: 0.88, roughness: 0.2 }
       );
-      rim.position.set(0.04 * scale, 0, 0.06 * scale);
+      rim.position.set(0, 0, 0);
 
       const boss = gearMesh(
         new THREE.SphereGeometry(0.064 * scale, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
@@ -3129,9 +3241,16 @@ export function attachFullGearLoadout(
         { metalness: 0.88, roughness: 0.2 }
       );
       boss.rotation.x = Math.PI / 2;
-      boss.position.set(0.04 * scale, 0, 0.088 * scale);
+      boss.position.set(0, 0, 0.028 * scale);
 
-      g.add(dish, rim, boss);
+      bucklerFallback.add(dish, rim, boss);
+      if (isExternalGlb) {
+        bucklerFallback.position.set(0.115 * scale, 0.06 * scale, 0.02 * scale);
+        bucklerFallback.rotation.set(0, 1.32, 0);
+      } else {
+        bucklerFallback.position.set(0.04 * scale, 0, 0.06 * scale);
+      }
+      g.add(bucklerFallback);
       scultaBounds = { w: 0.44 * scale, h: 0.44 * scale, d: 0.13 * scale };
       scultaOffset = [0.04 * scale, 0, 0.065 * scale];
     } else if (gear.offHand === 'torch') {
@@ -3241,12 +3360,11 @@ export function attachFullGearLoadout(
 
     let offAlignZ: 'center' | 'origin' = 'center';
     if (isExternalGlb) {
-      if (gear.offHand === 'shield') {
-        g.rotation.set(0, 0.52, 0);
-        scultaOffset = [0.165 * scale, 0.02 * scale, 0.115 * scale];
-      } else if (gear.offHand === 'buckler') {
-        g.rotation.set(0, 0.46, 0);
-        scultaOffset = [0.118 * scale, 0.01 * scale, 0.085 * scale];
+      if (gear.offHand === 'shield' || gear.offHand === 'buckler') {
+        // Outer-forearm mounting on anchors.wristL: convex face points outward-left / forward-left
+        // completely clear of the left thigh, cuisse, and hip across all clips!
+        scultaOffset = [0.115 * scale, 0.06 * scale, 0.02 * scale];
+        scultaRotation = [0, 1.32, 0];
       } else if (gear.offHand === 'off_dagger') {
         offAlignZ = 'origin';
         scultaOffset = [0, 0, 0];
@@ -3254,17 +3372,19 @@ export function attachFullGearLoadout(
       } else if (gear.offHand === 'torch') {
         g.rotation.set(0.22, 0, 0);
       } else if (gear.offHand === 'spellbook') {
-        g.rotation.set(0.18, 0.25, 0);
+        scultaOffset = [0.072 * scale, 0.012 * scale, 0.088 * scale];
+        g.rotation.set(0.28, 0.52, -0.22);
       }
     }
 
-    register(anchors.handL, g);
+    register(offHandAnchor, g);
     tryMountScultaGear(g, 'offHand', gear.offHand, {
       primary,
       accent,
       metal,
       targetBounds: scultaBounds,
       offset: scultaOffset,
+      rotation: scultaRotation,
       alignZ: offAlignZ,
       style
     });

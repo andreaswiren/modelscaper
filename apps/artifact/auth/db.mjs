@@ -991,6 +991,34 @@ export function createAuthDb({ dbPath, repoRoot } = {}) {
     });
   }
 
+  function getEncryptedStudioConfig(key) {
+    const row = sqlite.prepare('SELECT value_json FROM app_settings WHERE key = ?').get(`vault_cfg:${key}`);
+    if (!row?.value_json) return null;
+    try {
+      const parsed = JSON.parse(row.value_json);
+      if (parsed && typeof parsed.enc === 'string') {
+        const plain = decryptSecret(parsed.enc);
+        return JSON.parse(plain);
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function setEncryptedStudioConfig(key, valueObj, updatedBy = null) {
+    const enc = encryptSecret(JSON.stringify(valueObj));
+    const ts = nowIso();
+    sqlite
+      .prepare(
+        `INSERT INTO app_settings (key, value_json, updated_by, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+      )
+      .run(`vault_cfg:${key}`, JSON.stringify({ enc }), updatedBy, ts);
+    return valueObj;
+  }
+
   return {
     sqlite,
     dbPath: resolvedDbPath,
@@ -1029,6 +1057,8 @@ export function createAuthDb({ dbPath, repoRoot } = {}) {
     consumeRecoveryCode,
     getSettings,
     updateSettings,
+    getEncryptedStudioConfig,
+    setEncryptedStudioConfig,
     logAudit,
     listAuditLog
   };

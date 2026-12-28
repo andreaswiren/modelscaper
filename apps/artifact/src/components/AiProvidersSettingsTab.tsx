@@ -263,18 +263,29 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
         setActiveOAuthFlow(next);
         if (next.state !== 'awaiting_user') {
           void refreshCliStatus(true);
+          if (next.state === 'completed') {
+            const hasDisabledMatch = providers.some((p) => p.providerId === next.providerId && !p.enabled);
+            if (hasDisabledMatch) {
+              const nowIso = new Date().toISOString();
+              onChangeProviders(
+                providers.map((p) =>
+                  p.providerId === next.providerId ? { ...p, enabled: true, updatedAt: nowIso } : p
+                )
+              );
+            }
+          }
           setOauthFeedback((prev) => ({
             ...prev,
             [next.providerId]: {
               ok: next.state === 'completed',
-              message: next.message || (next.state === 'completed' ? 'OAuth login completed.' : `OAuth ${next.state}.`)
+              message: next.message || (next.state === 'completed' ? 'OAuth login completed — provider enabled.' : `OAuth ${next.state}.`)
             }
           }));
         }
       });
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [activeOAuthFlow]);
+  }, [activeOAuthFlow, providers, onChangeProviders]);
 
   const selectedProvider = useMemo(
     () => providers.find((p) => p.id === selectedKeyId) ?? providers[0],
@@ -417,9 +428,16 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
         setPasteTokenValue('');
         setPasteTokenLabel('');
         setShowTokenPasteDrawer(false);
+        const hasDisabledMatch = providers.some((p) => p.providerId === providerId && !p.enabled);
+        if (hasDisabledMatch) {
+          const nowIso = new Date().toISOString();
+          onChangeProviders(
+            providers.map((p) => (p.providerId === providerId ? { ...p, enabled: true, updatedAt: nowIso } : p))
+          );
+        }
         setOauthFeedback((prev) => ({
           ...prev,
-          [providerId]: { ok: true, message: 'Token encrypted (AES-256-GCM) and saved to server OAuth vault.' }
+          [providerId]: { ok: true, message: 'Token encrypted (AES-256-GCM) and saved to server OAuth vault — provider enabled.' }
         }));
         await refreshCliStatus(true);
       } else {

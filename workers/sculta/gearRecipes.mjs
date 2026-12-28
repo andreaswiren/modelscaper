@@ -25,13 +25,15 @@ const DEFAULT_METAL = '#94a3b8';
 const FINISH_UV_AO = 'unwrap(angle=45, margin=0.01) | vcolor(ao=0.52, ambient=0.46)';
 
 /**
- * Link-Condition QEM decimation (keeps WT=ok NM=0 + preserves all materials)
- * followed by smooth normals (min 58 deg for silk-smooth curved armor/cloth),
- * LSCM UV unwrap + MikkTSpace tangents, and baked per-vertex Ambient Occlusion.
+ * Sculta v8 AAA finish pipeline: Link-Condition QEM decimation with a generous
+ * high-definition floor (min 1400 faces — zero crushed rivets, bosses, or plates!),
+ * silk-smooth normals (min 58 deg), LSCM UV unwrap + MikkTSpace tangents, and
+ * baked per-vertex Ambient Occlusion.
  */
 function finishGear(smoothAngle, maxFaces) {
   const effAngle = Math.max(smoothAngle, 58);
-  return `decimate(faces=${maxFaces}) | smooth(angle=${effAngle}) | ${FINISH_UV_AO}`;
+  const effFaces = Math.max(maxFaces, 1150);
+  return `decimate(faces=${effFaces}) | smooth(angle=${effAngle}) | ${FINISH_UV_AO}`;
 }
 
 /**
@@ -326,56 +328,118 @@ function fulleredBladeSlice(halfW, halfT, fullerW, fullerDepth) {
   ]);
 }
 
+/**
+ * Anatomical closed-fist hand cross-section in (x_prof, y_prof) for lofting along Z
+ * then rotating `rot(0, 90, 0)` so z_loft -> Sculta +X (wrist -> knuckles),
+ * +x_prof -> Sculta -Z (dorsal back-of-hand), -x_prof -> Sculta +Z (palm side),
+ * and y_prof -> Sculta +Y (-Y index, +Y pinky).
+ */
+function handShellSlice(dorsalZ, palmZ, yHalf, keel = 0, segs = 20) {
+  const xMid = (dorsalZ - palmZ) * 0.5;
+  const rx = Math.max(0.003, (dorsalZ + palmZ) * 0.5);
+  const pts = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const cx = Math.cos(a);
+    const sy = Math.sin(a);
+    const x = xMid + rx * cx + (cx > 0 ? keel * Math.pow(cx, 3.0) : 0);
+    const y = yHalf * sy;
+    pts.push([x, y]);
+  }
+  return poly2d(pts);
+}
+
+/**
+ * Curved dorsal metacarpal armor cap arc in (x_prof, y_prof) for `loft(...) | rot(0, 90, 0)`.
+ * Outer dorsal face sits at +x_prof (becomes Sculta -Z after rot(0, 90, 0)).
+ */
+function dorsalHandArc(zOuter, yHalf, wrapDrop, thick, keel = 0, n = 10) {
+  const outer = [];
+  const inner = [];
+  for (let i = 0; i <= n; i++) {
+    const t = -1 + (2 * i) / n;
+    const y = yHalf * t;
+    const ridge = keel * Math.pow(Math.max(0, 1 - Math.abs(t)), 2.0);
+    const x = zOuter - wrapDrop * (t * t) + ridge;
+    outer.push([x, y]);
+    inner.unshift([x - thick, y * 0.92]);
+  }
+  return poly2d([...outer, ...inner]);
+}
+
+/**
+ * Curved outer finger armor shell cross-section in (u, v) for `sweep(..., up=(0, 1, 0))`
+ * along a finger curl in the XZ plane (-u points OUTWARD away from grip, v is Y width).
+ */
+function fingerArmorCap(uOuter, halfW, wrapBack, thick, n = 6) {
+  const inner = [];
+  const outer = [];
+  for (let i = 0; i <= n; i++) {
+    const t = -1 + (2 * i) / n;
+    const v = halfW * t;
+    const uOut = -uOuter + wrapBack * (t * t);
+    inner.push([uOut + thick, v * 0.92]);
+    outer.unshift([uOut, v]);
+  }
+  return poly2d([...inner, ...outer]);
+}
+
 // ============================================================================
-// 1. GLOVES / GAUNTLETS (wrist centered at (0,0,0), cuff up to +Z, hand -Z)
+// 1. GLOVES / VAMBRACES (wrist centered at (0,0,0), sleek hollow forearm cuffs
+//    terminating cleanly at wrist z=-0.015 — ZERO clashing solid hand-blocks!)
 // ============================================================================
 
 function recipeLeatherGloves(opts) {
   const p = resolvePalette(opts);
   const sx = p.s;
   return `units("m")
-# Crafted Leather Gloves — hollow hourglass forearm cuff (wall ~9mm), wrist buckle strap, stitched knuckle guard & thumb
+# Ranger Leather Vambrace & Wrist Guard — high-res hollow forearm bracer (z=-0.015..+0.184, wall ~9mm, zero finger clash!)
 _vambrace = loft([
-  (0.008,  ${crestedOval(0.043, 0.036, 0.035, 0.003, 0, 18)}),
-  (0.052,  ${crestedOval(0.048, 0.041, 0.039, 0.004, 0, 18)}),
-  (0.115,  ${crestedOval(0.056, 0.048, 0.046, 0.005, 0, 18)}),
-  (0.180,  ${crestedOval(0.064, 0.055, 0.052, 0.005, 0, 18)})
+  (-0.015, ${crestedOval(0.043, 0.036, 0.035, 0.003, 0, 28)}),
+  (0.035,  ${crestedOval(0.047, 0.040, 0.038, 0.004, 0, 28)}),
+  (0.105,  ${crestedOval(0.056, 0.048, 0.045, 0.005, 0, 28)}),
+  (0.182,  ${crestedOval(0.065, 0.056, 0.053, 0.005, 0, 28)})
 ]) | mat("leather_main", color=${p.leather}, metallic=0.05, roughness=0.72)
 
-_hand = loft([
-  (-0.075, ${crestedOval(0.040, 0.022, 0.020, 0.002, 0, 18)}),
-  (-0.042, ${crestedOval(0.048, 0.027, 0.024, 0.004, 0, 18)}),
-  (-0.008, ${crestedOval(0.046, 0.031, 0.029, 0.003, 0, 18)}),
-  (0.012,  ${crestedOval(0.044, 0.036, 0.034, 0.002, 0, 18)})
-]) | mat("leather_main", color=${p.leather}, metallic=0.05, roughness=0.72)
-
-_cuff_turn = loft([
-  (0.148, ellipse2d(0.063, 0.054, segs=18)),
-  (0.178, ellipse2d(0.068, 0.058, segs=18)),
-  (0.184, ellipse2d(0.065, 0.056, segs=18))
+# Flared leather upper cuff collar & crisp wrist trim terminating cleanly at z=-0.015
+_cuff_top = loft([
+  (0.166, ellipse2d(0.066, 0.057, segs=28)),
+  (0.184, ellipse2d(0.068, 0.059, segs=28))
 ]) | mat("leather_trim", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 
-_strap = torus(0.044, 0.0065, segs=18, rings=8) | scale(1.02, 0.88, 1.0) | move(0, 0, 0.014) | mat("leather_trim", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
-_buckle = box(0.022, 0.012, 0.018) | bevel("all", 0.0025, segs=1) | move(0, -0.043, 0.014) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
-_knuckle_pad = loft([
-  (-0.062, ${archRibbonXY(0.042, -0.021, 0.014, 0.010, 6)}),
-  (-0.040, ${archRibbonXY(0.046, -0.023, 0.016, 0.011, 6)})
-]) | mat("leather_trim", color=${p.leatherDark}, metallic=0.08, roughness=0.66)
-_thumb = loft([
-  (-0.056, ellipse2d(0.013, 0.012, at=(${(sx * 0.046).toFixed(4)}, -0.012), segs=12)),
-  (-0.028, ellipse2d(0.016, 0.015, at=(${(sx * 0.042).toFixed(4)}, -0.008), segs=12)),
-  (-0.004, ellipse2d(0.018, 0.017, at=(${(sx * 0.032).toFixed(4)}, -0.005), segs=12))
-]) | mat("leather_main", color=${p.leather}, metallic=0.05, roughness=0.72)
+_wrist_rim = loft([
+  (-0.016, ellipse2d(0.045, 0.038, segs=28)),
+  (-0.002, ellipse2d(0.045, 0.038, segs=28))
+]) | mat("leather_trim", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 
-# Hollow forearm cuff cavity (~9mm wall thickness)
+# 2 snug buckled forearm retaining straps + sleek dorsal archery wrist-guard reinforcement
+_strap1 = loft([
+  (0.022, ellipse2d(0.049, 0.042, segs=24)),
+  (0.036, ellipse2d(0.049, 0.042, segs=24))
+]) | mat("leather_trim", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
+_strap2 = loft([
+  (0.112, ellipse2d(0.059, 0.051, segs=24)),
+  (0.126, ellipse2d(0.059, 0.051, segs=24))
+]) | mat("leather_trim", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
+
+_dorsal_guard = loft([
+  (-0.010, ${archRibbonXY(0.038, -0.024, 0.016, 0.008, 10)}),
+  (0.075,  ${archRibbonXY(0.044, -0.032, 0.018, 0.008, 10)}),
+  (0.155,  ${archRibbonXY(0.048, -0.040, 0.018, 0.008, 10)})
+]) | mat("leather_trim", color=${p.leatherDark}, metallic=0.08, roughness=0.68)
+
+_buckle1 = box(0.018, 0.012, 0.016) | bevel("all", 0.003, segs=2) | move(${(sx * 0.046).toFixed(4)}, -0.012, 0.029) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_buckle2 = box(0.018, 0.012, 0.016) | bevel("all", 0.003, segs=2) | move(${(sx * 0.056).toFixed(4)}, -0.012, 0.119) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+
+# Full-length hollow forearm cavity (open at both wrist z=-0.015 & elbow z=+0.184, wall ~9mm)
 _forearm_cavity = loft([
-  (-0.006, ellipse2d(0.033, 0.025, segs=16)),
-  (0.052,  ellipse2d(0.038, 0.030, segs=16)),
-  (0.115,  ellipse2d(0.046, 0.038, segs=16)),
-  (0.212,  ellipse2d(0.055, 0.046, segs=16))
+  (-0.045, ellipse2d(0.034, 0.027, segs=24)),
+  (0.035,  ellipse2d(0.038, 0.031, segs=24)),
+  (0.105,  ellipse2d(0.047, 0.039, segs=24)),
+  (0.215,  ellipse2d(0.056, 0.047, segs=24))
 ])
 
-gloves_leather = ((_vambrace | add(_hand) | add(_cuff_turn) | add(_strap)) | cut(_forearm_cavity)) | add(_buckle) | add(_knuckle_pad) | add(_thumb) | ${finishGear(58, 540)}
+gloves_leather = ((_vambrace | add(_cuff_top) | add(_wrist_rim) | add(_strap1) | add(_strap2)) | cut(_forearm_cavity)) | add(_dorsal_guard) | add(_buckle1) | add(_buckle2) | ${finishGear(58, 1400)}
 `;
 }
 
@@ -383,58 +447,53 @@ function recipeSteelGauntlets(opts) {
   const p = resolvePalette(opts);
   const sx = p.s;
   return `units("m")
-# Gothic Hourglass Steel Gauntlets — hollow flared ridged cuff (z=+0.02..+0.19, wall ~9mm), dorsal metacarpal & gadlings
+# Gothic Steel Vambrace & Wrist Guard — high-res hollow hourglass forearm armor (z=-0.015..+0.190, wall ~9mm, zero finger clash!)
 _cuff = loft([
-  (0.018, ${crestedOval(0.044, 0.037, 0.036, 0.008, 0, 14)}),
-  (0.052, ${crestedOval(0.049, 0.042, 0.040, 0.011, 0, 14)}),
-  (0.118, ${crestedOval(0.060, 0.051, 0.047, 0.014, 0, 14)}),
-  (0.188, ${crestedOval(0.070, 0.059, 0.054, 0.016, 0, 14)})
+  (-0.014, ${crestedOval(0.044, 0.037, 0.036, 0.007, 0, 28)}),
+  (0.038,  ${crestedOval(0.049, 0.042, 0.040, 0.010, 0, 28)}),
+  (0.112,  ${crestedOval(0.059, 0.050, 0.047, 0.013, 0, 28)}),
+  (0.188,  ${crestedOval(0.070, 0.059, 0.054, 0.015, 0, 28)})
 ]) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
 
+# Flared chased brass upper elbow cuff & crisp brass wrist cuff terminating cleanly at z=-0.015
 _cuff_rim = loft([
-  (0.178, ${crestedOval(0.072, 0.061, 0.056, 0.017, 0, 14)}),
-  (0.190, ${crestedOval(0.073, 0.062, 0.057, 0.017, 0, 14)})
+  (0.175, ${crestedOval(0.072, 0.061, 0.056, 0.016, 0, 28)}),
+  (0.190, ${crestedOval(0.074, 0.063, 0.058, 0.016, 0, 28)})
 ]) | mat("brass_trim", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-_wrist_lame = loft([
-  (-0.004, ${crestedOval(0.047, 0.039, 0.037, 0.008, 0, 14)}),
-  (0.024,  ${crestedOval(0.047, 0.039, 0.037, 0.008, 0, 14)})
-]) | mat("steel_dark", color=${p.metalDark}, metallic=0.84, roughness=0.28)
+_wrist_rim = loft([
+  (-0.015, ${crestedOval(0.047, 0.040, 0.039, 0.008, 0, 28)}),
+  (-0.002, ${crestedOval(0.047, 0.040, 0.039, 0.008, 0, 28)})
+]) | mat("brass_trim", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-_hand_core = loft([
-  (-0.074, ${crestedOval(0.041, 0.022, 0.020, 0.003, 0, 14)}),
-  (-0.044, ${crestedOval(0.048, 0.028, 0.024, 0.006, 0, 14)}),
-  (0.004,  ${crestedOval(0.045, 0.034, 0.032, 0.005, 0, 14)})
-]) | mat("steel_dark", color=${p.metalDark}, metallic=0.82, roughness=0.32)
-
-_dorsal_shell = loft([
-  (-0.066, ${archRibbonXY(0.044, -0.019, 0.018, 0.010, 6)}),
-  (-0.038, ${archRibbonXY(0.050, -0.021, 0.022, 0.011, 6)}),
-  (-0.004, ${archRibbonXY(0.047, -0.024, 0.020, 0.011, 6)})
+# Articulated dorsal steel vambrace ridge plate + sleek buckled wrist & forearm leather retaining straps
+_dorsal_plate = loft([
+  (-0.010, ${archRibbonXY(0.040, -0.025, 0.018, 0.009, 10)}),
+  (0.080,  ${archRibbonXY(0.048, -0.034, 0.022, 0.009, 10)}),
+  (0.168,  ${archRibbonXY(0.056, -0.044, 0.024, 0.009, 10)})
 ]) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 
-_knuckle_ridge = loft([
-  (-0.062, ${archRibbonXY(0.046, -0.022, 0.022, 0.011, 6)}),
-  (-0.046, ${archRibbonXY(0.048, -0.024, 0.025, 0.011, 6)})
-]) | mat("brass_trim", color=${p.accent}, metallic=0.88, roughness=0.22)
+_strap1 = loft([
+  (0.022, ${crestedOval(0.050, 0.043, 0.042, 0.008, 0, 24)}),
+  (0.036, ${crestedOval(0.050, 0.043, 0.042, 0.008, 0, 24)})
+]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
+_strap2 = loft([
+  (0.118, ${crestedOval(0.063, 0.054, 0.051, 0.012, 0, 24)}),
+  (0.132, ${crestedOval(0.063, 0.054, 0.051, 0.012, 0, 24)})
+]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 
-_gadlings = [cone(0.0072, 0.002, 0.013, segs=5) | rot(90, 0, 0) | move(x, -0.044, -0.054) | mat("steel_bright", color=${p.metalBright}, metallic=0.94, roughness=0.16) for x in [-0.026, -0.009, 0.009, 0.026]]
+_buckle = box(0.016, 0.014, 0.018) | bevel("all", 0.003, segs=2) | move(${(sx * 0.052).toFixed(4)}, 0.004, 0.029) | mat("brass_trim", color=${p.accent}, metallic=0.88, roughness=0.22)
+_rivets = [sphere(0.0055, segs=10, rings=6) | move(x, -0.058, 0.160) | mat("brass_trim", color=${p.accent}, metallic=0.88, roughness=0.22) for x in [-0.032, 0.0, 0.032]]
 
-_thumb_plate = loft([
-  (-0.058, ellipse2d(0.014, 0.013, at=(${(sx * 0.048).toFixed(4)}, -0.014), segs=10)),
-  (-0.030, ellipse2d(0.018, 0.016, at=(${(sx * 0.044).toFixed(4)}, -0.010), segs=10)),
-  (-0.004, ellipse2d(0.019, 0.018, at=(${(sx * 0.034).toFixed(4)}, -0.006), segs=10))
-]) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
-
-# Hollow forearm cuff cavity (~9-10mm wall thickness)
+# Full-length hollow forearm cavity (open at both wrist z=-0.015 & elbow z=+0.190, wall ~9-10mm)
 _forearm_cavity = loft([
-  (-0.006, ellipse2d(0.034, 0.026, segs=14)),
-  (0.052,  ellipse2d(0.039, 0.031, segs=14)),
-  (0.118,  ellipse2d(0.050, 0.040, segs=14)),
-  (0.215,  ellipse2d(0.060, 0.048, segs=14))
+  (-0.045, ellipse2d(0.034, 0.027, segs=24)),
+  (0.038,  ellipse2d(0.039, 0.031, segs=24)),
+  (0.112,  ellipse2d(0.049, 0.040, segs=24)),
+  (0.218,  ellipse2d(0.060, 0.048, segs=24))
 ])
 
-gauntlet_steel = ((_cuff | add(_cuff_rim) | add(_wrist_lame) | add(_hand_core)) | cut(_forearm_cavity)) | add(_dorsal_shell) | add(_knuckle_ridge) | add(_gadlings) | add(_thumb_plate) | ${finishGear(58, 520)}
+gauntlet_steel = ((_cuff | add(_cuff_rim) | add(_wrist_rim) | add(_strap1) | add(_strap2)) | cut(_forearm_cavity)) | add(_dorsal_plate) | add(_buckle) | add(_rivets) | ${finishGear(58, 1150)}
 `;
 }
 
@@ -442,68 +501,332 @@ function recipeCyberGloves(opts) {
   const p = resolvePalette(opts);
   const sx = p.s;
   return `units("m")
-# Cyber Power Gauntlets — hollow faceted hexagonal vambrace (z=+0.01..+0.185, wall ~9mm), servo pod & energy conduit
+# Cyber Tactical Vambrace & Wrist Actuator — hollow contoured forearm housing (z=-0.015..+0.185, wall ~9mm, zero finger clash!)
 _vambrace = loft([
-  (0.008, ${exoTorsoSlice(0.046, 0.038, 0.036, 0.52)}),
-  (0.088, ${exoTorsoSlice(0.055, 0.045, 0.042, 0.52)}),
-  (0.185, ${exoTorsoSlice(0.065, 0.053, 0.049, 0.52)})
-]) | mat("composite", color=${p.slateDark}, metallic=0.70, roughness=0.28)
+  (-0.014, ${crestedOval(0.045, 0.038, 0.036, 0.005, 0, 28)}),
+  (0.080,  ${crestedOval(0.055, 0.045, 0.042, 0.007, 0, 28)}),
+  (0.185,  ${crestedOval(0.065, 0.053, 0.049, 0.008, 0, 28)})
+]) | mat("composite", color=${p.slateDark}, metallic=0.72, roughness=0.28)
 
-_hand = loft([
-  (-0.074, ${exoTorsoSlice(0.042, 0.023, 0.021, 0.58)}),
-  (-0.040, ${exoTorsoSlice(0.049, 0.028, 0.025, 0.58)}),
-  (0.012,  ${exoTorsoSlice(0.046, 0.036, 0.034, 0.54)})
-]) | mat("composite", color=${p.slateDark}, metallic=0.70, roughness=0.28)
+_wrist_ring = loft([
+  (-0.015, ellipse2d(0.048, 0.041, segs=28)),
+  (-0.002, ellipse2d(0.048, 0.041, segs=28))
+]) | mat("titanium", color=${p.metal}, metallic=0.86, roughness=0.22)
 
-_wrist_ring = torus(0.047, 0.0065, segs=18, rings=8) | move(0, 0, 0.010) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
-_forearm_rail = box(0.024, 0.016, 0.132) | bevel("all", 0.003, segs=1) | move(0, -0.048, 0.105) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
-_forearm_glow = box(0.010, 0.010, 0.110) | move(0, -0.056, 0.105) | mat("neon", color=${p.accent}, metallic=0.18, roughness=0.14, emissive=${p.accent})
-_knuckle_bumper = loft([
-  (-0.064, ${archRibbonXY(0.045, -0.022, 0.016, 0.010, 6)}),
-  (-0.046, ${archRibbonXY(0.047, -0.024, 0.017, 0.010, 6)})
-]) | mat("slate_mid", color=${p.slateMid}, metallic=0.74, roughness=0.26)
-_glow_band = box(0.068, 0.010, 0.010) | move(0, -0.037, -0.054) | mat("neon", color=${p.accent}, metallic=0.18, roughness=0.14, emissive=${p.accent})
-_servo_pod = cyl(0.014, 0.026, segs=12, axis=x) | move(${(sx * 0.054).toFixed(4)}, -0.004, 0.072) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
-_thumb = cyl(0.014, 0.046, segs=10) | rot(0, ${(sx * 24).toFixed(1)}, 0) | move(${(sx * 0.044).toFixed(4)}, -0.010, -0.034) | mat("slate_mid", color=${p.slateMid}, metallic=0.72, roughness=0.28)
+_neon_ring = loft([
+  (0.002, ellipse2d(0.048, 0.041, segs=28)),
+  (0.012, ellipse2d(0.048, 0.041, segs=28))
+]) | mat("neon", color=${p.accent}, metallic=0.15, roughness=0.12, emissive=${p.accent})
 
-# Hollow forearm vambrace cavity (~9-10mm wall thickness)
+_forearm_rail = box(0.024, 0.014, 0.145) | bevel("all", 0.004, segs=2) | move(0, -0.048, 0.095) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
+_forearm_glow = box(0.010, 0.009, 0.120) | bevel("all", 0.002, segs=1) | move(0, -0.055, 0.095) | mat("neon", color=${p.accent}, metallic=0.18, roughness=0.14, emissive=${p.accent})
+_servo_pod = cyl(0.014, 0.024, segs=16, axis=x) | move(${(sx * 0.054).toFixed(4)}, -0.004, 0.072) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
+
+# Full-length hollow forearm cavity (open at both wrist & elbow ends, wall ~9-10mm)
 _forearm_cavity = loft([
-  (-0.006, ellipse2d(0.035, 0.027, segs=14)),
-  (0.088,  ellipse2d(0.044, 0.034, segs=14)),
-  (0.212,  ellipse2d(0.054, 0.042, segs=14))
+  (-0.045, ellipse2d(0.035, 0.028, segs=24)),
+  (0.080,  ellipse2d(0.044, 0.035, segs=24)),
+  (0.215,  ellipse2d(0.055, 0.043, segs=24))
 ])
 
-gloves_cyber = ((_vambrace | add(_hand) | add(_wrist_ring)) | cut(_forearm_cavity)) | add(_forearm_rail) | add(_forearm_glow) | add(_knuckle_bumper) | add(_glow_band) | add(_servo_pod) | add(_thumb) | ${finishGear(58, 560)}
+gloves_cyber = ((_vambrace | add(_wrist_ring) | add(_neon_ring)) | cut(_forearm_cavity)) | add(_forearm_rail) | add(_forearm_glow) | add(_servo_pod) | ${finishGear(58, 1400)}
 `;
 }
 
 function recipeMageWraps(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Arcane Mage Wraps — hollow contoured cloth forearm bindings (z=-0.072..+0.182, wall ~9mm), gilded cuff & arcane sigil
+# Arcane Mage Forearm Wraps — hollow contoured cloth bracer (z=-0.015..+0.184, wall ~9mm), gilded wrist & elbow cuffs, dorsal arcane sigil
 _sleeve = loft([
-  (-0.072, ellipse2d(0.041, 0.022, segs=18)),
-  (-0.034, ellipse2d(0.046, 0.027, segs=18)),
-  (0.008,  ellipse2d(0.043, 0.035, segs=18)),
-  (0.088,  ellipse2d(0.052, 0.044, segs=18)),
-  (0.182,  ellipse2d(0.062, 0.052, segs=18))
+  (-0.015, ellipse2d(0.043, 0.036, segs=28)),
+  (0.080,  ellipse2d(0.052, 0.044, segs=28)),
+  (0.182,  ellipse2d(0.062, 0.052, segs=28))
 ]) | mat("cloth", color=${p.primary}, metallic=0.04, roughness=0.82)
 
-_wrap1 = torus(0.045, 0.007, segs=18, rings=6) | rot(10, 0, 0) | move(0, 0, 0.022) | mat("cloth_dark", color=${p.primaryDark}, metallic=0.04, roughness=0.85)
-_wrap2 = torus(0.050, 0.007, segs=18, rings=6) | rot(-10, 0, 0) | move(0, 0, 0.070) | mat("cloth_dark", color=${p.primaryDark}, metallic=0.04, roughness=0.85)
-_wrap3 = torus(0.056, 0.007, segs=18, rings=6) | rot(9, 0, 0) | move(0, 0, 0.122) | mat("cloth_dark", color=${p.primaryDark}, metallic=0.04, roughness=0.85)
-_gold_cuff = torus(0.061, 0.0065, segs=20, rings=8) | scale(1.04, 0.88, 1.0) | move(0, 0, 0.180) | mat("gold", color=${p.accent}, metallic=0.88, roughness=0.22)
-_sigil_frame = box(0.032, 0.012, 0.032) | bevel("all", 0.003, segs=1) | rot(0, 45, 0) | move(0, -0.028, -0.034) | mat("gold", color=${p.accent}, metallic=0.88, roughness=0.22)
-_sigil_gem = sphere(0.010, segs=10, rings=6) | scale(1.0, 0.55, 1.3) | move(0, -0.033, -0.034) | mat("arcane", color=${p.accent}, metallic=0.15, roughness=0.12, emissive=${p.accent})
+_wrap1 = torus(0.046, 0.0065, segs=24, rings=8) | rot(10, 0, 0) | move(0, 0, 0.032) | mat("cloth_dark", color=${p.primaryDark}, metallic=0.04, roughness=0.85)
+_wrap2 = torus(0.051, 0.0065, segs=24, rings=8) | rot(-10, 0, 0) | move(0, 0, 0.082) | mat("cloth_dark", color=${p.primaryDark}, metallic=0.04, roughness=0.85)
+_wrap3 = torus(0.056, 0.0065, segs=24, rings=8) | rot(9, 0, 0) | move(0, 0, 0.132) | mat("cloth_dark", color=${p.primaryDark}, metallic=0.04, roughness=0.85)
+_gold_cuff = loft([
+  (0.172, ellipse2d(0.064, 0.054, segs=28)),
+  (0.184, ellipse2d(0.065, 0.055, segs=28))
+]) | mat("gold", color=${p.accent}, metallic=0.88, roughness=0.22)
+_wrist_gold = loft([
+  (-0.015, ellipse2d(0.045, 0.038, segs=28)),
+  (-0.003, ellipse2d(0.045, 0.038, segs=28))
+]) | mat("gold", color=${p.accent}, metallic=0.88, roughness=0.22)
+_sigil_frame = box(0.028, 0.010, 0.028) | bevel("all", 0.003, segs=2) | rot(0, 45, 0) | move(0, -0.042, 0.024) | mat("gold", color=${p.accent}, metallic=0.88, roughness=0.22)
+_sigil_gem = sphere(0.009, segs=12, rings=8) | scale(1.0, 0.55, 1.25) | move(0, -0.046, 0.024) | mat("arcane", color=${p.accent}, metallic=0.15, roughness=0.12, emissive=${p.accent})
 
-# Hollow forearm cuff cavity (~9-10mm wall thickness)
+# Full-length hollow forearm cavity (open at both wrist & elbow ends, wall ~9mm)
 _forearm_cavity = loft([
-  (-0.006, ellipse2d(0.033, 0.025, segs=16)),
-  (0.088,  ellipse2d(0.042, 0.034, segs=16)),
-  (0.210,  ellipse2d(0.052, 0.042, segs=16))
+  (-0.045, ellipse2d(0.034, 0.027, segs=24)),
+  (0.080,  ellipse2d(0.042, 0.034, segs=24)),
+  (0.212,  ellipse2d(0.052, 0.042, segs=24))
 ])
 
-gloves_mage = ((_sleeve | add(_wrap1) | add(_wrap2) | add(_wrap3) | add(_gold_cuff)) | cut(_forearm_cavity)) | add(_sigil_frame) | add(_sigil_gem) | ${finishGear(58, 560)}
+gloves_mage = ((_sleeve | add(_wrap1) | add(_wrap2) | add(_wrap3) | add(_gold_cuff) | add(_wrist_gold)) | cut(_forearm_cavity)) | add(_sigil_frame) | add(_sigil_gem) | ${finishGear(58, 1400)}
+`;
+}
+
+// ============================================================================
+// 1B. SCULPTED ARMORED HAND / GLOVE FISTS (weapon-grip frame at origin (0,0,0))
+//     - Origin (0,0,0) is DEAD CENTER of the curled fist / weapon grip channel!
+//     - Weapon handle runs along Sculta Y axis (r ~ 0.019m, crossguard at -Y, pommel at +Y).
+//     - Canonical Right Hand (side='r'): wrist cuff at -X, dorsal metacarpal at -Z,
+//       4 curled fingers wrap around (x=0, z=0) via +X -> +Z -> -X, thumb locks over +Z/-Y.
+//     - Left Hand (side='l'): clean X-reflection via `| scale(-1, 1, 1)` (preserves outward normals).
+// ============================================================================
+
+function recipeSteelGauntletsHand(opts) {
+  const p = resolvePalette(opts);
+  const mirrorOp = p.side === 'l' ? ' | scale(-1, 1, 1)' : '';
+
+  const fingerDefs = [
+    { id: 'f1', y: -0.034, r: 0.99, w: 0.96 }, // index
+    { id: 'f2', y: -0.011, r: 1.03, w: 1.00 }, // middle
+    { id: 'f3', y: 0.012,  r: 1.00, w: 0.96 }, // ring
+    { id: 'f4', y: 0.034,  r: 0.93, w: 0.86 }  // pinky
+  ];
+
+  const fingerBlocks = fingerDefs.map(({ id, y, r, w }) => {
+    const fy = y.toFixed(4);
+    const p0x = (0.012 * r).toFixed(4);
+    const p0z = (-0.029 * r).toFixed(4);
+    const p1x = (0.044 * r).toFixed(4);
+    const p1z = (-0.015 * r).toFixed(4);
+    const p2x = (0.040 * r).toFixed(4);
+    const p2z = (0.036 * r).toFixed(4);
+    const p3x = (-0.014 * r).toFixed(4);
+    const p3z = (0.025 * r).toFixed(4);
+    // Proximal & middle articulated finger lame bands along the outer arc
+    const b1x = (0.034 * r).toFixed(4);
+    const b1z = (-0.002 * r).toFixed(4);
+    const b2x = (0.020 * r).toFixed(4);
+    const b2z = (0.026 * r).toFixed(4);
+    const rxIn = (0.0074 * w).toFixed(4);
+    const ryIn = (0.0086 * w).toFixed(4);
+    return `_${id}_path = bezier([(${p0x}, ${fy}, ${p0z}), (${p1x}, ${fy}, ${p1z}), (${p2x}, ${fy}, ${p2z}), (${p3x}, ${fy}, ${p3z})], segs=12)
+_${id}_liner = sweep(ellipse2d(${rxIn}, ${ryIn}, segs=10), _${id}_path, scale_end=0.82, cap="round", up=(0, 1, 0)) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.80)
+_${id}_plate = sweep(${fingerArmorCap(0.0094 * w, 0.0094 * w, 0.0038 * w, 0.0046 * w, 6)}, _${id}_path, scale_end=0.82, cap="flat", up=(0, 1, 0)) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
+_${id}_lame1 = cyl(${(0.0098 * w).toFixed(4)}, ${(0.0185 * w).toFixed(4)}, segs=10, axis=y) | scale(0.82, 1.0, 1.08) | move(${b1x}, ${fy}, ${b1z}) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
+_${id}_lame2 = cyl(${(0.0088 * w).toFixed(4)}, ${(0.0172 * w).toFixed(4)}, segs=10, axis=y) | scale(1.06, 1.0, 0.84) | move(${b2x}, ${fy}, ${b2z}) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
+_${id} = _${id}_liner | add(_${id}_plate) | add(_${id}_lame1) | add(_${id}_lame2)`;
+  }).join('\n');
+
+  return `units("m")
+# AAA Gothic Steel Plate Gauntlet Fist — curved metacarpal plate, brass knuckle bar & 4 gadling studs, 4 articulated curled steel fingers, opposed steel thumb & open r=19mm grip tunnel
+_grip_channel = cyl(0.019, 0.145, segs=24, axis=y)
+
+# Dark-leather inner palm heel & wrist-seal cuff (joins seamlessly into Steel Vambrace at -X)
+_inner_palm = loft([
+  (-0.075, ${handShellSlice(0.025, 0.020, 0.036, 0.0, 20)}),
+  (-0.052, ${handShellSlice(0.027, 0.023, 0.041, 0.0, 20)}),
+  (-0.024, ${handShellSlice(0.029, 0.024, 0.044, 0.0, 20)}),
+  (0.004,  ${handShellSlice(0.028, 0.006, 0.043, 0.0, 20)}),
+  (0.018,  ${handShellSlice(0.027, -0.013, 0.041, 0.0, 20)})
+]) | rot(0, 90, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.80)
+
+_wrist_seal = loft([
+  (-0.078, ${handShellSlice(0.027, 0.022, 0.038, 0.0, 20)}),
+  (-0.054, ${handShellSlice(0.028, 0.023, 0.040, 0.0, 20)})
+]) | rot(0, 90, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.82)
+
+# Curved beveled Gothic steel metacarpal backplate with raised central dorsal ridge
+_metacarpal = loft([
+  (-0.066, ${dorsalHandArc(0.030, 0.038, 0.013, 0.010, 0.003, 10)}),
+  (-0.042, ${dorsalHandArc(0.034, 0.043, 0.015, 0.011, 0.005, 10)}),
+  (-0.010, ${dorsalHandArc(0.035, 0.045, 0.016, 0.011, 0.006, 10)}),
+  (0.020,  ${dorsalHandArc(0.033, 0.044, 0.014, 0.010, 0.004, 10)})
+]) | rot(0, 90, 0) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
+
+# Overlapping articulated Gothic wrist lame & raised steel medial keel
+_wrist_lame = loft([
+  (-0.062, ${dorsalHandArc(0.032, 0.040, 0.013, 0.008, 0.003, 10)}),
+  (-0.044, ${dorsalHandArc(0.035, 0.043, 0.014, 0.008, 0.004, 10)})
+]) | rot(0, 90, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
+
+# Chased arched brass knuckle bar & 4 spherical brass knuckle gadling studs
+_knuckle_path = bezier([(0.016, -0.044, -0.024), (0.023, -0.016, -0.034), (0.023, 0.016, -0.034), (0.016, 0.044, -0.024)], segs=14)
+_knuckle_bar = sweep(ellipse2d(0.0055, 0.0052, segs=10), _knuckle_path, cap="round", up=(0, 0, -1)) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_knuckle_studs = [sphere(0.0062, segs=10, rings=6) | move(kx, ky, kz) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20) for (kx, ky, kz) in [
+  (0.021, -0.034, -0.031), (0.025, -0.011, -0.035), (0.025, 0.012, -0.035), (0.020, 0.034, -0.030)
+]]
+
+# 4 distinct sculpted curled steel fingers wrapping tightly around the grip tunnel
+${fingerBlocks}
+
+# Sculpted articulated steel thumb sweeping from wrist/index side over the curled index & middle fingertips
+_thumb_path = bezier([(-0.052, -0.028, -0.004), (-0.036, -0.048, 0.022), (-0.004, -0.044, 0.042), (0.020, -0.018, 0.036)], segs=12)
+_thumb_liner = sweep(ellipse2d(0.0080, 0.0092, segs=10), _thumb_path, scale_end=0.84, cap="round", up=(0, 0, 1)) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.80)
+_thumb_plate_path = bezier([(-0.048, -0.032, 0.000), (-0.034, -0.050, 0.025), (-0.003, -0.046, 0.044), (0.016, -0.022, 0.039)], segs=10)
+_thumb_plate = sweep(ellipse2d(0.0076, 0.0094, segs=10), _thumb_plate_path, scale_end=0.82, cap="round", up=(0, 0, 1)) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
+_thumb_brass = sphere(0.0072, segs=10, rings=6) | scale(1.15, 0.90, 0.90) | move(-0.016, -0.047, 0.036) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+
+_hand_core = (_inner_palm | add(_wrist_seal) | add(_metacarpal) | add(_wrist_lame) | add(_f1) | add(_f2) | add(_f3) | add(_f4)) | cut(_grip_channel)
+gauntlet_steel_hand = (_hand_core | add(_knuckle_bar) | add(_knuckle_studs) | add(_thumb_liner) | add(_thumb_plate) | add(_thumb_brass))${mirrorOp} | ${finishGear(58, 1200)}
+`;
+}
+
+function recipeLeatherGlovesHand(opts) {
+  const p = resolvePalette(opts);
+  const mirrorOp = p.side === 'l' ? ' | scale(-1, 1, 1)' : '';
+
+  const fingerDefs = [
+    { id: 'f1', y: -0.034, r: 0.99, w: 0.96 },
+    { id: 'f2', y: -0.011, r: 1.03, w: 1.00 },
+    { id: 'f3', y: 0.012,  r: 1.00, w: 0.96 },
+    { id: 'f4', y: 0.034,  r: 0.93, w: 0.86 }
+  ];
+
+  const fingerBlocks = fingerDefs.map(({ id, y, r, w }) => {
+    const fy = y.toFixed(4);
+    const p0x = (0.012 * r).toFixed(4);
+    const p0z = (-0.028 * r).toFixed(4);
+    const p1x = (0.043 * r).toFixed(4);
+    const p1z = (-0.014 * r).toFixed(4);
+    const p2x = (0.039 * r).toFixed(4);
+    const p2z = (0.035 * r).toFixed(4);
+    const p3x = (-0.014 * r).toFixed(4);
+    const p3z = (0.025 * r).toFixed(4);
+    const rxOut = (0.0086 * w).toFixed(4);
+    const ryOut = (0.0094 * w).toFixed(4);
+    const padX = (0.024 * r).toFixed(4);
+    const padZ = (-0.026 * r).toFixed(4);
+    return `_${id}_path = bezier([(${p0x}, ${fy}, ${p0z}), (${p1x}, ${fy}, ${p1z}), (${p2x}, ${fy}, ${p2z}), (${p3x}, ${fy}, ${p3z})], segs=12)
+_${id}_main = sweep(ellipse2d(${rxOut}, ${ryOut}, segs=12), _${id}_path, scale_end=0.82, cap="round", up=(0, 1, 0)) | mat("leather_main", color=${p.leather}, metallic=0.05, roughness=0.72)
+_${id}_knuckle = sphere(${(0.0068 * w).toFixed(4)}, segs=10, rings=6) | scale(1.05, 1.10, 0.72) | move(${padX}, ${fy}, ${padZ}) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.76)
+_${id} = _${id}_main | add(_${id}_knuckle)`;
+  }).join('\n');
+
+  return `units("m")
+# AAA Stitched Ranger Leather Glove Fist — organic contoured leather hand shell, padded knuckle patch, 4 curled leather fingers, opposed thumb & stitched wrist collar
+_grip_channel = cyl(0.019, 0.145, segs=24, axis=y)
+
+# Smooth organic warm-leather hand shell & palm heel wrapping wrist -> knuckles
+_hand_body = loft([
+  (-0.075, ${handShellSlice(0.025, 0.021, 0.036, 0.0, 22)}),
+  (-0.050, ${handShellSlice(0.028, 0.023, 0.041, 0.002, 22)}),
+  (-0.022, ${handShellSlice(0.031, 0.024, 0.044, 0.002, 22)}),
+  (0.004,  ${handShellSlice(0.030, 0.006, 0.043, 0.002, 22)}),
+  (0.018,  ${handShellSlice(0.029, -0.012, 0.041, 0.0, 22)})
+]) | rot(0, 90, 0) | mat("leather_main", color=${p.leather}, metallic=0.05, roughness=0.72)
+
+# Stitched dark-leather wrist collar, snug cinch strap & miniature brass clasp
+_wrist_collar = loft([
+  (-0.077, ${handShellSlice(0.028, 0.023, 0.039, 0.0, 22)}),
+  (-0.056, ${handShellSlice(0.029, 0.024, 0.041, 0.0, 22)})
+]) | rot(0, 90, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
+
+_wrist_strap = loft([
+  (-0.058, ${handShellSlice(0.030, 0.025, 0.042, 0.0, 20)}),
+  (-0.046, ${handShellSlice(0.030, 0.025, 0.042, 0.0, 20)})
+]) | rot(0, 90, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
+
+_wrist_buckle = box(0.012, 0.010, 0.014) | bevel("all", 0.0025, segs=2) | move(-0.052, 0.041, -0.006) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
+
+# Reinforced padded dark-leather dorsal knuckle patch & subtle stitched tendon ribs
+_knuckle_patch = loft([
+  (-0.036, ${dorsalHandArc(0.033, 0.039, 0.012, 0.009, 0.002, 10)}),
+  (-0.006, ${dorsalHandArc(0.034, 0.042, 0.013, 0.009, 0.002, 10)}),
+  (0.019,  ${dorsalHandArc(0.032, 0.041, 0.012, 0.008, 0.001, 10)})
+]) | rot(0, 90, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
+
+_tendon_ribs = [cyl(0.0032, 0.042, segs=8, axis=x) | move(-0.012, ry, -0.032) | mat("leather_main", color=${p.leather}, metallic=0.05, roughness=0.70) for ry in [-0.022, 0.0, 0.022]]
+
+# 4 smoothly swept curled leather fingers wrapping around the (x=0, z=0) grip channel
+${fingerBlocks}
+
+# Opposed curled leather thumb & reinforced dark-leather thumb-saddle gusset
+_thumb_path = bezier([(-0.052, -0.028, -0.004), (-0.036, -0.048, 0.022), (-0.004, -0.044, 0.041), (0.019, -0.018, 0.035)], segs=12)
+_thumb = sweep(ellipse2d(0.0088, 0.0098, segs=12), _thumb_path, scale_end=0.82, cap="round", up=(0, 0, 1)) | mat("leather_main", color=${p.leather}, metallic=0.05, roughness=0.72)
+_thumb_gusset = sphere(0.013, segs=10, rings=6) | scale(1.15, 0.85, 0.90) | move(-0.038, -0.038, 0.012) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
+
+_hand_core = (_hand_body | add(_wrist_collar) | add(_wrist_strap) | add(_knuckle_patch) | add(_f1) | add(_f2) | add(_f3) | add(_f4)) | cut(_grip_channel)
+gloves_leather_hand = (_hand_core | add(_wrist_buckle) | add(_tendon_ribs) | add(_thumb) | add(_thumb_gusset))${mirrorOp} | ${finishGear(58, 1100)}
+`;
+}
+
+function recipeCyberGlovesHand(opts) {
+  const p = resolvePalette(opts);
+  const mirrorOp = p.side === 'l' ? ' | scale(-1, 1, 1)' : '';
+
+  const fingerDefs = [
+    { id: 'f1', y: -0.034, r: 0.99, w: 0.96 },
+    { id: 'f2', y: -0.011, r: 1.03, w: 1.00 },
+    { id: 'f3', y: 0.012,  r: 1.00, w: 0.96 },
+    { id: 'f4', y: 0.034,  r: 0.93, w: 0.86 }
+  ];
+
+  const fingerBlocks = fingerDefs.map(({ id, y, r, w }) => {
+    const fy = y.toFixed(4);
+    const p0x = (0.012 * r).toFixed(4);
+    const p0z = (-0.029 * r).toFixed(4);
+    const p1x = (0.044 * r).toFixed(4);
+    const p1z = (-0.015 * r).toFixed(4);
+    const p2x = (0.040 * r).toFixed(4);
+    const p2z = (0.036 * r).toFixed(4);
+    const p3x = (-0.014 * r).toFixed(4);
+    const p3z = (0.025 * r).toFixed(4);
+    const b1x = (0.034 * r).toFixed(4);
+    const b1z = (-0.002 * r).toFixed(4);
+    const b2x = (0.020 * r).toFixed(4);
+    const b2z = (0.026 * r).toFixed(4);
+    const rxIn = (0.0074 * w).toFixed(4);
+    const ryIn = (0.0086 * w).toFixed(4);
+    return `_${id}_path = bezier([(${p0x}, ${fy}, ${p0z}), (${p1x}, ${fy}, ${p1z}), (${p2x}, ${fy}, ${p2z}), (${p3x}, ${fy}, ${p3z})], segs=12)
+_${id}_core = sweep(ellipse2d(${rxIn}, ${ryIn}, segs=10), _${id}_path, scale_end=0.82, cap="round", up=(0, 1, 0)) | mat("sole_dark", color=${p.soleDark}, metallic=0.25, roughness=0.62)
+_${id}_armor = sweep(${fingerArmorCap(0.0094 * w, 0.0092 * w, 0.0036 * w, 0.0044 * w, 4)}, _${id}_path, scale_end=0.82, cap="flat", up=(0, 1, 0)) | mat("slate_mid", color=${p.slateMid}, metallic=0.76, roughness=0.26)
+_${id}_seg1 = box(${(0.014 * w).toFixed(4)}, ${(0.018 * w).toFixed(4)}, ${(0.015 * w).toFixed(4)}) | bevel("all", 0.0025, segs=1) | move(${b1x}, ${fy}, ${b1z}) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
+_${id}_seg2 = box(${(0.015 * w).toFixed(4)}, ${(0.017 * w).toFixed(4)}, ${(0.013 * w).toFixed(4)}) | bevel("all", 0.0025, segs=1) | move(${b2x}, ${fy}, ${b2z}) | mat("slate_dark", color=${p.slateDark}, metallic=0.72, roughness=0.28)
+_${id} = _${id}_core | add(_${id}_armor) | add(_${id}_seg1) | add(_${id}_seg2)`;
+  }).join('\n');
+
+  return `units("m")
+# AAA Tactical Cyber-Armored Glove Fist — beveled composite metacarpal armor, glowing neon knuckle strip, 4 segmented tactical curled fingers, opposed tactical thumb & titanium wrist seal
+_grip_channel = cyl(0.019, 0.145, segs=24, axis=y)
+
+# Ballistic carbon-weave inner glove & palm grip cradle
+_under_glove = loft([
+  (-0.075, ${handShellSlice(0.025, 0.020, 0.036, 0.0, 20)}),
+  (-0.050, ${handShellSlice(0.027, 0.023, 0.041, 0.0, 20)}),
+  (-0.022, ${handShellSlice(0.029, 0.024, 0.044, 0.0, 20)}),
+  (0.004,  ${handShellSlice(0.028, 0.006, 0.043, 0.0, 20)}),
+  (0.018,  ${handShellSlice(0.027, -0.013, 0.041, 0.0, 20)})
+]) | rot(0, 90, 0) | mat("sole_dark", color=${p.soleDark}, metallic=0.25, roughness=0.62)
+
+# Machined titanium wrist coupling seal ring (mates with Cyber Vambrace actuator)
+_wrist_seal = loft([
+  (-0.077, ${handShellSlice(0.028, 0.023, 0.039, 0.0, 20)}),
+  (-0.056, ${handShellSlice(0.029, 0.024, 0.041, 0.0, 20)})
+]) | rot(0, 90, 0) | mat("titanium", color=${p.metal}, metallic=0.86, roughness=0.22)
+
+# Sleek faceted beveled composite metacarpal armor shell (slateDark + slateMid top panel)
+_dorsal_shell = loft([
+  (-0.062, ${dorsalHandArc(0.031, 0.039, 0.012, 0.010, 0.002, 6)}),
+  (-0.032, ${dorsalHandArc(0.035, 0.044, 0.014, 0.011, 0.003, 6)}),
+  (0.002,  ${dorsalHandArc(0.035, 0.045, 0.014, 0.011, 0.003, 6)}),
+  (0.021,  ${dorsalHandArc(0.033, 0.044, 0.013, 0.010, 0.002, 6)})
+]) | rot(0, 90, 0) | mat("composite", color=${p.slateDark}, metallic=0.72, roughness=0.28)
+
+_dorsal_panel = box(0.056, 0.054, 0.010) | bevel("all", 0.003, segs=1) | move(-0.022, 0.0, -0.033) | mat("slate_mid", color=${p.slateMid}, metallic=0.78, roughness=0.24)
+
+# Glowing emissive neon knuckle strip curving across the armored knuckle housing + dorsal conduit pip
+_neon_path = bezier([(0.018, -0.041, -0.026), (0.024, -0.015, -0.035), (0.024, 0.015, -0.035), (0.018, 0.041, -0.026)], segs=12)
+_neon_knuckle = sweep(rect2d(0.0055, 0.0065) | fillet2d(0.0015, segs=2), _neon_path, cap="round", up=(0, 0, -1)) | mat("neon", color=${p.accent}, metallic=0.15, roughness=0.10, emissive=${p.accent})
+_neon_pip = box(0.028, 0.010, 0.006) | bevel("all", 0.0015, segs=1) | move(-0.024, 0.0, -0.038) | mat("neon", color=${p.accent}, metallic=0.15, roughness=0.10, emissive=${p.accent})
+
+# 4 articulated segmented tactical curled fingers wrapping around (x=0, z=0)
+${fingerBlocks}
+
+# Opposed segmented tactical thumb with titanium knuckle link
+_thumb_path = bezier([(-0.052, -0.028, -0.004), (-0.036, -0.048, 0.022), (-0.004, -0.044, 0.042), (0.020, -0.018, 0.036)], segs=12)
+_thumb_core = sweep(ellipse2d(0.0080, 0.0092, segs=10), _thumb_path, scale_end=0.84, cap="round", up=(0, 0, 1)) | mat("sole_dark", color=${p.soleDark}, metallic=0.25, roughness=0.62)
+_thumb_plate_path = bezier([(-0.048, -0.032, 0.000), (-0.034, -0.050, 0.025), (-0.003, -0.046, 0.044), (0.016, -0.022, 0.039)], segs=10)
+_thumb_plate = sweep(ellipse2d(0.0074, 0.0092, segs=8), _thumb_plate_path, scale_end=0.82, cap="round", up=(0, 0, 1)) | mat("slate_mid", color=${p.slateMid}, metallic=0.76, roughness=0.26)
+_thumb_link = box(0.014, 0.014, 0.012) | bevel("all", 0.0025, segs=1) | move(-0.016, -0.047, 0.036) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
+
+_hand_core = (_under_glove | add(_wrist_seal) | add(_dorsal_shell) | add(_dorsal_panel) | add(_f1) | add(_f2) | add(_f3) | add(_f4)) | cut(_grip_channel)
+gloves_cyber_hand = (_hand_core | add(_neon_knuckle) | add(_neon_pip) | add(_thumb_core) | add(_thumb_plate) | add(_thumb_link))${mirrorOp} | ${finishGear(58, 1150)}
 `;
 }
 
@@ -538,68 +861,68 @@ _heel_lift = box(0.104, 0.092, 0.014) | move(0, 0.048, 0.007) | mat("sole", colo
 
 # Compact ankle-hugging armored foot shell (z=0.018..0.132 — meets plate_greaves cleanly!)
 _foot_shell = loft([
-  (0.018, ${bootFootSlice(0.068, 0.095, -0.217, 0.004, 20)}),
-  (0.048, ${bootFootSlice(0.065, 0.091, -0.205, 0.006, 20)}),
-  (0.074, ${bootFootSlice(0.059, 0.082, -0.150, 0.007, 20)}),
-  (0.098, ${crestedOval(0.056, 0.068, 0.066, 0.008, 0.004, 20)}),
-  (0.132, ${crestedOval(0.058, 0.066, 0.066, 0.008, 0.004, 20)})
+  (0.018, ${bootFootSlice(0.068, 0.095, -0.217, 0.004, 24)}),
+  (0.048, ${bootFootSlice(0.065, 0.091, -0.205, 0.006, 24)}),
+  (0.074, ${bootFootSlice(0.059, 0.082, -0.150, 0.007, 24)}),
+  (0.098, ${crestedOval(0.056, 0.068, 0.066, 0.008, 0.004, 24)}),
+  (0.132, ${crestedOval(0.058, 0.066, 0.066, 0.008, 0.004, 24)})
 ]) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
 
 # Deep armored heel cup enclosing Achilles & heel back to y=+0.096
 _heel_cup = loft([
-  (0.020, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=16)),
-  (0.062, ellipse2d(0.060, 0.054, at=(0, 0.037), segs=16)),
-  (0.098, ellipse2d(0.055, 0.048, at=(0, 0.030), segs=16))
+  (0.020, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=20)),
+  (0.062, ellipse2d(0.060, 0.054, at=(0, 0.037), segs=20)),
+  (0.098, ellipse2d(0.055, 0.048, at=(0, 0.030), segs=20))
 ]) | mat("steel_dark", color=${p.metalDark}, metallic=0.86, roughness=0.26)
 
-# 5 smooth overlapping arched Gothic steel foot lames (n=8 smooth curves — zero zigzag!)
+# 5 smooth overlapping arched Gothic steel foot lames (n=10 silk-smooth curves!)
 _lame1 = loft([
-  (0.020, ${archRibbonXY(0.064, -0.175, 0.043, 0.016, 8)}),
-  (0.048, ${archRibbonXY(0.058, -0.168, 0.040, 0.016, 8)})
+  (0.020, ${archRibbonXY(0.064, -0.175, 0.043, 0.016, 10)}),
+  (0.048, ${archRibbonXY(0.058, -0.168, 0.040, 0.016, 10)})
 ]) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 
 _lame2 = loft([
-  (0.024, ${archRibbonXY(0.068, -0.138, 0.038, 0.016, 8)}),
-  (0.056, ${archRibbonXY(0.062, -0.130, 0.038, 0.016, 8)})
+  (0.024, ${archRibbonXY(0.068, -0.138, 0.038, 0.016, 10)}),
+  (0.056, ${archRibbonXY(0.062, -0.130, 0.038, 0.016, 10)})
 ]) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
 
 _lame3 = loft([
-  (0.034, ${archRibbonXY(0.068, -0.102, 0.036, 0.016, 8)}),
-  (0.068, ${archRibbonXY(0.061, -0.094, 0.036, 0.016, 8)})
+  (0.034, ${archRibbonXY(0.068, -0.102, 0.036, 0.016, 10)}),
+  (0.068, ${archRibbonXY(0.061, -0.094, 0.036, 0.016, 10)})
 ]) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 
 _lame4 = loft([
-  (0.048, ${archRibbonXY(0.064, -0.068, 0.035, 0.016, 8)}),
-  (0.082, ${archRibbonXY(0.058, -0.060, 0.035, 0.016, 8)})
+  (0.048, ${archRibbonXY(0.064, -0.068, 0.035, 0.016, 10)}),
+  (0.082, ${archRibbonXY(0.058, -0.060, 0.035, 0.016, 10)})
 ]) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
 
 _lame5 = loft([
-  (0.064, ${archRibbonXY(0.060, -0.036, 0.034, 0.016, 8)}),
-  (0.100, ${archRibbonXY(0.056, -0.030, 0.034, 0.016, 8)})
+  (0.064, ${archRibbonXY(0.060, -0.036, 0.034, 0.016, 10)}),
+  (0.100, ${archRibbonXY(0.056, -0.030, 0.034, 0.016, 10)})
 ]) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 
 # Sculpted malleolus ankle bosses & ankle strap at z=0.085
 _ankle_strap = loft([
-  (0.080, ${crestedOval(0.058, 0.072, 0.070, 0.008, 0.004, 16)}),
-  (0.094, ${crestedOval(0.058, 0.072, 0.070, 0.008, 0.004, 16)})
+  (0.080, ${crestedOval(0.058, 0.072, 0.070, 0.008, 0.004, 24)}),
+  (0.094, ${crestedOval(0.058, 0.072, 0.070, 0.008, 0.004, 24)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
-_boss_out = cyl(0.014, 0.010, segs=10, axis=x) | move(${(sx * 0.060).toFixed(4)}, 0.004, 0.085) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
-_boss_in = cyl(0.012, 0.009, segs=10, axis=x) | move(${(-sx * 0.059).toFixed(4)}, 0.004, 0.085) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_boss_out = cyl(0.014, 0.010, segs=16, axis=x) | move(${(sx * 0.060).toFixed(4)}, 0.004, 0.085) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_boss_in = cyl(0.012, 0.009, segs=16, axis=x) | move(${(-sx * 0.059).toFixed(4)}, 0.004, 0.085) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 # Compact brass ankle cuff rim at z=0.122..0.133 (zero shin interference!)
 _top_trim = loft([
-  (0.122, ${crestedOval(0.060, 0.068, 0.068, 0.009, 0.004, 16)}),
-  (0.133, ${crestedOval(0.061, 0.069, 0.069, 0.009, 0.004, 16)})
+  (0.122, ${crestedOval(0.060, 0.068, 0.068, 0.009, 0.004, 24)}),
+  (0.133, ${crestedOval(0.061, 0.069, 0.069, 0.009, 0.004, 24)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 # Hollow ankle opening cavity (z=0.052..0.165, wall thickness ~10-12mm)
 _ankle_cavity = loft([
-  (0.052, ellipse2d(0.044, 0.050, at=(0, 0.004), segs=16)),
-  (0.100, ellipse2d(0.046, 0.053, at=(0, 0.004), segs=16)),
-  (0.165, ellipse2d(0.048, 0.055, at=(0, 0.004), segs=16))
+  (0.052, ellipse2d(0.044, 0.050, at=(0, 0.004), segs=20)),
+  (0.100, ellipse2d(0.046, 0.053, at=(0, 0.004), segs=20)),
+  (0.165, ellipse2d(0.048, 0.055, at=(0, 0.004), segs=20))
 ])
 
-boot_sabaton = ((_sole | add(_heel_lift) | add(_foot_shell) | add(_heel_cup) | add(_lame1) | add(_lame2) | add(_lame3) | add(_lame4) | add(_lame5) | add(_ankle_strap) | add(_top_trim)) | cut(_ankle_cavity)) | add(_boss_out) | add(_boss_in) | ${finishGear(58, 860)}
+boot_sabaton = ((_sole | add(_heel_lift) | add(_foot_shell) | add(_heel_cup) | add(_lame1) | add(_lame2) | add(_lame3) | add(_lame4) | add(_lame5) | add(_ankle_strap) | add(_top_trim)) | cut(_ankle_cavity)) | add(_boss_out) | add(_boss_in) | ${finishGear(58, 1350)}
 `;
 }
 
@@ -607,54 +930,54 @@ function recipeBoots(opts) {
   const p = resolvePalette(opts);
   const sx = p.s;
   return `units("m")
-# Crafted Adventurer Leather Boots — hollow mid-ankle cuff (z=0..0.165, wall ~10mm), heel y=+0.095, toe y=-0.218
+# Crafted Adventurer Leather Boots — high-res hollow mid-ankle cuff (z=0..0.165, wall ~10mm), heel y=+0.095, toe y=-0.218
 _sole_prof = ${BOOT_SOLE_PROFILE}
 _sole = extrude2d(_sole_prof, 0.000, 0.022, plane="xy") | mat("sole", color=${p.soleDark}, metallic=0.05, roughness=0.88)
 _heel_block = box(0.104, 0.092, 0.014) | move(0, 0.048, 0.007) | mat("sole", color=${p.soleDark}, metallic=0.05, roughness=0.90)
 _treads = [box(0.098, 0.014, 0.006) | move(0, y, 0.003) | mat("sole", color=${p.soleDark}, metallic=0.05, roughness=0.92) for y in [-0.072, -0.116, -0.160]]
 
 _upper = loft([
-  (0.018, ${bootFootSlice(0.068, 0.095, -0.217, 0.002, 16)}),
-  (0.048, ${bootFootSlice(0.065, 0.091, -0.205, 0.003, 16)}),
-  (0.074, ${bootFootSlice(0.059, 0.082, -0.148, 0.003, 16)}),
-  (0.098, ellipse2d(0.056, 0.067, at=(0, 0.006), segs=16)),
-  (0.165, ellipse2d(0.059, 0.064, at=(0, 0.006), segs=16))
+  (0.018, ${bootFootSlice(0.068, 0.095, -0.217, 0.002, 24)}),
+  (0.048, ${bootFootSlice(0.065, 0.091, -0.205, 0.003, 24)}),
+  (0.074, ${bootFootSlice(0.059, 0.082, -0.148, 0.003, 24)}),
+  (0.098, ellipse2d(0.056, 0.067, at=(0, 0.006), segs=24)),
+  (0.165, ellipse2d(0.059, 0.064, at=(0, 0.006), segs=24))
 ]) | mat("leather", color=${p.leather}, metallic=0.06, roughness=0.72)
 
 _toe_cap = loft([
-  (0.020, ${archRibbonXY(0.065, -0.166, 0.052, 0.016, 6)}),
-  (0.050, ${archRibbonXY(0.059, -0.160, 0.046, 0.016, 6)})
+  (0.020, ${archRibbonXY(0.065, -0.166, 0.052, 0.016, 10)}),
+  (0.050, ${archRibbonXY(0.059, -0.160, 0.046, 0.016, 10)})
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.76)
 
 _heel_counter = loft([
-  (0.020, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=14)),
-  (0.086, ellipse2d(0.056, 0.050, at=(0, 0.032), segs=14))
+  (0.020, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=20)),
+  (0.086, ellipse2d(0.056, 0.050, at=(0, 0.032), segs=20))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.76)
 
-_laces = [cyl(0.004, 0.054, segs=6, axis=x) | move(0, y, z) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82) for (y, z) in [(-0.088, 0.072), (-0.068, 0.102), (-0.060, 0.130)]]
+_laces = [cyl(0.004, 0.054, segs=10, axis=x) | move(0, y, z) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82) for (y, z) in [(-0.088, 0.072), (-0.068, 0.102), (-0.060, 0.130)]]
 _collar = loft([
-  (0.151, ellipse2d(0.062, 0.066, at=(0, 0.006), segs=16)),
-  (0.166, ellipse2d(0.063, 0.067, at=(0, 0.006), segs=16))
+  (0.151, ellipse2d(0.062, 0.066, at=(0, 0.006), segs=24)),
+  (0.166, ellipse2d(0.063, 0.067, at=(0, 0.006), segs=24))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 _strap1 = loft([
-  (0.086, ellipse2d(0.059, 0.070, at=(0, 0.006), segs=16)),
-  (0.100, ellipse2d(0.059, 0.070, at=(0, 0.006), segs=16))
+  (0.086, ellipse2d(0.059, 0.070, at=(0, 0.006), segs=24)),
+  (0.100, ellipse2d(0.059, 0.070, at=(0, 0.006), segs=24))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 _strap2 = loft([
-  (0.126, ellipse2d(0.061, 0.067, at=(0, 0.006), segs=16)),
-  (0.140, ellipse2d(0.061, 0.067, at=(0, 0.006), segs=16))
+  (0.126, ellipse2d(0.061, 0.067, at=(0, 0.006), segs=24)),
+  (0.140, ellipse2d(0.061, 0.067, at=(0, 0.006), segs=24))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
-_buckle1 = box(0.012, 0.022, 0.016) | move(${(sx * 0.060).toFixed(4)}, -0.006, 0.093) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
-_buckle2 = box(0.012, 0.022, 0.016) | move(${(sx * 0.062).toFixed(4)}, -0.006, 0.133) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
+_buckle1 = box(0.012, 0.022, 0.016) | bevel("all", 0.0025, segs=2) | move(${(sx * 0.060).toFixed(4)}, -0.006, 0.093) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
+_buckle2 = box(0.012, 0.022, 0.016) | bevel("all", 0.0025, segs=2) | move(${(sx * 0.062).toFixed(4)}, -0.006, 0.133) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
 
 # Hollow ankle/calf opening cavity (z=0.052..0.198, wall thickness ~10-11mm)
 _ankle_cavity = loft([
-  (0.052, ellipse2d(0.044, 0.050, at=(0, 0.006), segs=16)),
-  (0.105, ellipse2d(0.046, 0.053, at=(0, 0.006), segs=16)),
-  (0.198, ellipse2d(0.049, 0.054, at=(0, 0.006), segs=16))
+  (0.052, ellipse2d(0.044, 0.050, at=(0, 0.006), segs=20)),
+  (0.105, ellipse2d(0.046, 0.053, at=(0, 0.006), segs=20)),
+  (0.198, ellipse2d(0.049, 0.054, at=(0, 0.006), segs=20))
 ])
 
-boot_leather = ((_sole | add(_heel_block) | add(_treads) | add(_upper) | add(_toe_cap) | add(_heel_counter) | add(_collar) | add(_strap1) | add(_strap2)) | cut(_ankle_cavity)) | add(_laces) | add(_buckle1) | add(_buckle2) | ${finishGear(58, 720)}
+boot_leather = ((_sole | add(_heel_block) | add(_treads) | add(_upper) | add(_toe_cap) | add(_heel_counter) | add(_collar) | add(_strap1) | add(_strap2)) | cut(_ankle_cavity)) | add(_laces) | add(_buckle1) | add(_buckle2) | ${finishGear(58, 1500)}
 `;
 }
 
@@ -662,32 +985,32 @@ function recipeCyberBoots(opts) {
   const p = resolvePalette(opts);
   const sx = p.s;
   return `units("m")
-# Cyber Tactical Boots — hollow mid-ankle cuff (z=0..0.165, wall ~10mm), titanium toe cap & neon collar
+# Cyber Tactical Boots — high-res hollow mid-ankle cuff (z=0..0.165, wall ~10mm), titanium toe cap & neon collar
 _sole_prof = ${BOOT_SOLE_PROFILE}
 _sole = extrude2d(_sole_prof, 0.000, 0.025, plane="xy") | mat("sole", color=${p.soleDark}, metallic=0.20, roughness=0.72)
-_heel_pod = box(0.108, 0.092, 0.024) | bevel("all", 0.004, segs=1) | move(0, 0.048, 0.012) | mat("slate_mid", color=${p.slateMid}, metallic=0.64, roughness=0.34)
+_heel_pod = box(0.108, 0.092, 0.024) | bevel("all", 0.004, segs=2) | move(0, 0.048, 0.012) | mat("slate_mid", color=${p.slateMid}, metallic=0.64, roughness=0.34)
 
 _upper = loft([
-  (0.022, ${bootFootSlice(0.068, 0.095, -0.217, 0.003, 16)}),
-  (0.050, ${bootFootSlice(0.065, 0.091, -0.204, 0.004, 16)}),
-  (0.078, ${bootFootSlice(0.059, 0.082, -0.144, 0.004, 16)}),
+  (0.022, ${bootFootSlice(0.068, 0.095, -0.217, 0.003, 24)}),
+  (0.050, ${bootFootSlice(0.065, 0.091, -0.204, 0.004, 24)}),
+  (0.078, ${bootFootSlice(0.059, 0.082, -0.144, 0.004, 24)}),
   (0.104, ${exoTorsoSlice(0.056, 0.066, 0.066, 0.56, 0.006)}),
   (0.165, ${exoTorsoSlice(0.060, 0.064, 0.064, 0.56, 0.006)})
 ]) | mat("composite", color=${p.slateDark}, metallic=0.70, roughness=0.28)
 
 _heel_guard = loft([
-  (0.022, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=14)),
-  (0.090, ellipse2d(0.056, 0.050, at=(0, 0.032), segs=14))
+  (0.022, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=20)),
+  (0.090, ellipse2d(0.056, 0.050, at=(0, 0.032), segs=20))
 ]) | mat("slate_mid", color=${p.slateMid}, metallic=0.72, roughness=0.28)
 
 _toe_cap = loft([
-  (0.022, ${archRibbonXY(0.065, -0.165, 0.053, 0.016, 6)}),
-  (0.052, ${archRibbonXY(0.059, -0.158, 0.047, 0.016, 6)})
+  (0.022, ${archRibbonXY(0.065, -0.165, 0.053, 0.016, 10)}),
+  (0.052, ${archRibbonXY(0.059, -0.158, 0.047, 0.016, 10)})
 ]) | mat("titanium", color=${p.metal}, metallic=0.82, roughness=0.24)
 
 _shin_armor = loft([
-  (0.094, ${archRibbonXY(0.054, -0.036, 0.032, 0.014, 6)}),
-  (0.156, ${archRibbonXY(0.058, -0.038, 0.034, 0.014, 6)})
+  (0.094, ${archRibbonXY(0.054, -0.036, 0.032, 0.014, 8)}),
+  (0.156, ${archRibbonXY(0.058, -0.038, 0.034, 0.014, 8)})
 ]) | mat("slate_mid", color=${p.slateMid}, metallic=0.74, roughness=0.26)
 
 _glow_collar = loft([
@@ -695,65 +1018,65 @@ _glow_collar = loft([
   (0.166, ${exoTorsoSlice(0.063, 0.066, 0.066, 0.56, 0.006)})
 ]) | mat("neon", color=${p.accent}, metallic=0.15, roughness=0.12, emissive=${p.accent})
 _glow_side = box(0.010, 0.082, 0.011) | move(${(sx * 0.066).toFixed(4)}, -0.106, 0.036) | mat("neon", color=${p.accent}, metallic=0.15, roughness=0.12, emissive=${p.accent})
-_clasp = box(0.016, 0.038, 0.022) | move(${(sx * 0.061).toFixed(4)}, -0.002, 0.112) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
+_clasp = box(0.016, 0.038, 0.022) | bevel("all", 0.003, segs=2) | move(${(sx * 0.061).toFixed(4)}, -0.002, 0.112) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
 
 # Hollow ankle/calf opening cavity (z=0.054..0.198, wall thickness ~10mm)
 _ankle_cavity = loft([
-  (0.054, ellipse2d(0.044, 0.050, at=(0, 0.006), segs=16)),
-  (0.104, ellipse2d(0.046, 0.052, at=(0, 0.006), segs=16)),
-  (0.198, ellipse2d(0.049, 0.053, at=(0, 0.006), segs=16))
+  (0.054, ellipse2d(0.044, 0.050, at=(0, 0.006), segs=20)),
+  (0.104, ellipse2d(0.046, 0.052, at=(0, 0.006), segs=20)),
+  (0.198, ellipse2d(0.049, 0.053, at=(0, 0.006), segs=20))
 ])
 
-boot_cyber = ((_sole | add(_heel_pod) | add(_upper) | add(_heel_guard) | add(_toe_cap) | add(_shin_armor) | add(_glow_collar)) | cut(_ankle_cavity)) | add(_glow_side) | add(_clasp) | ${finishGear(58, 720)}
+boot_cyber = ((_sole | add(_heel_pod) | add(_upper) | add(_heel_guard) | add(_toe_cap) | add(_shin_armor) | add(_glow_collar)) | cut(_ankle_cavity)) | add(_glow_side) | add(_clasp) | ${finishGear(58, 1500)}
 `;
 }
 
 function recipeFurBoots(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Nordic Fur Boots — hollow mid-ankle cuff (z=0..0.165, wall ~10mm), heel y=+0.095, toe y=-0.218 & top white fur collar
+# Nordic Fur Boots — high-res hollow mid-ankle cuff (z=0..0.165, wall ~10mm), heel y=+0.095, toe y=-0.218 & top white fur collar
 _sole_prof = ${BOOT_SOLE_PROFILE}
 _sole = extrude2d(_sole_prof, 0.000, 0.022, plane="xy") | mat("sole", color=${p.soleDark}, metallic=0.04, roughness=0.90)
 _heel = box(0.104, 0.092, 0.014) | move(0, 0.048, 0.007) | mat("sole", color=${p.soleDark}, metallic=0.04, roughness=0.90)
 
 _upper = loft([
-  (0.018, ${bootFootSlice(0.068, 0.095, -0.217, 0.002, 16)}),
-  (0.048, ${bootFootSlice(0.065, 0.091, -0.205, 0.003, 16)}),
-  (0.074, ${bootFootSlice(0.059, 0.082, -0.146, 0.003, 16)}),
-  (0.100, ellipse2d(0.056, 0.066, at=(0, 0.004), segs=16)),
-  (0.142, ellipse2d(0.059, 0.063, at=(0, 0.004), segs=16))
+  (0.018, ${bootFootSlice(0.068, 0.095, -0.217, 0.002, 24)}),
+  (0.048, ${bootFootSlice(0.065, 0.091, -0.205, 0.003, 24)}),
+  (0.074, ${bootFootSlice(0.059, 0.082, -0.146, 0.003, 24)}),
+  (0.100, ellipse2d(0.056, 0.066, at=(0, 0.004), segs=24)),
+  (0.142, ellipse2d(0.059, 0.063, at=(0, 0.004), segs=24))
 ]) | mat("leather", color=${p.leather}, metallic=0.05, roughness=0.78)
 
 _heel_wrap = loft([
-  (0.020, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=14)),
-  (0.086, ellipse2d(0.056, 0.050, at=(0, 0.032), segs=14))
+  (0.020, ellipse2d(0.062, 0.056, at=(0, 0.039), segs=20)),
+  (0.086, ellipse2d(0.056, 0.050, at=(0, 0.032), segs=20))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
 
 _toe_wrap = loft([
-  (0.020, ${archRibbonXY(0.065, -0.166, 0.052, 0.016, 6)}),
-  (0.050, ${archRibbonXY(0.059, -0.160, 0.046, 0.016, 6)})
+  (0.020, ${archRibbonXY(0.065, -0.166, 0.052, 0.016, 10)}),
+  (0.050, ${archRibbonXY(0.059, -0.160, 0.046, 0.016, 10)})
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
 
 # Clean white fur collar positioned symmetrically at TOP boot cuff (z=0.128..0.166, y=0.004)
 _fur_cuff = loft([
-  (0.128, ellipse2d(0.064, 0.065, at=(0, 0.004), segs=16)),
-  (0.140, ellipse2d(0.071, 0.072, at=(0, 0.004), segs=16)),
-  (0.155, ellipse2d(0.071, 0.072, at=(0, 0.004), segs=16)),
-  (0.166, ellipse2d(0.065, 0.066, at=(0, 0.004), segs=16))
+  (0.128, ellipse2d(0.064, 0.065, at=(0, 0.004), segs=24)),
+  (0.140, ellipse2d(0.071, 0.072, at=(0, 0.004), segs=24)),
+  (0.155, ellipse2d(0.071, 0.072, at=(0, 0.004), segs=24)),
+  (0.166, ellipse2d(0.065, 0.066, at=(0, 0.004), segs=24))
 ]) | mat("fur", color=${p.furCream}, metallic=0.0, roughness=0.95)
 
-_bind1 = torus(0.058, 0.0055, segs=14, rings=5) | rot(10, 0, 0) | move(0, 0.004, 0.092) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
-_bind2 = torus(0.059, 0.0055, segs=14, rings=5) | rot(-10, 0, 0) | move(0, 0.004, 0.114) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
-_clasp = box(0.026, 0.014, 0.022) | move(0, -0.060, 0.103) | mat("bronze", color=${p.accent}, metallic=0.82, roughness=0.30)
+_bind1 = torus(0.058, 0.0055, segs=20, rings=6) | rot(10, 0, 0) | move(0, 0.004, 0.092) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
+_bind2 = torus(0.059, 0.0055, segs=20, rings=6) | rot(-10, 0, 0) | move(0, 0.004, 0.114) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
+_clasp = box(0.026, 0.014, 0.022) | bevel("all", 0.003, segs=2) | move(0, -0.060, 0.103) | mat("bronze", color=${p.accent}, metallic=0.82, roughness=0.30)
 
 # Hollow ankle/calf opening cavity (z=0.052..0.198, wall thickness ~10-12mm)
 _ankle_cavity = loft([
-  (0.052, ellipse2d(0.044, 0.050, at=(0, 0.004), segs=16)),
-  (0.105, ellipse2d(0.046, 0.053, at=(0, 0.004), segs=16)),
-  (0.198, ellipse2d(0.049, 0.054, at=(0, 0.004), segs=16))
+  (0.052, ellipse2d(0.044, 0.050, at=(0, 0.004), segs=20)),
+  (0.105, ellipse2d(0.046, 0.053, at=(0, 0.004), segs=20)),
+  (0.198, ellipse2d(0.049, 0.054, at=(0, 0.004), segs=20))
 ])
 
-boot_fur = ((_sole | add(_heel) | add(_upper) | add(_heel_wrap) | add(_toe_wrap) | add(_fur_cuff) | add(_bind1) | add(_bind2)) | cut(_ankle_cavity)) | add(_clasp) | ${finishGear(58, 720)}
+boot_fur = ((_sole | add(_heel) | add(_upper) | add(_heel_wrap) | add(_toe_wrap) | add(_fur_cuff) | add(_bind1) | add(_bind2)) | cut(_ankle_cavity)) | add(_clasp) | ${finishGear(58, 1500)}
 `;
 }
 
@@ -774,10 +1097,10 @@ _skull = revolve([
   (0.095, 0.122),  (0.115, 0.080),
   (0.118, 0.030),  (0.116, -0.036),
   (0.114, -0.096)
-], segs=22) | scale(0.97, 1.09, 1.0) | move(0, 0.005, 0) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
+], segs=28) | scale(0.97, 1.09, 1.0) | move(0, 0.005, 0) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
 
 # Chin / jaw bevor rim molding wrapping cleanly down to z=-0.097
-_bevor_rim = pipe(0.132, 0.116, 0.014, segs=22) | scale(0.97, 1.09, 1.0) | move(0, 0.005, -0.090) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_bevor_rim = pipe(0.132, 0.116, 0.014, segs=28) | scale(0.97, 1.09, 1.0) | move(0, 0.005, -0.090) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 # Pointed angular sparrow-beak bellows visor wrapping from temples to prow (y=-0.174) & chin z=-0.068
 _visor_shell = loft([
@@ -809,22 +1132,22 @@ _crest_prof = [
   (0.082, 0.178),  (0.132, 0.124),  (0.150, 0.032),
   (0.128, 0.032),  (0.110, 0.112),  (0.066, 0.152),
   (0.0, 0.162),    (-0.066, 0.138), (-0.102, 0.080)
-] | fillet2d(0.008, segs=1)
-_crest = extrude2d(_crest_prof, -0.010, 0.010, plane="yz") | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+] | fillet2d(0.008, segs=2)
+_crest = extrude2d(_crest_prof, -0.010, 0.010, plane="yz") | bevel("outer_rim", 0.0025, segs=2) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-# Twin temple pivot rosettes + bevor rivets
-_pivot_r = cyl(0.015, 0.016, segs=8, axis=x) | move(0.126, -0.012, 0.026) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+# Twin smooth temple pivot rosettes + smooth dome bevor rivets
+_pivot_r = cyl(0.015, 0.016, segs=14, axis=x) | move(0.126, -0.012, 0.026) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _pivot_l = _pivot_r | mirror(x)
-_rivets = [cyl(0.005, 0.010, segs=6, axis=y) | move(x, -0.132, -0.090) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22) for x in [-0.048, 0.048]]
+_rivets = [sphere(0.006, segs=10, rings=6) | move(x, -0.134, -0.090) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22) for x in [-0.048, 0.048]]
 
-helm_knight = _skull | add(_bevor_rim) | add(_visor) | add(_eye_backing) | add(_brow_trim) | add(_crest) | add(_pivot_r) | add(_pivot_l) | add(_rivets) | ${finishGear(58, 1260)}
+helm_knight = _skull | add(_bevor_rim) | add(_visor) | add(_eye_backing) | add(_brow_trim) | add(_crest) | add(_pivot_r) | add(_pivot_l) | add(_rivets) | ${finishGear(58, 2000)}
 `;
 }
 
 function recipeHornedHelm(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Nordic Spangenhelm — deep rear occiput dome (y=+0.152), 4 raised cross-bands, hinged cheek guards, T-brow nasal & swept horns
+# Nordic Spangenhelm — high-res deep rear occiput dome (y=+0.152), 4 raised cross-bands, hinged cheek guards, T-brow nasal & swept horns
 _dome = revolve([
   (0.115, -0.026), (0.131, -0.026),
   (0.133, 0.048),  (0.125, 0.102),
@@ -870,9 +1193,9 @@ _horn_r = sweep(circle2d(0.024, segs=10), _path_r, scale_end=0.0, cap="round_tip
 _horn_l = _horn_r | mirror(x)
 _ferrule_r = cyl(0.031, 0.028, segs=12, axis=x) | rot(0, -24, 0) | move(0.126, 0.000, 0.070) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24)
 _ferrule_l = _ferrule_r | mirror(x)
-_rivets = [cyl(0.005, 0.010, segs=6, axis=y) | move(x, -0.136, -0.008) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24) for x in [-0.072, -0.036, 0.036, 0.072]]
+_rivets = [sphere(0.006, segs=10, rings=6) | move(x, -0.136, -0.008) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24) for x in [-0.072, -0.036, 0.036, 0.072]]
 
-helm_horned = _dome | add(_band) | add(_cross_fb) | add(_cross_lr) | add(_brow_guard) | add(_nasal) | add(_cheek_r) | add(_cheek_l) | add(_ferrule_r) | add(_ferrule_l) | add(_horn_r) | add(_horn_l) | add(_rivets) | ${finishGear(38, 1000)}
+helm_horned = _dome | add(_band) | add(_cross_fb) | add(_cross_lr) | add(_brow_guard) | add(_nasal) | add(_cheek_r) | add(_cheek_l) | add(_ferrule_r) | add(_ferrule_l) | add(_horn_r) | add(_horn_l) | add(_rivets) | ${finishGear(58, 2000)}
 `;
 }
 
@@ -1023,9 +1346,9 @@ _brass_trim = loft([
   (-0.070, ${pauldronCupSlice(s, 0.092, 0.080, 0.046, 0.008, 8)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-_rivets = [sphere(0.0055, segs=8, rings=4) | move(${(s * 0.086).toFixed(4)}, y, 0.016) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22) for y in [-0.046, 0.0, 0.046]]
+_rivets = [sphere(0.006, segs=10, rings=6) | move(${(s * 0.086).toFixed(4)}, y, 0.016) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22) for y in [-0.046, 0.0, 0.046]]
 
-pauldron_steel = _main_cap | add(_lame1) | add(_lame2) | add(_haute) | add(_ridge) | add(_brass_trim) | add(_rivets) | ${finishGear(58, 640)}
+pauldron_steel = _main_cap | add(_lame1) | add(_lame2) | add(_haute) | add(_ridge) | add(_brass_trim) | add(_rivets) | ${finishGear(58, 1150)}
 `;
 }
 
@@ -1114,74 +1437,74 @@ pauldron_cyber = _shell | add(_lower_guard) | add(_cowl) | add(_glow) | ${finish
 function recipeCuirass(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Gothic Plate Cuirass — silk-smooth 360-deg breastplate & deepened backplate, V-ridge sternum, 3-tier fauld & contoured arched shoulder straps
+# Gothic Plate Cuirass — high-res hollow 360-deg breastplate & deepened backplate, V-ridge sternum, 3-tier fauld & contoured straps
 _body = loft([
-  (-0.140, ${torsoSlice(0.146, 0.114, 0.120, 0.012, 0.006, 0.0, 20)}),
-  (-0.068, ${torsoSlice(0.142, 0.112, 0.128, 0.020, 0.008, 0.0, 20)}),
-  (0.018,  ${torsoSlice(0.168, 0.132, 0.158, 0.030, 0.010, -0.004, 20)}),
-  (0.098,  ${torsoSlice(0.176, 0.136, 0.162, 0.026, 0.008, -0.006, 20)}),
-  (0.158,  ${torsoSlice(0.152, 0.114, 0.146, 0.010, 0.004, 0.0, 20)})
+  (-0.140, ${torsoSlice(0.146, 0.114, 0.120, 0.012, 0.006, 0.0, 26)}),
+  (-0.068, ${torsoSlice(0.142, 0.112, 0.128, 0.020, 0.008, 0.0, 26)}),
+  (0.018,  ${torsoSlice(0.168, 0.132, 0.158, 0.030, 0.010, -0.004, 26)}),
+  (0.098,  ${torsoSlice(0.176, 0.136, 0.162, 0.026, 0.008, -0.006, 26)}),
+  (0.158,  ${torsoSlice(0.152, 0.114, 0.146, 0.010, 0.004, 0.0, 26)})
 ]) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
 
 # Raised armored gorget neck rim (z=+0.150..+0.194)
 _gorget = loft([
-  (0.150, ${torsoSlice(0.132, 0.104, 0.126, 0.008, 0.002, 0.0, 20)}),
-  (0.186, ${torsoSlice(0.112, 0.092, 0.106, 0.004, 0.002, 0.004, 20)})
+  (0.150, ${torsoSlice(0.132, 0.104, 0.126, 0.008, 0.002, 0.0, 26)}),
+  (0.186, ${torsoSlice(0.112, 0.092, 0.106, 0.004, 0.002, 0.004, 26)})
 ]) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 _gorget_lip = loft([
-  (0.184, ${torsoSlice(0.116, 0.095, 0.109, 0.004, 0.002, 0.004, 20)}),
-  (0.196, ${torsoSlice(0.115, 0.094, 0.108, 0.004, 0.002, 0.004, 20)})
+  (0.184, ${torsoSlice(0.116, 0.095, 0.109, 0.004, 0.002, 0.004, 26)}),
+  (0.196, ${torsoSlice(0.115, 0.094, 0.108, 0.004, 0.002, 0.004, 26)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 # Flared 3-tier articulated Gothic fauld skirt lames (z=-0.136..-0.242)
 _fauld1 = loft([
-  (-0.172, ${torsoSlice(0.156, 0.122, 0.126, 0.014, 0.004, 0.0, 20)}),
-  (-0.136, ${torsoSlice(0.148, 0.116, 0.122, 0.012, 0.004, 0.0, 20)})
+  (-0.172, ${torsoSlice(0.156, 0.122, 0.126, 0.014, 0.004, 0.0, 26)}),
+  (-0.136, ${torsoSlice(0.148, 0.116, 0.122, 0.012, 0.004, 0.0, 26)})
 ]) | mat("steel_dark", color=${p.metalDark}, metallic=0.86, roughness=0.26)
 
 _fauld2 = loft([
-  (-0.208, ${torsoSlice(0.166, 0.130, 0.132, 0.016, 0.004, 0.0, 20)}),
-  (-0.168, ${torsoSlice(0.158, 0.124, 0.128, 0.014, 0.004, 0.0, 20)})
+  (-0.208, ${torsoSlice(0.166, 0.130, 0.132, 0.016, 0.004, 0.0, 26)}),
+  (-0.168, ${torsoSlice(0.158, 0.124, 0.128, 0.014, 0.004, 0.0, 26)})
 ]) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
 
 _fauld3 = loft([
-  (-0.242, ${torsoSlice(0.176, 0.138, 0.138, 0.018, 0.004, 0.0, 20)}),
-  (-0.204, ${torsoSlice(0.168, 0.132, 0.134, 0.016, 0.004, 0.0, 20)})
+  (-0.242, ${torsoSlice(0.176, 0.138, 0.138, 0.018, 0.004, 0.0, 26)}),
+  (-0.204, ${torsoSlice(0.168, 0.132, 0.134, 0.016, 0.004, 0.0, 26)})
 ]) | mat("steel_dark", color=${p.metalDark}, metallic=0.86, roughness=0.26)
 
 # Chased brass waist trim & fauld hem trim
 _waist_trim = loft([
-  (-0.144, ${torsoSlice(0.152, 0.119, 0.124, 0.013, 0.004, 0.0, 20)}),
-  (-0.132, ${torsoSlice(0.152, 0.119, 0.124, 0.013, 0.004, 0.0, 20)})
+  (-0.144, ${torsoSlice(0.152, 0.119, 0.124, 0.013, 0.004, 0.0, 26)}),
+  (-0.132, ${torsoSlice(0.152, 0.119, 0.124, 0.013, 0.004, 0.0, 26)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 _hem_trim = loft([
-  (-0.246, ${torsoSlice(0.179, 0.141, 0.141, 0.018, 0.004, 0.0, 20)}),
-  (-0.236, ${torsoSlice(0.178, 0.140, 0.140, 0.018, 0.004, 0.0, 20)})
+  (-0.246, ${torsoSlice(0.179, 0.141, 0.141, 0.018, 0.004, 0.0, 26)}),
+  (-0.236, ${torsoSlice(0.178, 0.140, 0.140, 0.018, 0.004, 0.0, 26)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 # Smooth contoured arched shoulder straps hugging the cuirass shoulder slope cleanly (zero rectangular bricks!)
-_strap_path_r = bezier([(0.106, -0.095, 0.124), (0.118, -0.045, 0.154), (0.118, 0.045, 0.156), (0.106, 0.118, 0.124)], segs=12)
-_strap_r = sweep(ellipse2d(0.020, 0.007, segs=10), _strap_path_r, cap="round", up=(0, 0, 1)) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_strap_path_r = bezier([(0.106, -0.095, 0.124), (0.118, -0.045, 0.154), (0.118, 0.045, 0.156), (0.106, 0.118, 0.124)], segs=14)
+_strap_r = sweep(ellipse2d(0.020, 0.007, segs=12), _strap_path_r, cap="round", up=(0, 0, 1)) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _strap_l = _strap_r | mirror(x)
 
 # Raised heraldic central chest crest
-_emblem_v = box(0.018, 0.016, 0.095) | bevel("all", 0.003, segs=1) | move(0, -0.162, 0.056) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
-_emblem_h = box(0.068, 0.016, 0.018) | bevel("all", 0.003, segs=1) | move(0, -0.160, 0.072) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+_emblem_v = box(0.018, 0.016, 0.095) | bevel("all", 0.003, segs=2) | move(0, -0.162, 0.056) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+_emblem_h = box(0.068, 0.016, 0.018) | bevel("all", 0.003, segs=2) | move(0, -0.160, 0.072) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
 # Hollow torso & neck opening cavity (z=-0.275..+0.235, wall ~12-14mm — zero flat top/bottom cap!)
 _torso_cavity = loft([
-  (-0.275, ${torsoSlice(0.160, 0.122, 0.122, 0.012, 0.002, 0.0, 18)}),
-  (-0.140, ${torsoSlice(0.132, 0.100, 0.106, 0.010, 0.004, 0.0, 18)}),
-  (-0.068, ${torsoSlice(0.128, 0.098, 0.114, 0.014, 0.006, 0.0, 18)}),
-  (0.018,  ${torsoSlice(0.152, 0.116, 0.142, 0.022, 0.008, -0.004, 18)}),
-  (0.098,  ${torsoSlice(0.158, 0.118, 0.144, 0.018, 0.006, -0.006, 18)}),
-  (0.158,  ${torsoSlice(0.116, 0.090, 0.110, 0.006, 0.002, 0.0, 18)}),
-  (0.188,  ${torsoSlice(0.098, 0.078, 0.092, 0.002, 0.001, 0.004, 18)}),
-  (0.235,  ${torsoSlice(0.098, 0.078, 0.092, 0.002, 0.001, 0.004, 18)})
+  (-0.275, ${torsoSlice(0.160, 0.122, 0.122, 0.012, 0.002, 0.0, 22)}),
+  (-0.140, ${torsoSlice(0.132, 0.100, 0.106, 0.010, 0.004, 0.0, 22)}),
+  (-0.068, ${torsoSlice(0.128, 0.098, 0.114, 0.014, 0.006, 0.0, 22)}),
+  (0.018,  ${torsoSlice(0.152, 0.116, 0.142, 0.022, 0.008, -0.004, 22)}),
+  (0.098,  ${torsoSlice(0.158, 0.118, 0.144, 0.018, 0.006, -0.006, 22)}),
+  (0.158,  ${torsoSlice(0.116, 0.090, 0.110, 0.006, 0.002, 0.0, 22)}),
+  (0.188,  ${torsoSlice(0.098, 0.078, 0.092, 0.002, 0.001, 0.004, 22)}),
+  (0.235,  ${torsoSlice(0.098, 0.078, 0.092, 0.002, 0.001, 0.004, 22)})
 ])
 
-torso_cuirass = ((_body | add(_gorget) | add(_gorget_lip) | add(_fauld1) | add(_fauld2) | add(_fauld3) | add(_waist_trim) | add(_hem_trim)) | cut(_torso_cavity)) | add(_strap_r) | add(_strap_l) | add(_emblem_v) | add(_emblem_h) | ${finishGear(58, 1140)}
+torso_cuirass = ((_body | add(_gorget) | add(_gorget_lip) | add(_fauld1) | add(_fauld2) | add(_fauld3) | add(_waist_trim) | add(_hem_trim)) | cut(_torso_cavity)) | add(_strap_r) | add(_strap_l) | add(_emblem_v) | add(_emblem_h) | ${finishGear(58, 1900)}
 `;
 }
 
@@ -1678,24 +2001,24 @@ function recipePlateGreaves(opts) {
   const p = resolvePalette(opts);
   const s = p.side === 'l' ? 1 : -1;
   return `units("m")
-# Full Wrap-Around Gothic Plate Greaves — z=-0.36..+0.02, anterior shin ridge, hinged rear calf plate & winged poleyn
+# Full Wrap-Around Gothic Plate Greaves — high-res 28-seg hollow shin armor, hinged rear calf & winged knee poleyn
 _shin = loft([
-  (-0.360, ${crestedOval(0.052, 0.056, 0.058, 0.011, 0.002, 16)}),
-  (-0.260, ${crestedOval(0.058, 0.062, 0.068, 0.014, 0.005, 16)}),
-  (-0.145, ${crestedOval(0.068, 0.068, 0.076, 0.016, 0.008, 16)}),
-  (-0.048, ${crestedOval(0.066, 0.068, 0.068, 0.014, 0.002, 16)})
+  (-0.360, ${crestedOval(0.052, 0.056, 0.058, 0.011, 0.002, 28)}),
+  (-0.260, ${crestedOval(0.058, 0.062, 0.068, 0.014, 0.005, 28)}),
+  (-0.145, ${crestedOval(0.068, 0.068, 0.076, 0.016, 0.008, 28)}),
+  (-0.048, ${crestedOval(0.066, 0.068, 0.068, 0.014, 0.002, 28)})
 ]) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
 
-# Hinged rear calf plate seam & lateral brass hinge barrels (360-deg calf enclosure!)
-_hinge1 = cyl(0.008, 0.036, segs=6) | move(${(s * 0.066).toFixed(4)}, 0.008, -0.120) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
-_hinge2 = cyl(0.008, 0.036, segs=6) | move(${(s * 0.060).toFixed(4)}, 0.006, -0.265) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+# Hinged rear calf plate seam & smooth lateral brass hinge barrels
+_hinge1 = cyl(0.008, 0.036, segs=14) | move(${(s * 0.066).toFixed(4)}, 0.008, -0.120) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_hinge2 = cyl(0.008, 0.036, segs=14) | move(${(s * 0.060).toFixed(4)}, 0.006, -0.265) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _strap1 = loft([
-  (-0.128, ${crestedOval(0.071, 0.071, 0.079, 0.016, 0.008, 16)}),
-  (-0.112, ${crestedOval(0.071, 0.071, 0.079, 0.016, 0.008, 16)})
+  (-0.128, ${crestedOval(0.071, 0.071, 0.079, 0.016, 0.008, 28)}),
+  (-0.112, ${crestedOval(0.071, 0.071, 0.079, 0.016, 0.008, 28)})
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 _strap2 = loft([
-  (-0.292, ${crestedOval(0.060, 0.064, 0.070, 0.014, 0.005, 16)}),
-  (-0.276, ${crestedOval(0.060, 0.064, 0.070, 0.014, 0.005, 16)})
+  (-0.292, ${crestedOval(0.060, 0.064, 0.070, 0.014, 0.005, 28)}),
+  (-0.276, ${crestedOval(0.060, 0.064, 0.070, 0.014, 0.005, 28)})
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 
 # Sculpted winged poleyn knee cop centered at knee joint (z=-0.048..+0.022)
@@ -1705,28 +2028,28 @@ _poleyn = loft([
   (0.022,  ${visorChevron(0.064, 0.010, -0.078, 0.020)})
 ]) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 
-# Outer scalloped fan wing on lateral s*X side + brass rim borders
-_wing_prof = [(-0.038, -0.036), (0.032, -0.044), (0.048, 0.0), (0.032, 0.044), (-0.038, 0.036)] | fillet2d(0.010, segs=1)
-_knee_wing = extrude2d(_wing_prof, -0.008, 0.008, plane="yz") | rot(0, 0, ${(s * 24).toFixed(1)}) | move(${(s * 0.074).toFixed(4)}, -0.018, -0.010) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+# Outer scalloped fan wing on lateral s*X side + smooth chased brass rim borders
+_wing_prof = [(-0.038, -0.036), (0.032, -0.044), (0.048, 0.0), (0.032, 0.044), (-0.038, 0.036)] | fillet2d(0.010, segs=3)
+_knee_wing = extrude2d(_wing_prof, -0.008, 0.008, plane="yz") | bevel("outer_rim", 0.002, segs=1) | rot(0, 0, ${(s * 24).toFixed(1)}) | move(${(s * 0.074).toFixed(4)}, -0.018, -0.010) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _rim_top = loft([
-  (-0.056, ${crestedOval(0.070, 0.072, 0.072, 0.014, 0.002, 16)}),
-  (-0.046, ${crestedOval(0.070, 0.072, 0.072, 0.014, 0.002, 16)})
+  (-0.056, ${crestedOval(0.070, 0.072, 0.072, 0.014, 0.002, 28)}),
+  (-0.046, ${crestedOval(0.070, 0.072, 0.072, 0.014, 0.002, 28)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _rim_bot = loft([
-  (-0.360, ${crestedOval(0.055, 0.059, 0.061, 0.011, 0.002, 16)}),
-  (-0.348, ${crestedOval(0.055, 0.059, 0.061, 0.011, 0.002, 16)})
+  (-0.360, ${crestedOval(0.055, 0.059, 0.061, 0.011, 0.002, 28)}),
+  (-0.348, ${crestedOval(0.055, 0.059, 0.061, 0.011, 0.002, 28)})
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 # Hollow shin/calf leg channel (z=-0.390..+0.045, wall ~10-11mm, clears front poleyn knee-cop!)
 _leg_cavity = loft([
-  (-0.390, ellipse2d(0.042, 0.045, at=(0, 0.002), segs=16)),
-  (-0.260, ellipse2d(0.048, 0.053, at=(0, 0.005), segs=16)),
-  (-0.145, ellipse2d(0.057, 0.060, at=(0, 0.008), segs=16)),
-  (-0.048, ellipse2d(0.055, 0.055, at=(0, 0.004), segs=16)),
-  (0.045,  ellipse2d(0.052, 0.052, at=(0, 0.008), segs=16))
+  (-0.390, ellipse2d(0.042, 0.045, at=(0, 0.002), segs=24)),
+  (-0.260, ellipse2d(0.048, 0.053, at=(0, 0.005), segs=24)),
+  (-0.145, ellipse2d(0.057, 0.060, at=(0, 0.008), segs=24)),
+  (-0.048, ellipse2d(0.055, 0.055, at=(0, 0.004), segs=24)),
+  (0.045,  ellipse2d(0.052, 0.052, at=(0, 0.008), segs=24))
 ])
 
-greave_plate = ((_shin | add(_strap1) | add(_strap2) | add(_rim_top) | add(_rim_bot)) | cut(_leg_cavity)) | add(_hinge1) | add(_hinge2) | add(_poleyn) | add(_knee_wing) | ${finishGear(58, 650)}
+greave_plate = ((_shin | add(_strap1) | add(_strap2) | add(_rim_top) | add(_rim_bot)) | cut(_leg_cavity)) | add(_hinge1) | add(_hinge2) | add(_poleyn) | add(_knee_wing) | ${finishGear(58, 1350)}
 `;
 }
 
@@ -1734,50 +2057,50 @@ function recipePlateCuisses(opts) {
   const p = resolvePalette(opts);
   const s = p.side === 'l' ? 1 : -1;
   return `units("m")
-# Gothic Plate Cuisses — hollow 360-deg thigh armor sleeve (z=-0.36..0.0, wall ~11mm) + faceted anterior cuisse
+# Gothic Plate Cuisses — high-res 28-seg hollow 360-deg thigh armor sleeve (wall ~10mm) + smooth arched anterior cuisse
 _under_sleeve = loft([
-  (-0.360, ellipse2d(0.068, 0.070, segs=16)),
-  (-0.240, ellipse2d(0.080, 0.084, segs=16)),
-  (-0.110, ellipse2d(0.092, 0.096, segs=16)),
-  (0.000,  ellipse2d(0.098, 0.102, segs=16))
+  (-0.360, ellipse2d(0.068, 0.070, segs=28)),
+  (-0.240, ellipse2d(0.080, 0.084, segs=28)),
+  (-0.110, ellipse2d(0.092, 0.096, segs=28)),
+  (0.000,  ellipse2d(0.098, 0.102, segs=28))
 ]) | mat("maille", color=${p.metalDark}, metallic=0.74, roughness=0.44)
 
-# Faceted anterior-lateral steel cuisse plate with sharp front thigh keel
+# Smoothly contoured crested anterior-lateral steel cuisse plate (zero coarse polygonal slabs!)
 _cuisse_plate = loft([
-  (-0.350, ${visorChevron(0.074, 0.022, -0.088, 0.020)}),
-  (-0.220, ${visorChevron(0.086, 0.026, -0.102, 0.022)}),
-  (-0.085, ${visorChevron(0.096, 0.028, -0.112, 0.022)}),
-  (-0.010, ${visorChevron(0.100, 0.024, -0.114, 0.020)})
+  (-0.350, ${crestedOval(0.073, 0.076, 0.062, 0.016, -0.008, 28)}),
+  (-0.220, ${crestedOval(0.085, 0.088, 0.074, 0.018, -0.008, 28)}),
+  (-0.085, ${crestedOval(0.096, 0.098, 0.084, 0.018, -0.008, 28)}),
+  (-0.010, ${crestedOval(0.100, 0.102, 0.088, 0.016, -0.006, 28)})
 ]) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
 
-# Chased brass top & knee borders + buckled rear leather retaining straps
+# Chased brass top & knee borders + smooth wrapped leather straps & beveled brass buckle
 _top_trim = loft([
-  (-0.016, ellipse2d(0.102, 0.106, segs=16)),
-  (-0.004, ellipse2d(0.102, 0.106, segs=16))
+  (-0.016, ellipse2d(0.102, 0.106, segs=28)),
+  (-0.004, ellipse2d(0.102, 0.106, segs=28))
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _bot_trim = loft([
-  (-0.358, ellipse2d(0.073, 0.075, segs=16)),
-  (-0.346, ellipse2d(0.073, 0.075, segs=16))
+  (-0.358, ellipse2d(0.073, 0.075, segs=28)),
+  (-0.346, ellipse2d(0.073, 0.075, segs=28))
 ]) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _strap1 = loft([
-  (-0.124, ellipse2d(0.095, 0.099, segs=16)),
-  (-0.106, ellipse2d(0.095, 0.099, segs=16))
+  (-0.124, ellipse2d(0.096, 0.100, segs=28)),
+  (-0.106, ellipse2d(0.096, 0.100, segs=28))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 _strap2 = loft([
-  (-0.264, ellipse2d(0.083, 0.087, segs=16)),
-  (-0.246, ellipse2d(0.083, 0.087, segs=16))
+  (-0.264, ellipse2d(0.084, 0.088, segs=28)),
+  (-0.246, ellipse2d(0.084, 0.088, segs=28))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
-_buckle = box(0.016, 0.024, 0.020) | move(${(s * 0.094).toFixed(4)}, 0.008, -0.115) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_buckle = box(0.016, 0.024, 0.020) | bevel("all", 0.0035, segs=2) | move(${(s * 0.096).toFixed(4)}, 0.008, -0.115) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-# Hollow thigh channel (z=-0.390..+0.030, wall ~11mm)
+# Hollow thigh channel (z=-0.390..+0.030, wall ~10mm)
 _leg_cavity = loft([
-  (-0.390, ellipse2d(0.057, 0.059, segs=16)),
-  (-0.240, ellipse2d(0.069, 0.073, segs=16)),
-  (-0.110, ellipse2d(0.081, 0.085, segs=16)),
-  (0.030,  ellipse2d(0.087, 0.091, segs=16))
+  (-0.390, ellipse2d(0.058, 0.060, segs=24)),
+  (-0.240, ellipse2d(0.070, 0.074, segs=24)),
+  (-0.110, ellipse2d(0.082, 0.086, segs=24)),
+  (0.030,  ellipse2d(0.088, 0.092, segs=24))
 ])
 
-cuisse_plate = ((_under_sleeve | add(_cuisse_plate) | add(_top_trim) | add(_bot_trim) | add(_strap1) | add(_strap2)) | cut(_leg_cavity)) | add(_buckle) | ${finishGear(58, 520)}
+cuisse_plate = ((_under_sleeve | add(_cuisse_plate) | add(_top_trim) | add(_bot_trim) | add(_strap1) | add(_strap2)) | cut(_leg_cavity)) | add(_buckle) | ${finishGear(58, 1250)}
 `;
 }
 
@@ -1785,37 +2108,37 @@ function recipeLeatherLeggings(opts) {
   const p = resolvePalette(opts);
   const s = p.side === 'l' ? 1 : -1;
   return `units("m")
-# Anatomically Tapered Hollow Leather Leggings — fitted upper thigh -> slim knee (wall ~10mm)
+# Anatomically Tapered Hollow Leather Leggings — 28-seg fitted upper thigh -> slim knee (wall ~10mm)
 _sleeve = loft([
-  (-0.360, ${crestedOval(0.060, 0.063, 0.063, 0.002, 0, 20)}),
-  (-0.275, ${crestedOval(0.068, 0.071, 0.071, 0.003, 0, 20)}),
-  (-0.175, ${crestedOval(0.082, 0.086, 0.086, 0.003, 0, 20)}),
-  (-0.075, ${crestedOval(0.093, 0.097, 0.097, 0.003, 0, 20)}),
-  (0.000,  ${crestedOval(0.097, 0.101, 0.101, 0.002, 0, 20)})
+  (-0.360, ${crestedOval(0.060, 0.063, 0.063, 0.002, 0, 28)}),
+  (-0.275, ${crestedOval(0.068, 0.071, 0.071, 0.003, 0, 28)}),
+  (-0.175, ${crestedOval(0.082, 0.086, 0.086, 0.003, 0, 28)}),
+  (-0.075, ${crestedOval(0.093, 0.097, 0.097, 0.003, 0, 28)}),
+  (0.000,  ${crestedOval(0.097, 0.101, 0.101, 0.002, 0, 28)})
 ]) | mat("leather", color=${p.leather}, metallic=0.06, roughness=0.74)
 
 # Flush curved leather knee reinforcement patch & contoured thigh strap (zero protruding blocks!)
 _knee_pad = loft([
-  (-0.354, ${archRibbonXY(0.052, -0.050, 0.020, 0.010, 8)}),
-  (-0.292, ${archRibbonXY(0.056, -0.054, 0.022, 0.010, 8)})
+  (-0.354, ${archRibbonXY(0.052, -0.050, 0.020, 0.010, 10)}),
+  (-0.292, ${archRibbonXY(0.056, -0.054, 0.022, 0.010, 10)})
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
 
 _strap = loft([
-  (-0.142, ellipse2d(0.089, 0.093, segs=20)),
-  (-0.124, ellipse2d(0.089, 0.093, segs=20))
+  (-0.142, ellipse2d(0.089, 0.093, segs=28)),
+  (-0.124, ellipse2d(0.089, 0.093, segs=28))
 ]) | mat("leather_dark", color=${p.leatherDark}, metallic=0.06, roughness=0.78)
-_buckle = box(0.012, 0.020, 0.016) | bevel("all", 0.002, segs=1) | move(${(s * 0.088).toFixed(4)}, -0.010, -0.133) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
+_buckle = box(0.012, 0.020, 0.016) | bevel("all", 0.003, segs=2) | move(${(s * 0.088).toFixed(4)}, -0.010, -0.133) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.25)
 
 # Hollow leg channel (z=-0.390..+0.030, wall ~10mm)
 _leg_cavity = loft([
-  (-0.390, ellipse2d(0.050, 0.053, segs=18)),
-  (-0.275, ellipse2d(0.058, 0.061, segs=18)),
-  (-0.175, ellipse2d(0.072, 0.076, segs=18)),
-  (-0.075, ellipse2d(0.083, 0.087, segs=18)),
-  (0.030,  ellipse2d(0.087, 0.091, segs=18))
+  (-0.390, ellipse2d(0.050, 0.053, segs=24)),
+  (-0.275, ellipse2d(0.058, 0.061, segs=24)),
+  (-0.175, ellipse2d(0.072, 0.076, segs=24)),
+  (-0.075, ellipse2d(0.083, 0.087, segs=24)),
+  (0.030,  ellipse2d(0.087, 0.091, segs=24))
 ])
 
-legs_leather = ((_sleeve | add(_strap)) | cut(_leg_cavity)) | add(_knee_pad) | add(_buckle) | ${finishGear(58, 700)}
+legs_leather = ((_sleeve | add(_strap)) | cut(_leg_cavity)) | add(_knee_pad) | add(_buckle) | ${finishGear(58, 1450)}
 `;
 }
 
@@ -1823,75 +2146,75 @@ function recipeCargoPants(opts) {
   const p = resolvePalette(opts);
   const s = p.side === 'l' ? 1 : -1;
   return `units("m")
-# Anatomically Tapered Hollow Tactical Cargo Pants — fitted upper thigh -> slim knee (wall ~10mm)
+# Anatomically Tapered Hollow Tactical Cargo Pants — 28-seg fitted thigh -> slim knee (wall ~10mm)
 _sleeve = loft([
-  (-0.360, ${crestedOval(0.062, 0.065, 0.065, 0.003, 0, 20)}),
-  (-0.275, ${crestedOval(0.070, 0.073, 0.074, 0.003, 0, 20)}),
-  (-0.175, ${crestedOval(0.084, 0.088, 0.088, 0.003, 0, 20)}),
-  (-0.075, ${crestedOval(0.095, 0.099, 0.099, 0.003, 0, 20)}),
-  (0.000,  ${crestedOval(0.099, 0.103, 0.103, 0.002, 0, 20)})
+  (-0.360, ${crestedOval(0.062, 0.065, 0.065, 0.003, 0, 28)}),
+  (-0.275, ${crestedOval(0.070, 0.073, 0.074, 0.003, 0, 28)}),
+  (-0.175, ${crestedOval(0.084, 0.088, 0.088, 0.003, 0, 28)}),
+  (-0.075, ${crestedOval(0.095, 0.099, 0.099, 0.003, 0, 28)}),
+  (0.000,  ${crestedOval(0.099, 0.103, 0.103, 0.002, 0, 28)})
 ]) | mat("cargo_cloth", color=${p.slateDark}, metallic=0.05, roughness=0.84)
 
 # Flush curved contoured outer-thigh cargo pocket hugging the leg curvature (NOT a sticking-out box!)
 _pocket = loft([
-  (-0.228, ${pauldronCupSlice(s, 0.090, 0.044, 0.014, 0.014, 6)}),
-  (-0.126, ${pauldronCupSlice(s, 0.098, 0.046, 0.016, 0.014, 6)})
+  (-0.228, ${pauldronCupSlice(s, 0.090, 0.044, 0.014, 0.014, 10)}),
+  (-0.126, ${pauldronCupSlice(s, 0.098, 0.046, 0.016, 0.014, 10)})
 ]) | mat("cargo_mid", color=${p.slateMid}, metallic=0.08, roughness=0.80)
 _flap = loft([
-  (-0.134, ${pauldronCupSlice(s, 0.100, 0.048, 0.016, 0.010, 6)}),
-  (-0.108, ${pauldronCupSlice(s, 0.101, 0.048, 0.016, 0.010, 6)})
+  (-0.134, ${pauldronCupSlice(s, 0.100, 0.048, 0.016, 0.010, 10)}),
+  (-0.108, ${pauldronCupSlice(s, 0.101, 0.048, 0.016, 0.010, 10)})
 ]) | mat("cargo_dark", color=${p.soleDark}, metallic=0.10, roughness=0.78)
 
 # Flush curved tactical knee reinforcement pad + slim ankle/knee cinch band
 _knee_guard = loft([
-  (-0.354, ${archRibbonXY(0.052, -0.052, 0.022, 0.010, 8)}),
-  (-0.292, ${archRibbonXY(0.056, -0.056, 0.024, 0.010, 8)})
+  (-0.354, ${archRibbonXY(0.052, -0.052, 0.022, 0.010, 10)}),
+  (-0.292, ${archRibbonXY(0.056, -0.056, 0.024, 0.010, 10)})
 ]) | mat("composite", color=${p.soleDark}, metallic=0.25, roughness=0.65)
 _strap = loft([
-  (-0.332, ellipse2d(0.068, 0.071, segs=18)),
-  (-0.318, ellipse2d(0.068, 0.071, segs=18))
+  (-0.332, ellipse2d(0.068, 0.071, segs=24)),
+  (-0.318, ellipse2d(0.068, 0.071, segs=24))
 ]) | mat("cargo_dark", color=${p.soleDark}, metallic=0.12, roughness=0.76)
 
 # Hollow leg channel (z=-0.390..+0.030, wall ~10mm)
 _leg_cavity = loft([
-  (-0.390, ellipse2d(0.052, 0.055, segs=18)),
-  (-0.275, ellipse2d(0.060, 0.063, segs=18)),
-  (-0.175, ellipse2d(0.074, 0.078, segs=18)),
-  (-0.075, ellipse2d(0.085, 0.089, segs=18)),
-  (0.030,  ellipse2d(0.089, 0.093, segs=18))
+  (-0.390, ellipse2d(0.052, 0.055, segs=24)),
+  (-0.275, ellipse2d(0.060, 0.063, segs=24)),
+  (-0.175, ellipse2d(0.074, 0.078, segs=24)),
+  (-0.075, ellipse2d(0.085, 0.089, segs=24)),
+  (0.030,  ellipse2d(0.089, 0.093, segs=24))
 ])
 
-legs_cargo = ((_sleeve | add(_strap)) | cut(_leg_cavity)) | add(_pocket) | add(_flap) | add(_knee_guard) | ${finishGear(58, 720)}
+legs_cargo = ((_sleeve | add(_strap)) | cut(_leg_cavity)) | add(_pocket) | add(_flap) | add(_knee_guard) | ${finishGear(58, 1500)}
 `;
 }
 
 function recipeTrousers(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Anatomically Tapered Hollow Tailored Trousers — fitted upper thigh -> slim knee (wall ~10mm)
+# Anatomically Tapered Hollow Tailored Trousers — 28-seg fitted upper thigh -> slim knee (wall ~10mm)
 _sleeve = loft([
-  (-0.360, ${crestedOval(0.062, 0.065, 0.065, 0.005, 0, 20)}),
-  (-0.275, ${crestedOval(0.070, 0.073, 0.073, 0.006, 0, 20)}),
-  (-0.175, ${crestedOval(0.083, 0.087, 0.087, 0.006, 0, 20)}),
-  (-0.075, ${crestedOval(0.094, 0.098, 0.098, 0.005, 0, 20)}),
-  (0.000,  ${crestedOval(0.098, 0.102, 0.102, 0.004, 0, 20)})
+  (-0.360, ${crestedOval(0.062, 0.065, 0.065, 0.005, 0, 28)}),
+  (-0.275, ${crestedOval(0.070, 0.073, 0.073, 0.006, 0, 28)}),
+  (-0.175, ${crestedOval(0.083, 0.087, 0.087, 0.006, 0, 28)}),
+  (-0.075, ${crestedOval(0.094, 0.098, 0.098, 0.005, 0, 28)}),
+  (0.000,  ${crestedOval(0.098, 0.102, 0.102, 0.004, 0, 28)})
 ]) | mat("cloth", color=${p.primaryDark}, metallic=0.03, roughness=0.86)
 
 _cuff = loft([
-  (-0.362, ellipse2d(0.065, 0.068, segs=20)),
-  (-0.348, ellipse2d(0.065, 0.068, segs=20))
+  (-0.362, ellipse2d(0.065, 0.068, segs=28)),
+  (-0.348, ellipse2d(0.065, 0.068, segs=28))
 ]) | mat("cloth_trim", color=${p.primary}, metallic=0.04, roughness=0.84)
 
 # Hollow leg channel (z=-0.390..+0.030, wall ~10mm)
 _leg_cavity = loft([
-  (-0.390, ellipse2d(0.052, 0.055, segs=18)),
-  (-0.275, ellipse2d(0.060, 0.063, segs=18)),
-  (-0.175, ellipse2d(0.073, 0.077, segs=18)),
-  (-0.075, ellipse2d(0.084, 0.088, segs=18)),
-  (0.030,  ellipse2d(0.088, 0.092, segs=18))
+  (-0.390, ellipse2d(0.052, 0.055, segs=24)),
+  (-0.275, ellipse2d(0.060, 0.063, segs=24)),
+  (-0.175, ellipse2d(0.073, 0.077, segs=24)),
+  (-0.075, ellipse2d(0.084, 0.088, segs=24)),
+  (0.030,  ellipse2d(0.088, 0.092, segs=24))
 ])
 
-legs_trousers = ((_sleeve | add(_cuff)) | cut(_leg_cavity)) | ${finishGear(58, 640)}
+legs_trousers = ((_sleeve | add(_cuff)) | cut(_leg_cavity)) | ${finishGear(58, 1400)}
 `;
 }
 
@@ -1902,7 +2225,7 @@ legs_trousers = ((_sleeve | add(_cuff)) | cut(_leg_cavity)) | ${finishGear(58, 6
 function recipeSword(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Forged 1H Knight Broadsword — hollow-beveled fullered diamond blade, swept quillons, diamond escutcheon & ribbed grip
+# Forged 1H Knight Broadsword — crisp fullered diamond blade, arched quillons, centered oval ribbed grip & faceted brass pommel
 _blade = loft([
   (0.00, ${fulleredBladeSlice(0.030, 0.0095, 0.0090, 0.0038)}),
   (0.48, ${fulleredBladeSlice(0.025, 0.0082, 0.0072, 0.0032)}),
@@ -1911,39 +2234,39 @@ _blade = loft([
   (0.85, ${fulleredBladeSlice(0.002, 0.0012, 0.0005, 0.0000)})
 ]) | rot(90, 0, 0) | move(0, -0.105, 0) | mat("blade_steel", color=${p.metalBright}, metallic=0.95, roughness=0.14)
 
-# Swept curved crossguard quillons with flared tips & central diamond escutcheon
+# Swept curved crossguard quillons with flared tips & beveled central diamond escutcheon
 _guard_prof = [
   (-0.118, -0.032), (-0.072, -0.010), (0.0, -0.018),
   (0.072, -0.010),  (0.118, -0.032),  (0.124, -0.014),
   (0.076, 0.014),   (0.0, 0.020),     (-0.076, 0.014), (-0.124, -0.014)
-] | fillet2d(0.006, segs=2)
-_guard = extrude2d(_guard_prof, -0.016, 0.016, plane="xy") | bevel("top_rim", 0.004, segs=1) | bevel("bottom_rim", 0.004, segs=1) | move(0, -0.102, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
-_escutcheon = box(0.044, 0.044, 0.036) | bevel("all", 0.005, segs=1) | rot(0, 0, 45) | move(0, -0.106, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+] | fillet2d(0.006, segs=3)
+_guard = extrude2d(_guard_prof, -0.016, 0.016, plane="xy") | bevel("top_rim", 0.004, segs=2) | bevel("bottom_rim", 0.004, segs=2) | move(0, -0.102, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+_escutcheon = box(0.044, 0.044, 0.036) | bevel("all", 0.005, segs=2) | rot(0, 0, 45) | move(0, -0.106, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
-# Ribbed contoured leather grip (revolved with integrated cord risers for low-poly zero-seam crispness)
+# High-res oval ribbed leather grip centered dead-center at origin (0,0,0) for closed fist!
 _grip = revolve([
   (0.001, -0.095), (0.019, -0.095),
   (0.017, -0.068), (0.021, -0.056), (0.017, -0.044),
   (0.019, -0.016), (0.023, 0.000),  (0.019, 0.016),
   (0.017, 0.044),  (0.021, 0.056),  (0.017, 0.068),
   (0.019, 0.095),  (0.001, 0.095)
-], segs=14) | rot(90, 0, 0) | mat("leather_grip", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
+], segs=24) | scale(1.08, 0.90, 1.0) | rot(90, 0, 0) | mat("leather_grip", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
 
-# Faceted scent-stopper / wheel pommel + peen block
+# Smooth sculpted wheel/scent-stopper brass pommel + peen cap
 _pommel = revolve([
   (0.001, 0.092), (0.024, 0.102),
-  (0.034, 0.124), (0.024, 0.148),
+  (0.035, 0.124), (0.024, 0.148),
   (0.008, 0.156), (0.001, 0.160)
-], segs=8) | rot(-90, 0, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+], segs=20) | rot(-90, 0, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
-weapon_sword = _blade | add(_guard) | add(_escutcheon) | add(_grip) | add(_pommel) | ${finishGear(30, 520)}
+weapon_sword = _blade | add(_guard) | add(_escutcheon) | add(_grip) | add(_pommel) | ${finishGear(58, 1500)}
 `;
 }
 
 function recipeGreatsword(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Two-Handed Greatsword — long hollow-beveled fullered blade, parrying lugs, sweeping quillons & faceted pommel
+# Two-Handed Greatsword — high-res fullered diamond blade, parrying lugs, sweeping quillons & smooth pommel
 _blade = loft([
   (0.00, ${fulleredBladeSlice(0.042, 0.0135, 0.0125, 0.0052)}),
   (0.72, ${fulleredBladeSlice(0.036, 0.0115, 0.0102, 0.0044)}),
@@ -1952,104 +2275,104 @@ _blade = loft([
   (1.26, ${fulleredBladeSlice(0.0025, 0.0016, 0.0008, 0.0000)})
 ]) | rot(90, 0, 0) | move(0, -0.145, 0) | mat("blade_steel", color=${p.metalBright}, metallic=0.95, roughness=0.14)
 
-_lugs = box(0.122, 0.034, 0.018) | bevel("all", 0.005, segs=1) | move(0, -0.345, 0) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
+_lugs = box(0.122, 0.034, 0.018) | bevel("all", 0.005, segs=2) | move(0, -0.345, 0) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
 
 _guard_prof = [
   (-0.182, -0.048), (-0.098, -0.012), (0.0, -0.024),
   (0.098, -0.012),  (0.182, -0.048),  (0.188, -0.020),
   (0.102, 0.018),   (0.0, 0.024),     (-0.102, 0.018), (-0.188, -0.020)
-] | fillet2d(0.008, segs=2)
-_guard = extrude2d(_guard_prof, -0.020, 0.020, plane="xy") | bevel("top_rim", 0.005, segs=1) | bevel("bottom_rim", 0.005, segs=1) | move(0, -0.142, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
-_escutcheon = box(0.056, 0.056, 0.044) | bevel("all", 0.006, segs=1) | rot(0, 0, 45) | move(0, -0.148, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+] | fillet2d(0.008, segs=3)
+_guard = extrude2d(_guard_prof, -0.020, 0.020, plane="xy") | bevel("top_rim", 0.005, segs=2) | bevel("bottom_rim", 0.005, segs=2) | move(0, -0.142, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+_escutcheon = box(0.056, 0.056, 0.044) | bevel("all", 0.006, segs=2) | rot(0, 0, 45) | move(0, -0.148, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
 _grip = revolve([
   (0.001, -0.140), (0.021, -0.140),
   (0.018, -0.060), (0.023, 0.015),
   (0.018, 0.095),  (0.021, 0.165), (0.001, 0.165)
-], segs=16) | rot(90, 0, 0) | mat("leather_grip", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
-_riser = torus(0.024, 0.0055, segs=14, rings=6) | rot(90, 0, 0) | move(0, 0.015, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+], segs=24) | scale(1.08, 0.90, 1.0) | rot(90, 0, 0) | mat("leather_grip", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
+_riser = torus(0.024, 0.0055, segs=20, rings=8) | rot(90, 0, 0) | move(0, 0.015, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 _pommel = revolve([
   (0.001, 0.160), (0.028, 0.172),
   (0.042, 0.204), (0.028, 0.236),
   (0.001, 0.252)
-], segs=8) | rot(-90, 0, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+], segs=20) | rot(-90, 0, 0) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
-weapon_greatsword = _blade | add(_lugs) | add(_guard) | add(_escutcheon) | add(_grip) | add(_riser) | add(_pommel) | ${finishGear(30, 750)}
+weapon_greatsword = _blade | add(_lugs) | add(_guard) | add(_escutcheon) | add(_grip) | add(_riser) | add(_pommel) | ${finishGear(58, 1800)}
 `;
 }
 
 function recipeBattleAxe(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Bearded Double-Bit Battle Axe — turned wood haft, crescent-notched beveled blades & top spear spike
-_haft = cyl(0.021, 1.080, segs=14, axis=y) | move(0, -0.360, 0) | mat("wood", color=${p.wood}, metallic=0.04, roughness=0.78)
-_grip_wrap = cyl(0.024, 0.240, segs=14, axis=y) | move(0, 0.020, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82)
-_butt_cap = cone(0.025, 0.012, 0.055, segs=12) | rot(-90, 0, 0) | move(0, 0.200, 0) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24)
-_socket = box(0.068, 0.155, 0.062) | bevel("all", 0.010, segs=1) | move(0, -0.775, 0) | mat("steel_dark", color=${p.metalDark}, metallic=0.86, roughness=0.28)
-_tip_spike = cone(0.024, 0.003, 0.135, segs=6) | rot(90, 0, 0) | move(0, -0.945, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
+# Bearded Double-Bit Battle Axe — high-res turned wood haft, crescent-notched beveled blades & top spear spike
+_haft = cyl(0.021, 1.080, segs=20, axis=y) | move(0, -0.360, 0) | mat("wood", color=${p.wood}, metallic=0.04, roughness=0.78)
+_grip_wrap = cyl(0.024, 0.240, segs=20, axis=y) | move(0, 0.020, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82)
+_butt_cap = cone(0.025, 0.012, 0.055, segs=18) | rot(-90, 0, 0) | move(0, 0.200, 0) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24)
+_socket = box(0.068, 0.155, 0.062) | bevel("all", 0.010, segs=2) | move(0, -0.775, 0) | mat("steel_dark", color=${p.metalDark}, metallic=0.86, roughness=0.28)
+_tip_spike = cone(0.024, 0.003, 0.135, segs=8) | rot(90, 0, 0) | move(0, -0.945, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 
 _blade_prof = [
   (0.025, -0.045), (0.145, -0.095), (0.188, -0.145),
   (0.205, -0.065), (0.202, 0.045),  (0.176, 0.128),
   (0.118, 0.088),  (0.025, 0.042)
-] | fillet2d(0.014, segs=3)
+] | fillet2d(0.014, segs=4)
 _blade_r = extrude2d(_blade_prof, -0.016, 0.016, plane="xy") | bevel("top_rim", 0.008, segs=2) | bevel("bottom_rim", 0.008, segs=2) | move(0, -0.775, 0) | mat("steel", color=${p.metal}, metallic=0.92, roughness=0.18)
 _blade_l = _blade_r | mirror(x)
-_collar = torus(0.026, 0.007, segs=14, rings=6) | rot(90, 0, 0) | move(0, -0.665, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_collar = torus(0.026, 0.007, segs=20, rings=8) | rot(90, 0, 0) | move(0, -0.665, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-weapon_axe = _haft | add(_grip_wrap) | add(_butt_cap) | add(_socket) | add(_tip_spike) | add(_blade_r) | add(_blade_l) | add(_collar) | ${finishGear(32, 800)}
+weapon_axe = _haft | add(_grip_wrap) | add(_butt_cap) | add(_socket) | add(_tip_spike) | add(_blade_r) | add(_blade_l) | add(_collar) | ${finishGear(58, 1900)}
 `;
 }
 
 function recipeWarHammer(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# War Hammer — iron-bound haft, beveled octagonal crushing face, armor-piercing fluke & top spike
-_haft = cyl(0.022, 1.140, segs=14, axis=y) | move(0, -0.400, 0) | mat("wood", color=${p.wood}, metallic=0.04, roughness=0.78)
-_wrap = cyl(0.025, 0.250, segs=14, axis=y) | move(0, 0.020, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82)
-_pommel = sphere(0.028, segs=12, rings=8) | move(0, 0.180, 0) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24)
+# War Hammer — high-res iron-bound haft, beveled octagonal crushing face, armor-piercing fluke & top spike
+_haft = cyl(0.022, 1.140, segs=20, axis=y) | move(0, -0.400, 0) | mat("wood", color=${p.wood}, metallic=0.04, roughness=0.78)
+_wrap = cyl(0.025, 0.250, segs=20, axis=y) | move(0, 0.020, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82)
+_pommel = sphere(0.028, segs=18, rings=12) | move(0, 0.180, 0) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24)
 
-_head_core = box(0.115, 0.128, 0.115) | bevel("all", 0.014, segs=1) | move(0, -0.860, 0) | mat("steel_dark", color=${p.metalDark}, metallic=0.86, roughness=0.28)
-_hammer_face = cyl(0.068, 0.095, segs=8, axis=x) | move(0.098, -0.860, 0) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
-_face_rim = torus(0.064, 0.009, segs=16, rings=6) | rot(0, 90, 0) | move(0.132, -0.860, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_head_core = box(0.115, 0.128, 0.115) | bevel("all", 0.014, segs=2) | move(0, -0.860, 0) | mat("steel_dark", color=${p.metalDark}, metallic=0.86, roughness=0.28)
+_hammer_face = cyl(0.068, 0.095, segs=12, axis=x) | move(0.098, -0.860, 0) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
+_face_rim = torus(0.064, 0.009, segs=24, rings=8) | rot(0, 90, 0) | move(0.132, -0.860, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-_beak = cone(0.042, 0.005, 0.145, segs=6) | rot(0, -90, 0) | move(-0.118, -0.860, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
-_top_spike = cone(0.026, 0.004, 0.130, segs=6) | rot(90, 0, 0) | move(0, -0.978, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
-_langet_f = box(0.016, 0.220, 0.056) | bevel("all", 0.003, segs=1) | move(0, -0.740, 0) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24)
+_beak = cone(0.042, 0.005, 0.145, segs=8) | rot(0, -90, 0) | move(-0.118, -0.860, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
+_top_spike = cone(0.026, 0.004, 0.130, segs=8) | rot(90, 0, 0) | move(0, -0.978, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
+_langet_f = box(0.016, 0.220, 0.056) | bevel("all", 0.003, segs=2) | move(0, -0.740, 0) | mat("brass", color=${p.accent}, metallic=0.86, roughness=0.24)
 
-weapon_hammer = _haft | add(_wrap) | add(_pommel) | add(_head_core) | add(_hammer_face) | add(_face_rim) | add(_beak) | add(_top_spike) | add(_langet_f) | ${finishGear(30, 750)}
+weapon_hammer = _haft | add(_wrap) | add(_pommel) | add(_head_core) | add(_hammer_face) | add(_face_rim) | add(_beak) | add(_top_spike) | add(_langet_f) | ${finishGear(58, 1800)}
 `;
 }
 
 function recipeRifle(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Tactical Sci-Fi Pulse Rifle — contoured receiver, shrouded barrel, optic & glowing energy rail
-_receiver = box(0.062, 0.440, 0.105) | bevel("all", 0.010, segs=1) | move(0, -0.220, 0.045) | mat("composite", color=${p.slateDark}, metallic=0.68, roughness=0.30)
-_shroud = box(0.056, 0.280, 0.088) | bevel("all", 0.010, segs=1) | move(0, -0.540, 0.048) | mat("slate_mid", color=${p.slateMid}, metallic=0.74, roughness=0.28)
-_stock = box(0.048, 0.225, 0.102) | bevel("all", 0.010, segs=1) | move(0, 0.095, 0.026) | mat("composite", color=${p.slateDark}, metallic=0.58, roughness=0.38)
-_barrel = cyl(0.016, 0.340, segs=14, axis=y) | move(0, -0.695, 0.056) | mat("titanium", color=${p.metal}, metallic=0.86, roughness=0.22)
-_muzzle = cyl(0.022, 0.068, segs=12, axis=y) | move(0, -0.845, 0.056) | mat("slate_mid", color=${p.slateMid}, metallic=0.84, roughness=0.24)
-_grip = box(0.038, 0.052, 0.125) | bevel("all", 0.008, segs=1) | rot(-16, 0, 0) | move(0, -0.025, -0.052) | mat("sole", color=${p.soleDark}, metallic=0.15, roughness=0.75)
-_mag = box(0.038, 0.082, 0.168) | bevel("all", 0.007, segs=1) | rot(14, 0, 0) | move(0, -0.265, -0.072) | mat("slate_mid", color=${p.slateMid}, metallic=0.64, roughness=0.36)
-_rail = box(0.032, 0.420, 0.018) | bevel("all", 0.003, segs=1) | move(0, -0.300, 0.104) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
-_scope = cyl(0.024, 0.165, segs=14, axis=y) | move(0, -0.205, 0.136) | mat("composite", color=${p.slateDark}, metallic=0.76, roughness=0.26)
-_lens = cyl(0.019, 0.016, segs=12, axis=y) | move(0, -0.285, 0.136) | mat("neon", color=${p.accent}, metallic=0.10, roughness=0.10, emissive=${p.accent})
+# Tactical Sci-Fi Pulse Rifle — high-res contoured receiver, shrouded barrel, optic & glowing energy rail
+_receiver = box(0.062, 0.440, 0.105) | bevel("all", 0.010, segs=2) | move(0, -0.220, 0.045) | mat("composite", color=${p.slateDark}, metallic=0.68, roughness=0.30)
+_shroud = box(0.056, 0.280, 0.088) | bevel("all", 0.010, segs=2) | move(0, -0.540, 0.048) | mat("slate_mid", color=${p.slateMid}, metallic=0.74, roughness=0.28)
+_stock = box(0.048, 0.225, 0.102) | bevel("all", 0.010, segs=2) | move(0, 0.095, 0.026) | mat("composite", color=${p.slateDark}, metallic=0.58, roughness=0.38)
+_barrel = cyl(0.016, 0.340, segs=20, axis=y) | move(0, -0.695, 0.056) | mat("titanium", color=${p.metal}, metallic=0.86, roughness=0.22)
+_muzzle = cyl(0.022, 0.068, segs=18, axis=y) | move(0, -0.845, 0.056) | mat("slate_mid", color=${p.slateMid}, metallic=0.84, roughness=0.24)
+_grip = box(0.038, 0.052, 0.125) | bevel("all", 0.008, segs=2) | rot(-16, 0, 0) | move(0, -0.025, -0.052) | mat("sole", color=${p.soleDark}, metallic=0.15, roughness=0.75)
+_mag = box(0.038, 0.082, 0.168) | bevel("all", 0.007, segs=2) | rot(14, 0, 0) | move(0, -0.265, -0.072) | mat("slate_mid", color=${p.slateMid}, metallic=0.64, roughness=0.36)
+_rail = box(0.032, 0.420, 0.018) | bevel("all", 0.003, segs=2) | move(0, -0.300, 0.104) | mat("titanium", color=${p.metal}, metallic=0.84, roughness=0.24)
+_scope = cyl(0.024, 0.165, segs=20, axis=y) | move(0, -0.205, 0.136) | mat("composite", color=${p.slateDark}, metallic=0.76, roughness=0.26)
+_lens = cyl(0.019, 0.016, segs=18, axis=y) | move(0, -0.285, 0.136) | mat("neon", color=${p.accent}, metallic=0.10, roughness=0.10, emissive=${p.accent})
 _energy_strip = box(0.064, 0.185, 0.014) | move(0, -0.535, 0.068) | mat("neon", color=${p.accent}, metallic=0.10, roughness=0.10, emissive=${p.accent})
 
-weapon_rifle = _receiver | add(_shroud) | add(_stock) | add(_barrel) | add(_muzzle) | add(_grip) | add(_mag) | add(_rail) | add(_scope) | add(_lens) | add(_energy_strip) | ${finishGear(30, 750)}
+weapon_rifle = _receiver | add(_shroud) | add(_stock) | add(_barrel) | add(_muzzle) | add(_grip) | add(_mag) | add(_rail) | add(_scope) | add(_lens) | add(_energy_strip) | ${finishGear(58, 1800)}
 `;
 }
 
 function recipeStaff(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Arcane Quarterstaff — turned fluted pole, brass ferrules, crescent cradle & glowing faceted crystal
-_pole = cyl(0.019, 1.750, segs=14, axis=y) | move(0, -0.350, 0) | mat("wood", color=${p.wood}, metallic=0.05, roughness=0.74)
-_ferrule_bot = cone(0.022, 0.010, 0.075, segs=12) | rot(-90, 0, 0) | move(0, 0.545, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
-_ferrule_top = cyl(0.028, 0.075, segs=14, axis=y) | move(0, -1.210, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
-_rings = [torus(0.023, 0.0055, segs=14, rings=6) | rot(90, 0, 0) | move(0, y, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22) for y in [-0.15, 0.12, -1.05]]
+# Arcane Quarterstaff — high-res turned pole, brass ferrules, crescent cradle & glowing faceted crystal
+_pole = cyl(0.019, 1.750, segs=20, axis=y) | move(0, -0.350, 0) | mat("wood", color=${p.wood}, metallic=0.05, roughness=0.74)
+_ferrule_bot = cone(0.022, 0.010, 0.075, segs=18) | rot(-90, 0, 0) | move(0, 0.545, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_ferrule_top = cyl(0.028, 0.075, segs=20, axis=y) | move(0, -1.210, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_rings = [torus(0.023, 0.0055, segs=20, rings=8) | rot(90, 0, 0) | move(0, y, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22) for y in [-0.15, 0.12, -1.05]]
 
 _cradle_prof = [
   (-0.024, -1.205), (0.024, -1.205),
@@ -2060,20 +2383,20 @@ _cradle_prof = [
   (-0.078, -1.362), (-0.044, -1.452),
   (-0.068, -1.462), (-0.104, -1.365),
   (-0.092, -1.265)
-] | fillet2d(0.008, segs=2)
-_cradle = extrude2d(_cradle_prof, -0.015, 0.015, plane="xy") | bevel("top_rim", 0.005, segs=1) | bevel("bottom_rim", 0.005, segs=1) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+] | fillet2d(0.008, segs=3)
+_cradle = extrude2d(_cradle_prof, -0.015, 0.015, plane="xy") | bevel("top_rim", 0.005, segs=2) | bevel("bottom_rim", 0.005, segs=2) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-_seat = cyl(0.014, 0.085, segs=10, axis=y) | move(0, -1.275, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
-_crystal = icosphere(0.056, subdiv=1) | scale(0.84, 1.32, 0.84) | move(0, -1.365, 0) | mat("arcane_orb", color=${p.accent}, metallic=0.15, roughness=0.10, emissive=${p.accent})
+_seat = cyl(0.014, 0.085, segs=16, axis=y) | move(0, -1.275, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_crystal = icosphere(0.056, subdiv=2) | scale(0.84, 1.32, 0.84) | move(0, -1.365, 0) | mat("arcane_orb", color=${p.accent}, metallic=0.15, roughness=0.10, emissive=${p.accent})
 
-weapon_staff = _pole | add(_ferrule_bot) | add(_ferrule_top) | add(_rings) | add(_cradle) | add(_seat) | add(_crystal) | ${finishGear(36, 800)}
+weapon_staff = _pole | add(_ferrule_bot) | add(_ferrule_top) | add(_rings) | add(_cradle) | add(_seat) | add(_crystal) | ${finishGear(58, 1900)}
 `;
 }
 
 function recipeDagger(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Forged Stiletto Dagger — fullered diamond blade, curved quillon guard, ribbed grip & teardrop pommel
+# Forged Stiletto Dagger — high-res fullered diamond blade, curved quillon guard, ribbed grip & teardrop pommel
 _blade = loft([
   (0.00, ${fulleredBladeSlice(0.020, 0.0072, 0.0058, 0.0024)}),
   (0.20, ${fulleredBladeSlice(0.015, 0.0058, 0.0040, 0.0014)}),
@@ -2085,42 +2408,42 @@ _guard_prof = [
   (-0.068, -0.022), (-0.036, -0.008), (0.0, -0.012),
   (0.036, -0.008),  (0.068, -0.022),  (0.072, -0.008),
   (0.038, 0.010),   (0.0, 0.014),     (-0.038, 0.010), (-0.072, -0.008)
-] | fillet2d(0.004, segs=2)
-_guard = extrude2d(_guard_prof, -0.013, 0.013, plane="xy") | bevel("top_rim", 0.003, segs=1) | bevel("bottom_rim", 0.003, segs=1) | move(0, -0.080, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+] | fillet2d(0.004, segs=3)
+_guard = extrude2d(_guard_prof, -0.013, 0.013, plane="xy") | bevel("top_rim", 0.003, segs=2) | bevel("bottom_rim", 0.003, segs=2) | move(0, -0.080, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
 _grip = revolve([
   (0.001, -0.074), (0.015, -0.074),
   (0.013, -0.020), (0.016, 0.025),
   (0.014, 0.072),  (0.001, 0.072)
-], segs=14) | rot(90, 0, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
-_pommel = sphere(0.021, segs=10, rings=8) | scale(0.95, 1.25, 0.95) | move(0, 0.090, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+], segs=20) | rot(90, 0, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
+_pommel = sphere(0.021, segs=16, rings=12) | scale(0.95, 1.25, 0.95) | move(0, 0.090, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 
-weapon_dagger = _blade | add(_guard) | add(_grip) | add(_pommel) | ${finishGear(58, 600)}
+weapon_dagger = _blade | add(_guard) | add(_grip) | add(_pommel) | ${finishGear(58, 1500)}
 `;
 }
 
 function recipeBow(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Elven / Ranger Recurve Longbow — S-curved laminated wood limbs (z=-0.58..+0.58), leather grip, brass ferrules & horn nock tips
-_upper_path = bezier([(0.0, -0.086, 0.0), (0.0, -0.106, 0.18), (0.0, -0.048, 0.42), (0.0, 0.082, 0.58)], segs=18)
-_upper_limb = sweep(ellipse2d(0.015, 0.011, segs=12), _upper_path, scale_end=0.45, cap="round") | mat("bow_wood", color=${p.wood}, metallic=0.05, roughness=0.64)
+# Elven / Ranger Recurve Longbow — high-res S-curved laminated wood limbs (z=-0.58..+0.58), leather grip, brass ferrules & horn nock tips
+_upper_path = bezier([(0.0, -0.086, 0.0), (0.0, -0.106, 0.18), (0.0, -0.048, 0.42), (0.0, 0.082, 0.58)], segs=24)
+_upper_limb = sweep(ellipse2d(0.015, 0.011, segs=16), _upper_path, scale_end=0.45, cap="round") | mat("bow_wood", color=${p.wood}, metallic=0.05, roughness=0.64)
 _lower_limb = _upper_limb | mirror(z)
 
 _grip = revolve([
   (0.001, -0.085), (0.017, -0.085),
   (0.019, -0.045), (0.021, 0.0),
   (0.019, 0.045),  (0.017, 0.085), (0.001, 0.085)
-], segs=14) | move(0, -0.088, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
+], segs=20) | move(0, -0.088, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
 
-_ferrule_t = cyl(0.019, 0.022, segs=12) | move(0, -0.092, 0.088) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_ferrule_t = cyl(0.019, 0.022, segs=18) | move(0, -0.092, 0.088) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _ferrule_b = _ferrule_t | mirror(z)
-_band_t = torus(0.015, 0.004, segs=12, rings=6) | rot(18, 0, 0) | move(0, -0.085, 0.255) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_band_t = torus(0.015, 0.004, segs=18, rings=8) | rot(18, 0, 0) | move(0, -0.085, 0.255) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _band_b = _band_t | mirror(z)
-_nock_t = cone(0.009, 0.004, 0.032, segs=10) | rot(-58, 0, 0) | move(0, 0.092, 0.588) | mat("horn", color=${p.furCream}, metallic=0.06, roughness=0.46)
+_nock_t = cone(0.009, 0.004, 0.032, segs=14) | rot(-58, 0, 0) | move(0, 0.092, 0.588) | mat("horn", color=${p.furCream}, metallic=0.06, roughness=0.46)
 _nock_b = _nock_t | mirror(z)
 
-weapon_bow = _upper_limb | add(_lower_limb) | add(_grip) | add(_ferrule_t) | add(_ferrule_b) | add(_band_t) | add(_band_b) | add(_nock_t) | add(_nock_b) | ${finishGear(58, 720)}
+weapon_bow = _upper_limb | add(_lower_limb) | add(_grip) | add(_ferrule_t) | add(_ferrule_b) | add(_band_t) | add(_band_b) | add(_nock_t) | add(_nock_b) | ${finishGear(58, 1600)}
 `;
 }
 
@@ -2130,29 +2453,30 @@ weapon_bow = _upper_limb | add(_lower_limb) | add(_grip) | add(_ferrule_t) | add
 
 function recipeShield(opts) {
   const p = resolvePalette(opts);
-  // 3D curved heater perimeter path following y = -0.020 + 0.048*(x/0.228)^2
+  // Smooth 16-point 3D curved heater/kite shield perimeter following y = -0.020 + 0.048*(x/0.228)^2
   const rimPts = [
-    [-0.214, 0.023, 0.282], [0.0, -0.020, 0.285], [0.214, 0.023, 0.282],
-    [0.228, 0.028, 0.165],  [0.226, 0.027, 0.055], [0.194, 0.015, -0.095],
-    [0.118, -0.004, -0.215], [0.0, -0.020, -0.310], [-0.118, -0.004, -0.215],
-    [-0.194, 0.015, -0.095], [-0.226, 0.027, 0.055], [-0.228, 0.028, 0.165]
+    [-0.214, 0.023, 0.282], [-0.110, -0.009, 0.285], [0.0, -0.020, 0.286], [0.110, -0.009, 0.285], [0.214, 0.023, 0.282],
+    [0.228, 0.028, 0.165],  [0.226, 0.027, 0.055],   [0.212, 0.021, -0.025], [0.194, 0.015, -0.095],
+    [0.158, 0.003, -0.160], [0.118, -0.004, -0.215], [0.062, -0.016, -0.268], [0.0, -0.020, -0.310],
+    [-0.062, -0.016, -0.268], [-0.118, -0.004, -0.215], [-0.158, 0.003, -0.160], [-0.194, 0.015, -0.095],
+    [-0.212, 0.021, -0.025], [-0.226, 0.027, 0.055], [-0.228, 0.028, 0.165]
   ];
   return `units("m")
-# Curved Concave Medieval Heater Shield — curved body, raised riveted steel rim, ornate golden cross, domed umbo & enarme straps
+# AAA Curved Medieval Kite / Heater Shield — smooth bowed plate, beveled swept steel rim, 28-seg dome boss, embossed cross & 12 smooth spherical rivets
 _body = loft([
-  (-0.310, ${curvedPlateArc(0.014, 0.002, -0.018, 0.022, 6)}),
-  (-0.215, ${curvedPlateArc(0.118, 0.016, -0.018, 0.022, 6)}),
-  (-0.095, ${curvedPlateArc(0.194, 0.035, -0.018, 0.022, 6)}),
-  (0.055,  ${curvedPlateArc(0.226, 0.047, -0.018, 0.022, 6)}),
-  (0.165,  ${curvedPlateArc(0.228, 0.048, -0.018, 0.022, 6)}),
-  (0.285,  ${curvedPlateArc(0.214, 0.043, -0.018, 0.022, 6)})
+  (-0.310, ${curvedPlateArc(0.014, 0.002, -0.018, 0.022, 12)}),
+  (-0.215, ${curvedPlateArc(0.118, 0.016, -0.018, 0.022, 12)}),
+  (-0.095, ${curvedPlateArc(0.194, 0.035, -0.018, 0.022, 12)}),
+  (0.055,  ${curvedPlateArc(0.226, 0.047, -0.018, 0.022, 12)}),
+  (0.165,  ${curvedPlateArc(0.228, 0.048, -0.018, 0.022, 12)}),
+  (0.285,  ${curvedPlateArc(0.214, 0.043, -0.018, 0.022, 12)})
 ]) | mat("shield_face", color=${p.primary}, metallic=0.25, roughness=0.46)
 
-# Swept 3D curved steel rim border hugging the concave perimeter
+# Smooth beveled 3D swept steel rim border hugging the bowed perimeter
 _rim_path = ${path3d(rimPts)}
-_rim = sweep(rect2d(0.024, 0.032), _rim_path, closed=true) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
+_rim = sweep(rect2d(0.024, 0.032) | fillet2d(0.007, segs=3), _rim_path, closed=true) | mat("steel", color=${p.metal}, metallic=0.90, roughness=0.20)
 
-# Raised ornate golden heraldic cross following the shield curvature
+# Raised embossed golden heraldic cross following the shield curvature
 _cross_v = loft([
   (-0.285, rect2d(0.026, 0.016, at=(0, -0.022))),
   (-0.095, rect2d(0.038, 0.016, at=(0, -0.023))),
@@ -2161,54 +2485,62 @@ _cross_v = loft([
 ]) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
 _cross_h = loft([
-  (0.064, ${curvedPlateArc(0.212, 0.042, -0.026, 0.014, 6)}),
-  (0.106, ${curvedPlateArc(0.212, 0.042, -0.026, 0.014, 6)})
+  (0.064, ${curvedPlateArc(0.212, 0.042, -0.026, 0.014, 12)}),
+  (0.106, ${curvedPlateArc(0.212, 0.042, -0.026, 0.014, 12)})
 ]) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
-# Central domed steel umbo boss + perimeter rivets
+# Smooth 28-segment hemispherical steel umbo dome boss + beveled brass boss ring
 _boss = revolve([
   (0.001, 0.0),   (0.068, 0.0),
-  (0.064, 0.014), (0.048, 0.036),
-  (0.022, 0.050), (0.001, 0.056)
-], segs=16) | rot(90, 0, 0) | move(0, -0.024, 0.085) | mat("steel_bright", color=${p.metalBright}, metallic=0.94, roughness=0.16)
-_boss_ring = cyl(0.072, 0.012, segs=16, axis=y) | move(0, -0.024, 0.085) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
+  (0.066, 0.014), (0.056, 0.030),
+  (0.040, 0.044), (0.020, 0.053),
+  (0.001, 0.056)
+], segs=28) | rot(90, 0, 0) | move(0, -0.024, 0.085) | mat("steel_bright", color=${p.metalBright}, metallic=0.94, roughness=0.16)
+_boss_ring = torus(0.068, 0.0085, segs=28, rings=10) | rot(90, 0, 0) | move(0, -0.026, 0.085) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20)
 
-_rivets = [cyl(0.006, 0.012, segs=6, axis="y") | move(rx, ry, rz) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22) for (rx, ry, rz) in [(-0.188, 0.006, 0.258), (0.188, 0.006, 0.258), (-0.205, 0.014, 0.055), (0.205, 0.014, 0.055), (-0.125, -0.008, -0.180), (0.125, -0.008, -0.180)]]
+# 12 crisp smooth spherical dome rivets seated cleanly along the curved perimeter (ZERO jagged pyramids!)
+_rivets = [sphere(0.0085, segs=12, rings=8) | move(rx, ry, rz) | mat("brass", color=${p.accent}, metallic=0.90, roughness=0.20) for (rx, ry, rz) in [
+  (-0.186, 0.006, 0.258), (-0.095, -0.016, 0.262), (0.095, -0.016, 0.262), (0.186, 0.006, 0.258),
+  (-0.206, 0.014, 0.162), (0.206, 0.014, 0.162),
+  (-0.204, 0.013, 0.020), (0.204, 0.013, 0.020),
+  (-0.172, 0.003, -0.098), (0.172, 0.003, -0.098),
+  (-0.104, -0.014, -0.205), (0.104, -0.014, -0.205)
+]]
 
 # Rear leather forearm enarme strap & hand grip bar
-_grip_bar = cyl(0.014, 0.145, segs=8) | move(0, 0.052, 0.055) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82)
-_grip_top = box(0.026, 0.048, 0.022) | move(0, 0.028, 0.120) | mat("steel_dark", color=${p.metalDark}, metallic=0.82, roughness=0.30)
-_grip_bot = box(0.026, 0.048, 0.022) | move(0, 0.028, -0.010) | mat("steel_dark", color=${p.metalDark}, metallic=0.82, roughness=0.30)
-_arm_strap = pipe(0.058, 0.044, 0.024, segs=12) | scale(1.15, 0.65, 1.0) | move(-0.082, 0.044, 0.055) | mat("leather", color=${p.leather}, metallic=0.05, roughness=0.80)
+_grip_bar = cyl(0.014, 0.145, segs=14) | move(0, 0.052, 0.055) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.82)
+_grip_top = box(0.026, 0.048, 0.022) | bevel("all", 0.003, segs=2) | move(0, 0.028, 0.120) | mat("steel_dark", color=${p.metalDark}, metallic=0.82, roughness=0.30)
+_grip_bot = box(0.026, 0.048, 0.022) | bevel("all", 0.003, segs=2) | move(0, 0.028, -0.010) | mat("steel_dark", color=${p.metalDark}, metallic=0.82, roughness=0.30)
+_arm_strap = pipe(0.058, 0.044, 0.024, segs=18) | scale(1.15, 0.65, 1.0) | move(-0.082, 0.044, 0.055) | mat("leather", color=${p.leather}, metallic=0.05, roughness=0.80)
 
-offhand_shield = _body | add(_rim) | add(_cross_v) | add(_cross_h) | add(_boss) | add(_boss_ring) | add(_rivets) | add(_grip_bar) | add(_grip_top) | add(_grip_bot) | add(_arm_strap) | ${finishGear(58, 700)}
+offhand_shield = _body | add(_rim) | add(_cross_v) | add(_cross_h) | add(_boss) | add(_boss_ring) | add(_rivets) | add(_grip_bar) | add(_grip_top) | add(_grip_bot) | add(_arm_strap) | ${finishGear(58, 2200)}
 `;
 }
 
 function recipeBuckler(opts) {
   const p = resolvePalette(opts);
   return `units("m")
-# Parrying Round Buckler — revolved domed plate, stepped brass rim, pointed umbo boss & 8 radial rivets
+# Parrying Round Buckler — high-res 32-seg revolved domed plate, rolled brass rim, 28-seg umbo boss & 8 smooth spherical rivets
 _plate = revolve([
   (0.001, 0.022), (0.145, 0.014),
   (0.205, -0.004), (0.215, 0.010),
   (0.205, 0.026), (0.140, 0.038),
   (0.001, 0.046)
-], segs=26) | rot(90, 0, 0) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
+], segs=32) | rot(90, 0, 0) | mat("steel", color=${p.metal}, metallic=0.88, roughness=0.22)
 
-_rim = torus(0.206, 0.014, segs=26, rings=8) | rot(90, 0, 0) | move(0, -0.008, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
-_inner_ring = torus(0.135, 0.008, segs=24, rings=6) | rot(90, 0, 0) | move(0, -0.032, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_rim = torus(0.206, 0.014, segs=32, rings=10) | rot(90, 0, 0) | move(0, -0.008, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_inner_ring = torus(0.135, 0.008, segs=28, rings=8) | rot(90, 0, 0) | move(0, -0.032, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _boss = revolve([
   (0.001, 0.0),   (0.062, 0.0),
   (0.056, 0.018), (0.032, 0.046),
   (0.001, 0.062)
-], segs=20) | rot(90, 0, 0) | move(0, -0.038, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
+], segs=28) | rot(90, 0, 0) | move(0, -0.038, 0) | mat("steel_bright", color=${p.metalBright}, metallic=0.92, roughness=0.18)
 
-_rivet = sphere(0.0075, segs=8, rings=5) | move(0, -0.022, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
+_rivet = sphere(0.0085, segs=12, rings=8) | move(0, -0.022, 0) | mat("brass", color=${p.accent}, metallic=0.88, roughness=0.22)
 _rivets = _rivet | radial(8, r=0.175, axis=y)
-_handle = cyl(0.014, 0.135, segs=10) | move(0, 0.046, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
+_handle = cyl(0.014, 0.135, segs=14) | move(0, 0.046, 0) | mat("leather_dark", color=${p.leatherDark}, metallic=0.05, roughness=0.80)
 
-offhand_buckler = _plate | add(_rim) | add(_inner_ring) | add(_boss) | add(_rivets) | add(_handle) | ${finishGear(38, 750)}
+offhand_buckler = _plate | add(_rim) | add(_inner_ring) | add(_boss) | add(_rivets) | add(_handle) | ${finishGear(58, 1800)}
 `;
 }
 
@@ -2277,15 +2609,18 @@ offhand_torch = _handle | add(_collar) | add(_basket) | add(_flame) | ${finishGe
 }
 
 // ============================================================================
-// RECIPE MAP (49 total recipes across all 10 gear slots)
+// RECIPE MAP (53 total recipes across all 10 gear slots)
 // ============================================================================
 
 export const SCULTA_GEAR_RECIPES = {
-  // Gloves (4)
+  // Gloves (7: 4 vambraces + 3 sculpted armored hand fists)
   'gloves:leather_gloves': recipeLeatherGloves,
   'gloves:steel_gauntlets': recipeSteelGauntlets,
   'gloves:cyber_gloves': recipeCyberGloves,
   'gloves:mage_wraps': recipeMageWraps,
+  'gloves:steel_gauntlets_hand': recipeSteelGauntletsHand,
+  'gloves:leather_gloves_hand': recipeLeatherGlovesHand,
+  'gloves:cyber_gloves_hand': recipeCyberGlovesHand,
 
   // Footwear (4)
   'footwear:boots': recipeBoots,

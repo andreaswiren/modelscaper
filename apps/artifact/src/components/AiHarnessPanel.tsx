@@ -25,12 +25,15 @@ import {
   createDefaultLlmProviderConfigs,
   DEFAULT_THRESHOLD_POLICY,
   executeStudioCommand,
+  fetchCliOAuthStatus,
+  getEffectiveTransport,
   getModelsForProvider,
   globalTokenLedger,
   isLlmProviderConfigured,
   LLM_PROVIDER_META,
   runCritiqueImprovementLoop,
   type AssistantToolCallLog,
+  type CliOAuthStatusResponse,
   type CriticAgentConfig,
   type CritiqueRoundResult,
   type CritiqueWorkflowResult,
@@ -124,6 +127,7 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
   const [generatorProviderId, setGeneratorProviderId] = useState<string>('');
   const [generatorModel, setGeneratorModel] = useState<string>('');
   const [critics, setCritics] = useState<CriticAgentConfig[]>(() => createDefaultCriticAgents());
+  const [oauthStatus, setOauthStatus] = useState<CliOAuthStatusResponse | null>(null);
 
   const [running, setRunning] = useState<boolean>(false);
   const [liveRounds, setLiveRounds] = useState<CritiqueRoundResult[]>([]);
@@ -135,22 +139,70 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Ready! Run a Multi-Agent Critique Loop (works offline with deterministic QA critics or with live Anthropic/OpenAI/Copilot/OpenRouter keys) or send quick studio commands.',
+      text: 'Ready! Run a Multi-Agent Critique Loop (works offline with deterministic QA critics or live via OAuth-connected Copilot / Claude / Codex / Antigravity or API keys) or send quick studio commands.',
       timestamp: new Date().toISOString()
     }
   ]);
+
+  // Fetch live OAuth status for CLI/SDK providers (GitHub Copilot, Claude Code, Codex, Antigravity)
+  useEffect(() => {
+    let active = true;
+    const loadOAuth = () => {
+      void fetchCliOAuthStatus().then((st) => {
+        if (active && st) setOauthStatus(st);
+      });
+    };
+    loadOAuth();
+    const timer = window.setInterval(loadOAuth, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [llmProviders]);
 
   // Subscribe to live TokenUsageLedger updates
   const [ledgerTick, setLedgerTick] = useState(0);
   useEffect(() => ledger.subscribe(() => setLedgerTick((t) => t + 1)), [ledger]);
 
-  const effectiveProviders = useMemo(
+  const rawProviders = useMemo(
     () => (llmProviders && llmProviders.length > 0 ? llmProviders : createDefaultLlmProviderConfigs()),
     [llmProviders]
   );
+
+  const isProviderOAuthReady = (p: LlmProviderKeyConfig): boolean => {
+    const transport = getEffectiveTransport(p);
+    if (transport !== 'cli_headless' && transport !== 'copilot_sdk') return false;
+    const st = oauthStatus?.providers?.[p.providerId];
+    return Boolean(st?.authenticated && st.health !== 'expired');
+  };
+
+  // Auto-promote OAuth-authenticated CLI/SDK providers to enabled=true for runtime routing so Critique Loop never treats an active OAuth login as "(No Key)"
+  const effectiveProviders = useMemo(
+    () =>
+      rawProviders.map((p) => {
+        if (!p.enabled && isProviderOAuthReady(p)) {
+          return { ...p, enabled: true };
+        }
+        return p;
+      }),
+    [rawProviders, oauthStatus]
+  );
+
+  const isProviderReady = (p: LlmProviderKeyConfig): boolean =>
+    isLlmProviderConfigured(p) || isProviderOAuthReady(p);
+
+  const providerOptionTag = (p: LlmProviderKeyConfig): string => {
+    if (isProviderOAuthReady(p)) {
+      const acct = oauthStatus?.providers?.[p.providerId]?.accountLabel;
+      return acct ? `(OAuth ✓ ${acct})` : '(OAuth ✓)';
+    }
+    if (isLlmProviderConfigured(p)) return '✓';
+    return '(No Key)';
+  };
+
   const readyProviders = useMemo(
-    () => effectiveProviders.filter((p) => isLlmProviderConfigured(p)),
-    [effectiveProviders]
+    () => effectiveProviders.filter((p) => isProviderReady(p)),
+    [effectiveProviders, oauthStatus]
   );
   const effectivePolicy = thresholdPolicy ?? DEFAULT_THRESHOLD_POLICY;
   const summary = useMemo(() => ledger.getSummary(), [ledger, ledgerTick]);
@@ -472,7 +524,7 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                       <option value="">Offline Deterministic (Free)</option>
                       {effectiveProviders.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.label} {isLlmProviderConfigured(p) ? '✓' : '(No Key)'}
+                          {p.label} {providerOptionTag(p)}
                         </option>
                       ))}
                     </NativeSelect>
@@ -570,7 +622,7 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                             <option value="">Offline QA Critic (Free)</option>
                             {effectiveProviders.map((p) => (
                               <option key={p.id} value={p.id}>
-                                {p.label} {isLlmProviderConfigured(p) ? '✓' : '(No Key)'}
+                                {p.label} {providerOptionTag(p)}
                               </option>
                             ))}
                           </NativeSelect>

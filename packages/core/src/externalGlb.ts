@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import type { AssetSpec } from '@modelscaper/schema';
+import type { AssetSpec, GearSlots } from '@modelscaper/schema';
 import { attachFullGearLoadout, type GearAnchorSet, type MeasuredBodyProfile } from './gear';
 import {
   captureTargetRigRestSnapshot,
@@ -12,6 +12,11 @@ import {
   type Mesh2MotionClipMeta,
   type TargetRigRestSnapshot
 } from './mesh2motionRetarget';
+
+export interface BonePoseOverride {
+  rotDeg: [number, number, number];
+  posOffset?: [number, number, number];
+}
 
 export interface ExternalGlbCharacterHandle {
   url: string;
@@ -30,6 +35,7 @@ export interface ExternalGlbCharacterHandle {
   sampleClipAtTime: (clipId: string, timeSec: number) => void;
   applyProceduralMixamoPose: (clipId: string, timeSec: number) => void;
   applyFacialExpression: (expression: string, blinkAmount: number, jawOpen: number) => void;
+  setBonePoseOverrides: (overrides: Record<string, BonePoseOverride>) => void;
   rebuildGear: (spec: AssetSpec) => void;
   setWireframe: (enabled: boolean) => void;
 }
@@ -123,6 +129,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
 
   const modelRoot = gltf.scene;
   const morphMeshes: THREE.Mesh[] = [];
+  const skinnedMeshes: THREE.SkinnedMesh[] = [];
   const morphNameSet = new Set<string>();
   const bones: Record<string, THREE.Object3D> = {};
   const restQuats = new Map<THREE.Object3D, THREE.Quaternion>();
@@ -133,6 +140,9 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     if (node instanceof THREE.Mesh) {
       node.castShadow = true;
       node.receiveShadow = true;
+      if (node instanceof THREE.SkinnedMesh) {
+        skinnedMeshes.push(node);
+      }
       if (node.morphTargetDictionary && node.morphTargetInfluences) {
         morphMeshes.push(node);
         for (const name of Object.keys(node.morphTargetDictionary)) {
@@ -342,6 +352,295 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     ankleHeight,
     foreArmLen
   };
+
+  // ---------------------------------------------------------------------------
+  // Precompute per-triangle dominant bone & bind-pose centroid Y on SkinnedMeshes
+  // for mathematically clip-proof gear body-part masking (footwear/torso/legs/helm)
+  // ---------------------------------------------------------------------------
+  interface SkinnedMaskEntry {
+    mesh: THREE.SkinnedMesh;
+    origIndices: Uint16Array | Uint32Array;
+    isUint32: boolean;
+    triBoneNames: string[];
+    triCentroidY: Float32Array;
+    triForearmT: Float32Array;
+    isMasked: boolean;
+  }
+
+  const skinnedMaskEntries: SkinnedMaskEntry[] = [];
+  if (!isHeadOnly && skinnedMeshes.length > 0) {
+    const rootInvMat = root.matrixWorld.clone().invert();
+    const meshToRoot = new THREE.Matrix4();
+    const vA = new THREE.Vector3();
+    const vB = new THREE.Vector3();
+    const vC = new THREE.Vector3();
+    const vCent = new THREE.Vector3();
+    const faVecL = pForeL && pHandL ? pForeL.clone().sub(pHandL) : null;
+    const faLenSqL = faVecL ? Math.max(1e-6, faVecL.lengthSq()) : 1;
+    const faVecR = pForeR && pHandR ? pForeR.clone().sub(pHandR) : null;
+    const faLenSqR = faVecR ? Math.max(1e-6, faVecR.lengthSq()) : 1;
+
+    for (const sm of skinnedMeshes) {
+      const geo = sm.geometry;
+      const skBones = sm.skeleton?.bones;
+      if (!geo || !skBones || skBones.length === 0 || geo.groups.length > 0) continue;
+      const posAttr = geo.attributes.position;
+      const sIdxAttr = geo.attributes.skinIndex;
+      const sWgtAttr = geo.attributes.skinWeight;
+      if (!posAttr || !sIdxAttr || !sWgtAttr) continue;
+
+      let origIndices: Uint16Array | Uint32Array;
+      let isUint32 = false;
+      if (geo.index) {
+        const arr = geo.index.array;
+        if (arr instanceof Uint32Array) {
+          origIndices = new Uint32Array(arr);
+          isUint32 = true;
+        } else {
+          origIndices = new Uint16Array(arr);
+        }
+      } else {
+        isUint32 = posAttr.count > 65535;
+        origIndices = isUint32 ? new Uint32Array(posAttr.count) : new Uint16Array(posAttr.count);
+        for (let i = 0; i < posAttr.count; i++) origIndices[i] = i;
+      }
+
+      const triCount = Math.floor(origIndices.length / 3);
+      const triBoneNames = new Array<string>(triCount);
+      const triCentroidY = new Float32Array(triCount);
+      const triForearmT = new Float32Array(triCount);
+      triForearmT.fill(-1);
+      const boneWeights = new Float32Array(skBones.length);
+      const touched = new Int32Array(12);
+      meshToRoot.copy(rootInvMat).multiply(sm.matrixWorld);
+
+      for (let t = 0; t < triCount; t++) {
+        const a = origIndices[t * 3];
+        const b = origIndices[t * 3 + 1];
+        const c = origIndices[t * 3 + 2];
+        let touchedCount = 0;
+
+        for (let vIdx = 0; vIdx < 3; vIdx++) {
+          const vi = vIdx === 0 ? a : vIdx === 1 ? b : c;
+          for (let k = 0; k < 4; k++) {
+            const w = sWgtAttr.getComponent(vi, k);
+            if (w > 0) {
+              const bi = Math.round(sIdxAttr.getComponent(vi, k));
+              if (bi >= 0 && bi < skBones.length) {
+                if (boneWeights[bi] === 0 && touchedCount < 12) {
+                  touched[touchedCount++] = bi;
+                }
+                boneWeights[bi] += w;
+              }
+            }
+          }
+        }
+
+        let bestBi = 0;
+        let bestW = -1;
+        for (let i = 0; i < touchedCount; i++) {
+          const bi = touched[i];
+          const w = boneWeights[bi];
+          if (w > bestW) {
+            bestW = w;
+            bestBi = bi;
+          }
+          boneWeights[bi] = 0;
+        }
+        const bName = skBones[bestBi]?.name ?? '';
+        triBoneNames[t] = bName;
+
+        vA.fromBufferAttribute(posAttr, a).applyMatrix4(meshToRoot);
+        vB.fromBufferAttribute(posAttr, b).applyMatrix4(meshToRoot);
+        vC.fromBufferAttribute(posAttr, c).applyMatrix4(meshToRoot);
+        vCent.copy(vA).add(vB).add(vC).multiplyScalar(1 / 3);
+        triCentroidY[t] = vCent.y;
+
+        if (/leftforearm|forearm_l|left.?lower.?arm/i.test(bName) && faVecL && pHandL) {
+          triForearmT[t] = vCent.sub(pHandL).dot(faVecL) / faLenSqL;
+        } else if (/rightforearm|forearm_r|right.?lower.?arm/i.test(bName) && faVecR && pHandR) {
+          triForearmT[t] = vCent.sub(pHandR).dot(faVecR) / faLenSqR;
+        }
+      }
+
+      skinnedMaskEntries.push({
+        mesh: sm,
+        origIndices,
+        isUint32,
+        triBoneNames,
+        triCentroidY,
+        triForearmT,
+        isMasked: false
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Exact Geometric Palm-Normal 40-Bone Finger Fist Grip & Right-Hand Fist Basis
+  // MUST be built here in pristine normalized bind pose BEFORE any arm-drop pose!
+  // ---------------------------------------------------------------------------
+  type FingerName = 'thumb' | 'index' | 'middle' | 'ring' | 'pinky';
+  interface FingerJointRig {
+    bone: THREE.Object3D;
+    finger: FingerName;
+    phalanx: 0 | 1 | 2;
+    restLocalQuat: THREE.Quaternion;
+    localCurlAxis: THREE.Vector3;
+  }
+  interface HandGeometryBasis {
+    handFwd: THREE.Vector3;
+    knuckleSpan: THREE.Vector3;
+    palmNormal: THREE.Vector3;
+    entries: FingerJointRig[];
+  }
+
+  const buildHandFingerRig = (side: 'left' | 'right'): HandGeometryBasis => {
+    const entries: FingerJointRig[] = [];
+    const prefix = side === 'left' ? 'left' : 'right';
+    const sideSign = side === 'left' ? 1 : -1;
+    const fingerNames: FingerName[] = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+
+    const handBone = side === 'left' ? mBones.handL : mBones.handR;
+    const idx1Bone = findBone(new RegExp(`mixamorig:?${prefix}handindex1$|^${prefix}.*index.?0?1$`, 'i'));
+    const mid1Bone = side === 'left' ? mBones.middle1L : mBones.middle1R;
+    const pnk1Bone = findBone(new RegExp(`mixamorig:?${prefix}handpinky1$|^${prefix}.*pinky.?0?1$`, 'i'));
+
+    const pHandBind = getBindRootPos(handBone);
+    const pIdx1Bind = getBindRootPos(idx1Bone);
+    const pMid1Bind = getBindRootPos(mid1Bone);
+    const pPnk1Bind = getBindRootPos(pnk1Bone);
+
+    const handFwd =
+      pHandBind && pMid1Bind && pMid1Bind.distanceToSquared(pHandBind) > 1e-7
+        ? pMid1Bind.clone().sub(pHandBind).normalize()
+        : new THREE.Vector3(sideSign, 0, 0);
+    const knuckleSpan =
+      pIdx1Bind && pPnk1Bind && pIdx1Bind.distanceToSquared(pPnk1Bind) > 1e-7
+        ? pIdx1Bind.clone().sub(pPnk1Bind).normalize()
+        : new THREE.Vector3(0, 0, 1);
+    const palmNormal =
+      side === 'left'
+        ? new THREE.Vector3().crossVectors(handFwd, knuckleSpan)
+        : new THREE.Vector3().crossVectors(knuckleSpan, handFwd);
+    if (palmNormal.lengthSq() < 1e-6) {
+      palmNormal.set(0, -1, 0);
+    } else {
+      palmNormal.normalize();
+      if (palmNormal.y > 0) palmNormal.negate();
+    }
+
+    const thumbTargetInward = palmNormal
+      .clone()
+      .multiplyScalar(0.22)
+      .addScaledVector(knuckleSpan, -0.85)
+      .addScaledVector(handFwd, 0.45)
+      .normalize();
+
+    const pCur = new THREE.Vector3();
+    const pNext = new THREE.Vector3();
+    const pPrev = new THREE.Vector3();
+    const dirRoot = new THREE.Vector3();
+    const curlAxisRoot = new THREE.Vector3();
+
+    for (const fName of fingerNames) {
+      const chain: Array<THREE.Object3D | undefined> = [
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}1$|^${prefix}.*${fName}.?0?1$`, 'i')),
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}2$|^${prefix}.*${fName}.?0?2$`, 'i')),
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}3$|^${prefix}.*${fName}.?0?3$`, 'i')),
+        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}4$|^${prefix}.*${fName}.?0?4$`, 'i'))
+      ];
+      for (let ph = 0; ph < 3; ph++) {
+        const bone = chain[ph];
+        if (!bone) continue;
+        const restLocalQuat = restQuats.get(bone)?.clone() ?? bone.quaternion.clone();
+        const invRest = invRestBoneRootQuats.get(bone);
+        if (!invRest) continue;
+
+        bone.getWorldPosition(pCur);
+        root.worldToLocal(pCur);
+        const child = chain[ph + 1] ?? bone.children.find((c) => c instanceof THREE.Bone);
+        if (child) {
+          child.getWorldPosition(pNext);
+          root.worldToLocal(pNext);
+          dirRoot.subVectors(pNext, pCur);
+        } else if (ph > 0 && chain[ph - 1]) {
+          chain[ph - 1]!.getWorldPosition(pPrev);
+          root.worldToLocal(pPrev);
+          dirRoot.subVectors(pCur, pPrev);
+        } else {
+          dirRoot.copy(handFwd);
+        }
+        if (dirRoot.lengthSq() < 1e-7) dirRoot.copy(handFwd);
+        dirRoot.normalize();
+
+        const targetInward = fName === 'thumb' ? thumbTargetInward : palmNormal;
+        curlAxisRoot.crossVectors(dirRoot, targetInward);
+        if (curlAxisRoot.lengthSq() < 1e-5) {
+          curlAxisRoot.copy(knuckleSpan);
+          if (side === 'left') curlAxisRoot.negate();
+        } else {
+          curlAxisRoot.normalize();
+        }
+        const localCurlAxis = curlAxisRoot.clone().applyQuaternion(invRest).normalize();
+        entries.push({
+          bone,
+          finger: fName,
+          phalanx: ph as 0 | 1 | 2,
+          restLocalQuat,
+          localCurlAxis
+        });
+      }
+    }
+    return { handFwd, knuckleSpan, palmNormal, entries };
+  };
+
+  const handRigL = buildHandFingerRig('left');
+  const handRigR = buildHandFingerRig('right');
+  const fingerRigL = handRigL.entries;
+  const fingerRigR = handRigR.entries;
+  const palmNormalL = handRigL.palmNormal;
+  const palmNormalR = handRigR.palmNormal;
+
+  // Build exact right-hand fist-grip basis quaternion in pristine bind pose:
+  // +Z points along pinky->index knuckle span angled slightly downward (+handFwd) and outward (-palmNormal),
+  // +Y aligns with palmNormalR, +X = Y x Z aligns with cutting edge / crossguard!
+  const meleeFistBasisQ = (() => {
+    const zGrip = handRigR.knuckleSpan
+      .clone()
+      .multiplyScalar(0.92)
+      .addScaledVector(handRigR.handFwd, 0.36)
+      .addScaledVector(handRigR.palmNormal, -0.14)
+      .normalize();
+    const yGrip = new THREE.Vector3().crossVectors(zGrip, handRigR.handFwd);
+    if (yGrip.lengthSq() < 1e-6) {
+      yGrip.copy(handRigR.palmNormal);
+    } else {
+      yGrip.normalize();
+      if (yGrip.dot(handRigR.palmNormal) < 0) yGrip.negate();
+    }
+    const xGrip = new THREE.Vector3().crossVectors(yGrip, zGrip).normalize();
+    const basis = new THREE.Matrix4().makeBasis(xGrip, yGrip, zGrip);
+    return new THREE.Quaternion().setFromRotationMatrix(basis).normalize();
+  })();
+
+  const meleeFistBasisQL = (() => {
+    const zGrip = handRigL.knuckleSpan
+      .clone()
+      .multiplyScalar(0.92)
+      .addScaledVector(handRigL.handFwd, 0.36)
+      .addScaledVector(handRigL.palmNormal, -0.14)
+      .normalize();
+    const yGrip = new THREE.Vector3().crossVectors(handRigL.handFwd, zGrip);
+    if (yGrip.lengthSq() < 1e-6) {
+      yGrip.copy(handRigL.palmNormal);
+    } else {
+      yGrip.normalize();
+      if (yGrip.dot(handRigL.palmNormal) < 0) yGrip.negate();
+    }
+    const xGrip = new THREE.Vector3().crossVectors(yGrip, zGrip).normalize();
+    const basis = new THREE.Matrix4().makeBasis(xGrip, yGrip, zGrip);
+    return new THREE.Quaternion().setFromRotationMatrix(basis).normalize();
+  })();
 
   // Measure each GLB's actual bind-pose arm angle from straight down (-Y) for offline procedural fallback
   const measureArmDropDelta = (arm?: THREE.Object3D, foreArm?: THREE.Object3D, fallback = 0.72): number => {
@@ -633,6 +932,124 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
   };
 
+  const baseModelRootY = modelRoot.position.y;
+  let currentGroundLift = 0;
+  const _groundTmp = new THREE.Vector3();
+
+  // Dynamic Foot-Plant Auto-Grounding Solver:
+  // Ensures planted feet/boots NEVER sink below Y = 0.000 on Stride, Studio, 2D Run, or Dungeon floors
+  // even when retargeted Mesh2Motion Run/Sprint/Slide clips dip the pelvis slightly!
+  const applyAutoGroundLift = (clipId: string) => {
+    if (isHeadOnly || !isHumanoidRig) return;
+    const isAirborneClip = /jump|fall|roll|flip/i.test(clipId || '');
+    if (isAirborneClip) {
+      currentGroundLift = 0;
+      modelRoot.position.y = baseModelRootY;
+      return;
+    }
+    modelRoot.position.y = baseModelRootY;
+    root.updateMatrixWorld(true);
+
+    const bindFootY = bodyProfile.ankleHeight;
+    let minDeficit = 0;
+    const checkBone = (bone: THREE.Object3D | undefined, floorMinY: number) => {
+      if (!bone) return;
+      bone.getWorldPosition(_groundTmp);
+      root.worldToLocal(_groundTmp);
+      const deficit = floorMinY - _groundTmp.y;
+      if (deficit > minDeficit) minDeficit = deficit;
+    };
+
+    checkBone(mBones.footL, bindFootY + 0.008 * s);
+    checkBone(mBones.footR, bindFootY + 0.008 * s);
+    checkBone(mBones.toeBaseL, 0.022 * s);
+    checkBone(mBones.toeBaseR, 0.022 * s);
+
+    currentGroundLift = THREE.MathUtils.clamp(minDeficit, 0, 0.16 * s);
+    if (currentGroundLift > 1e-4) {
+      modelRoot.position.y = baseModelRootY + currentGroundLift;
+      root.updateMatrixWorld(true);
+    }
+  };
+
+  // Manual Interactive Bone Pose Overrides (additive char-space rotation + local position offset)
+  let manualBoneOverrides: Record<string, BonePoseOverride> = {};
+  const baseAnimBoneQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+  const baseAnimBonePos = new Map<THREE.Object3D, THREE.Vector3>();
+  const _overrideEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const _overrideQuat = new THREE.Quaternion();
+
+  const snapshotBaseAnimBones = () => {
+    for (const b of foundBones) {
+      let q = baseAnimBoneQuats.get(b);
+      if (!q) {
+        q = new THREE.Quaternion();
+        baseAnimBoneQuats.set(b, q);
+      }
+      q.copy(b.quaternion);
+      let p = baseAnimBonePos.get(b);
+      if (!p) {
+        p = new THREE.Vector3();
+        baseAnimBonePos.set(b, p);
+      }
+      p.copy(b.position);
+    }
+  };
+  snapshotBaseAnimBones();
+
+  const applyManualBoneOverrides = () => {
+    const entries = Object.entries(manualBoneOverrides);
+    for (const b of foundBones) {
+      const q = baseAnimBoneQuats.get(b);
+      if (q) b.quaternion.copy(q);
+      const p = baseAnimBonePos.get(b);
+      if (p) b.position.copy(p);
+    }
+    if (entries.length === 0) return;
+    root.updateMatrixWorld(true);
+    const invModelScale = 1 / Math.max(1e-4, modelRoot.scale.x || 1);
+    for (const [bName, ov] of entries) {
+      const bone = bones[bName];
+      if (!bone || !ov) continue;
+      const [rx, ry, rz] = ov.rotDeg;
+      if (Math.abs(rx) > 0.01 || Math.abs(ry) > 0.01 || Math.abs(rz) > 0.01) {
+        _overrideEuler.set(
+          THREE.MathUtils.degToRad(rx),
+          THREE.MathUtils.degToRad(ry),
+          THREE.MathUtils.degToRad(rz),
+          'XYZ'
+        );
+        _overrideQuat.setFromEuler(_overrideEuler);
+        bone.quaternion.multiply(_overrideQuat);
+      }
+      if (ov.posOffset) {
+        const [px, py, pz] = ov.posOffset;
+        if (Math.abs(px) > 1e-4 || Math.abs(py) > 1e-4 || Math.abs(pz) > 1e-4) {
+          bone.position.x += px * invModelScale;
+          bone.position.y += py * invModelScale;
+          bone.position.z += pz * invModelScale;
+        }
+      }
+    }
+    root.updateMatrixWorld(true);
+  };
+
+  const setBonePoseOverrides = (overrides: Record<string, BonePoseOverride>) => {
+    manualBoneOverrides = { ...overrides };
+    applyManualBoneOverrides();
+    syncAnchorsToBones();
+  };
+
+  const baseAnimForeArmRQ = new THREE.Quaternion();
+  const baseAnimHandRQ = new THREE.Quaternion();
+  let hasBaseAnimArmR = false;
+  const snapshotRightArmBasePose = () => {
+    if (mBones.foreArmR) baseAnimForeArmRQ.copy(mBones.foreArmR.quaternion);
+    if (mBones.handR) baseAnimHandRQ.copy(mBones.handR.quaternion);
+    hasBaseAnimArmR = Boolean(mBones.foreArmR && mBones.handR);
+  };
+  snapshotRightArmBasePose();
+
   const updateAnimation = (dt: number, clipId: string, timeSec: number, speed: number, playing: boolean) => {
     const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
     const targetId = clipId || 'idle';
@@ -660,6 +1077,10 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       // Fallback only during the brief initial fetch (<150ms) or when offline/non-humanoid
       applyProceduralMixamoPose(targetId, timeSec * safeSpeed);
     }
+    snapshotBaseAnimBones();
+    applyManualBoneOverrides();
+    applyAutoGroundLift(targetId);
+    snapshotRightArmBasePose();
   };
 
   const sampleClipAtTime = (clipId: string, timeSec: number) => {
@@ -677,6 +1098,10 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     } else {
       applyProceduralMixamoPose(targetId, timeSec);
     }
+    snapshotBaseAnimBones();
+    applyManualBoneOverrides();
+    applyAutoGroundLift(targetId);
+    snapshotRightArmBasePose();
   };
 
   // Preload active clip immediately + core locomotion/parkour/combat clips asynchronously
@@ -701,6 +1126,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     mode: AnchorSyncMode;
     offset: THREE.Vector3;
     midpointBone?: THREE.Object3D;
+    midpointAlpha?: number;
     alignTargetBone?: THREE.Object3D;
     forwardHintBone?: THREE.Object3D;
     parentRefBone?: THREE.Object3D;
@@ -717,6 +1143,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     extra: {
       mode?: AnchorSyncMode;
       midpointBone?: THREE.Object3D;
+      midpointAlpha?: number;
       alignTargetBone?: THREE.Object3D;
       forwardHintBone?: THREE.Object3D;
       parentRefBone?: THREE.Object3D;
@@ -727,9 +1154,6 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   ): THREE.Group => {
     const anchor = new THREE.Group();
     anchor.name = `gear_anchor_${slot}`;
-    if (extra.mode === 'foot_grounded') {
-      anchor.rotation.order = 'YXZ';
-    }
     root.add(anchor);
 
     const patterns = BONE_PATTERNS[slot];
@@ -754,6 +1178,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         mode: extra.mode ?? 'bone_delta',
         offset: new THREE.Vector3(...worldOffset),
         midpointBone: extra.midpointBone,
+        midpointAlpha: extra.midpointAlpha,
         alignTargetBone: extra.alignTargetBone,
         forwardHintBone: extra.forwardHintBone,
         parentRefBone: extra.parentRefBone,
@@ -795,14 +1220,26 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       mode: 'segment_up',
       alignTargetBone: mBones.foreArmR
     }),
-    handL: makeSlotAnchor('handL', [0.25 * s, h * 0.49, 0.06 * s], [0.004 * s, -0.006 * s, 0.010 * s], {
-      mode: 'bone_delta',
-      midpointBone: mBones.middle1L
-    }),
-    handR: makeSlotAnchor('handR', [-0.25 * s, h * 0.49, 0.06 * s], [-0.004 * s, -0.006 * s, 0.010 * s], {
-      mode: 'bone_delta',
-      midpointBone: mBones.middle1R
-    }),
+    handL: makeSlotAnchor(
+      'handL',
+      [0.25 * s, h * 0.49, 0.06 * s],
+      [palmNormalL.x * 0.024 * s, palmNormalL.y * 0.024 * s, palmNormalL.z * 0.024 * s],
+      {
+        mode: 'bone_delta',
+        midpointBone: mBones.middle1L,
+        midpointAlpha: 0.56
+      }
+    ),
+    handR: makeSlotAnchor(
+      'handR',
+      [-0.25 * s, h * 0.49, 0.06 * s],
+      [palmNormalR.x * 0.024 * s, palmNormalR.y * 0.024 * s, palmNormalR.z * 0.024 * s],
+      {
+        mode: 'bone_delta',
+        midpointBone: mBones.middle1R,
+        midpointAlpha: 0.56
+      }
+    ),
     thighL: makeSlotAnchor('thighL', [0.1 * s, h * 0.52, 0], [0, 0, 0], {
       mode: 'segment_down',
       alignTargetBone: mBones.legL
@@ -836,87 +1273,6 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     bodyProfile
   };
 
-  // ---------------------------------------------------------------------------
-  // Articulated 40-bone Finger Weapon-Grip Rig (bone-roll-invariant rest-pose math)
-  // ---------------------------------------------------------------------------
-  type FingerName = 'thumb' | 'index' | 'middle' | 'ring' | 'pinky';
-  interface FingerJointRig {
-    bone: THREE.Object3D;
-    finger: FingerName;
-    phalanx: 0 | 1 | 2;
-    restLocalQuat: THREE.Quaternion;
-    localCurlAxis: THREE.Vector3;
-  }
-
-  const buildHandFingerRig = (side: 'left' | 'right'): FingerJointRig[] => {
-    const entries: FingerJointRig[] = [];
-    const prefix = side === 'left' ? 'left' : 'right';
-    const sideSign = side === 'left' ? 1 : -1;
-    const fingerNames: FingerName[] = ['thumb', 'index', 'middle', 'ring', 'pinky'];
-    const pCur = new THREE.Vector3();
-    const pNext = new THREE.Vector3();
-    const dirRoot = new THREE.Vector3();
-    const palmInward = new THREE.Vector3();
-    const curlAxisRoot = new THREE.Vector3();
-    const fallbackDir = new THREE.Vector3(sideSign, 0, 0);
-
-    for (const fName of fingerNames) {
-      const chain: Array<THREE.Object3D | undefined> = [
-        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}1$|^${prefix}.*${fName}.?0?1$`, 'i')),
-        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}2$|^${prefix}.*${fName}.?0?2$`, 'i')),
-        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}3$|^${prefix}.*${fName}.?0?3$`, 'i')),
-        findBone(new RegExp(`mixamorig:?${prefix}hand${fName}4$|^${prefix}.*${fName}.?0?4$`, 'i'))
-      ];
-      for (let ph = 0; ph < 3; ph++) {
-        const bone = chain[ph];
-        if (!bone) continue;
-        const restLocalQuat = restQuats.get(bone)?.clone() ?? bone.quaternion.clone();
-        const invRest = invRestBoneRootQuats.get(bone);
-        if (!invRest) continue;
-
-        bone.getWorldPosition(pCur);
-        root.worldToLocal(pCur);
-        const child = chain[ph + 1] ?? bone.children.find((c) => c instanceof THREE.Bone);
-        if (child) {
-          child.getWorldPosition(pNext);
-          root.worldToLocal(pNext);
-          dirRoot.subVectors(pNext, pCur);
-        } else {
-          dirRoot.copy(fallbackDir);
-        }
-        if (dirRoot.lengthSq() < 1e-7) dirRoot.copy(fallbackDir);
-        dirRoot.normalize();
-
-        // In rest T-pose (+Z fwd, +Y up, arms ±X, palms facing -Y):
-        // Fingers curl inward toward -Y; Thumb opposes across the palm toward (-sideSign*0.25, -0.82, -0.52)
-        if (fName === 'thumb') {
-          palmInward.set(-sideSign * 0.25, -0.82, -0.52).normalize();
-        } else {
-          palmInward.set(0, -1, 0);
-        }
-
-        curlAxisRoot.crossVectors(dirRoot, palmInward);
-        if (curlAxisRoot.lengthSq() < 1e-5) {
-          curlAxisRoot.set(0, 0, -sideSign);
-        } else {
-          curlAxisRoot.normalize();
-        }
-        const localCurlAxis = curlAxisRoot.clone().applyQuaternion(invRest).normalize();
-        entries.push({
-          bone,
-          finger: fName,
-          phalanx: ph as 0 | 1 | 2,
-          restLocalQuat,
-          localCurlAxis
-        });
-      }
-    }
-    return entries;
-  };
-
-  const fingerRigL = buildHandFingerRig('left');
-  const fingerRigR = buildHandFingerRig('right');
-
   type FingerCurlMap = Record<FingerName, [number, number, number]>;
   const HAND_CURL_PRESETS: Record<string, FingerCurlMap> = {
     open: {
@@ -934,79 +1290,80 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       pinky: [0.40, 0.44, 0.28]
     },
     fist: {
-      thumb: [0.58, 0.72, 0.50],
-      index: [1.32, 1.44, 1.05],
-      middle: [1.38, 1.48, 1.08],
-      ring: [1.40, 1.48, 1.08],
-      pinky: [1.36, 1.44, 1.04]
+      thumb: [0.46, 0.56, 0.36],
+      index: [0.88, 0.98, 0.74],
+      middle: [0.92, 1.02, 0.76],
+      ring: [0.94, 1.02, 0.76],
+      pinky: [0.90, 0.98, 0.72]
     },
     sword_grip: {
-      thumb: [0.52, 0.66, 0.45],
-      index: [1.14, 1.30, 0.92],
-      middle: [1.24, 1.36, 0.96],
-      ring: [1.28, 1.38, 0.98],
-      pinky: [1.24, 1.34, 0.94]
+      thumb: [0.44, 0.54, 0.36],
+      index: [0.78, 0.90, 0.66],
+      middle: [0.84, 0.96, 0.70],
+      ring: [0.88, 0.98, 0.72],
+      pinky: [0.84, 0.94, 0.68]
     },
     two_hand_grip: {
-      thumb: [0.50, 0.62, 0.42],
-      index: [1.12, 1.26, 0.88],
-      middle: [1.22, 1.34, 0.94],
-      ring: [1.26, 1.36, 0.96],
-      pinky: [1.22, 1.32, 0.92]
+      thumb: [0.42, 0.52, 0.34],
+      index: [0.76, 0.88, 0.64],
+      middle: [0.82, 0.94, 0.68],
+      ring: [0.86, 0.96, 0.70],
+      pinky: [0.82, 0.92, 0.66]
     },
     rifle_grip: {
-      thumb: [0.54, 0.64, 0.42],
-      index: [0.44, 0.56, 0.34],
-      middle: [1.26, 1.36, 0.96],
-      ring: [1.30, 1.38, 0.98],
-      pinky: [1.24, 1.34, 0.94]
+      thumb: [0.44, 0.52, 0.32],
+      index: [0.36, 0.46, 0.28],
+      middle: [0.84, 0.94, 0.68],
+      ring: [0.88, 0.96, 0.70],
+      pinky: [0.84, 0.92, 0.66]
     },
     bow_grip: {
-      thumb: [0.48, 0.56, 0.36],
-      index: [1.06, 1.20, 0.84],
-      middle: [1.16, 1.28, 0.88],
-      ring: [1.20, 1.30, 0.90],
-      pinky: [1.16, 1.26, 0.86]
+      thumb: [0.40, 0.48, 0.30],
+      index: [0.74, 0.84, 0.62],
+      middle: [0.80, 0.90, 0.66],
+      ring: [0.84, 0.92, 0.68],
+      pinky: [0.80, 0.88, 0.64]
     },
     staff_grip: {
-      thumb: [0.48, 0.60, 0.40],
-      index: [1.10, 1.24, 0.86],
-      middle: [1.18, 1.30, 0.90],
-      ring: [1.22, 1.32, 0.92],
-      pinky: [1.18, 1.28, 0.88]
+      thumb: [0.42, 0.50, 0.34],
+      index: [0.76, 0.88, 0.64],
+      middle: [0.82, 0.92, 0.68],
+      ring: [0.84, 0.94, 0.70],
+      pinky: [0.80, 0.90, 0.66]
     },
     shield_grip: {
-      thumb: [0.50, 0.62, 0.42],
-      index: [1.18, 1.32, 0.92],
-      middle: [1.26, 1.38, 0.96],
-      ring: [1.30, 1.38, 0.96],
-      pinky: [1.24, 1.34, 0.92]
+      thumb: [0.42, 0.52, 0.34],
+      index: [0.80, 0.92, 0.66],
+      middle: [0.86, 0.96, 0.70],
+      ring: [0.88, 0.98, 0.70],
+      pinky: [0.84, 0.92, 0.66]
     },
     point: {
-      thumb: [0.48, 0.55, 0.35],
+      thumb: [0.42, 0.48, 0.30],
       index: [0.04, 0.04, 0.02],
-      middle: [1.28, 1.38, 0.98],
-      ring: [1.32, 1.40, 1.00],
-      pinky: [1.28, 1.36, 0.96]
+      middle: [0.88, 0.98, 0.70],
+      ring: [0.90, 1.00, 0.72],
+      pinky: [0.88, 0.96, 0.68]
     },
     peace: {
-      thumb: [0.52, 0.60, 0.40],
+      thumb: [0.44, 0.52, 0.32],
       index: [0.04, 0.04, 0.02],
       middle: [0.04, 0.04, 0.02],
-      ring: [1.30, 1.38, 0.98],
-      pinky: [1.28, 1.36, 0.96]
+      ring: [0.88, 0.98, 0.70],
+      pinky: [0.88, 0.96, 0.68]
     },
     thumbs_up: {
       thumb: [-0.15, -0.05, 0.02],
-      index: [1.30, 1.40, 1.02],
-      middle: [1.34, 1.44, 1.04],
-      ring: [1.36, 1.44, 1.04],
-      pinky: [1.32, 1.40, 1.00]
+      index: [0.88, 0.98, 0.72],
+      middle: [0.92, 1.00, 0.74],
+      ring: [0.94, 1.02, 0.74],
+      pinky: [0.90, 0.98, 0.70]
     }
   };
 
   let currentMainHand: string = spec.gear?.mainHand ?? 'none';
   let currentOffHand: string = spec.gear?.offHand ?? 'none';
+  let currentGloves: string = spec.gear?.gloves ?? 'none';
   let currentHandPoseL: string = spec.handPoseLeft ?? 'relaxed';
   let currentHandPoseR: string = spec.handPoseRight ?? 'relaxed';
 
@@ -1063,6 +1420,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const tmpDeltaQ = new THREE.Quaternion();
   const tmpRefQ = new THREE.Quaternion();
   const tmpRelQ = new THREE.Quaternion();
+  const tmpYawQ = new THREE.Quaternion();
   const tmpHipsDeltaQ = new THREE.Quaternion();
   const _identityQ = new THREE.Quaternion();
 
@@ -1075,13 +1433,52 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   };
 
   const _rifleCarryDir = new THREE.Vector3(-0.08, -0.32, 0.94).normalize();
-  const _staffCarryDir = new THREE.Vector3(0.05, 0.985, 0.165).normalize();
-  const _meleeCarryDir = new THREE.Vector3(-0.18, -0.32, 0.93).normalize();
+  // +21 deg outward laterally (-X on right hand) + forward (+Z) so Arcane Staff clears the Wizard Hat brim completely!
+  const _staffCarryDir = new THREE.Vector3(-0.36, 0.91, 0.20).normalize();
   const _staffForwardHint = new THREE.Vector3(0, 0, 1);
   const _rifleRecoilUp = new THREE.Vector3(0, 1, 0);
   const _carryBasisQ = new THREE.Quaternion();
 
+  const _meleeForeArmAxis = new THREE.Vector3();
   const syncAnchorsToBones = () => {
+    const isRifleEquipped = currentMainHand === 'rifle';
+    const isStaffEquipped = currentMainHand === 'staff';
+    const isMeleeEquipped =
+      currentMainHand === 'sword' ||
+      currentMainHand === 'greatsword' ||
+      currentMainHand === 'battle_axe' ||
+      currentMainHand === 'war_hammer' ||
+      currentMainHand === 'dagger';
+    const hasEnclosedHandArmor =
+      currentGloves === 'steel_gauntlets' ||
+      currentGloves === 'leather_gloves' ||
+      currentGloves === 'cyber_gloves';
+
+    // Natural anatomical right-hand supination when gripping melee weapons:
+    // Idle/locomotion animations hang palms backward (thumb inward +X), which aims a sword across the thighs.
+    // Rotating foreArmR (+0.50 rad) + handR (+0.68 rad) around the live forearm axis turns the thumb forward (+Z)
+    // and palm inward (+X) so fist + blade carry naturally forward & slightly downward-outward!
+    if (hasBaseAnimArmR && mBones.foreArmR && mBones.handR) {
+      mBones.foreArmR.quaternion.copy(baseAnimForeArmRQ);
+      mBones.handR.quaternion.copy(baseAnimHandRQ);
+      if (isMeleeEquipped) {
+        root.updateMatrixWorld(true);
+        mBones.foreArmR.getWorldPosition(tmpPos);
+        mBones.handR.getWorldPosition(tmpTarget);
+        root.worldToLocal(tmpPos);
+        root.worldToLocal(tmpTarget);
+        _meleeForeArmAxis.subVectors(tmpTarget, tmpPos);
+        if (_meleeForeArmAxis.lengthSq() > 1e-5) {
+          _meleeForeArmAxis.normalize();
+          // Keep elbow twist gentle (+0.16 rad) so LBS elbow skin never pinches,
+          // and apply the remaining supination (+0.96 rad) on handR (hidden inside vambrace/gauntlet)
+          rotateBoneCharAxis(mBones.foreArmR, root, _meleeForeArmAxis, 0.16);
+          root.updateMatrixWorld(true);
+          rotateBoneCharAxis(mBones.handR, root, _meleeForeArmAxis, 0.96);
+        }
+      }
+    }
+
     // Apply articulated 40-bone finger weapon-grip curls before updating world matrices & palm anchors
     applyHandFingerPoses();
     root.updateMatrixWorld(true);
@@ -1094,17 +1491,8 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       tmpHipsDeltaQ.identity();
     }
 
-    const isRifleEquipped = currentMainHand === 'rifle';
-    const isStaffEquipped = currentMainHand === 'staff';
-    const isMeleeEquipped =
-      currentMainHand === 'sword' ||
-      currentMainHand === 'greatsword' ||
-      currentMainHand === 'battle_axe' ||
-      currentMainHand === 'war_hammer' ||
-      currentMainHand === 'dagger';
     const isRifleAimClip =
       isRifleEquipped && /rifle|shoot|fire/i.test(requestedClipId);
-    const isAttackClip = /slash|attack|swing|strike|combo|cast/i.test(requestedClipId);
 
     for (const binding of boneBindings) {
       binding.bone.getWorldPosition(tmpPos);
@@ -1113,7 +1501,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       if (binding.midpointBone) {
         binding.midpointBone.getWorldPosition(tmpMid);
         root.worldToLocal(tmpMid);
-        tmpPos.lerp(tmpMid, 0.5);
+        tmpPos.lerp(tmpMid, binding.midpointAlpha ?? 0.5);
       }
 
       // Two-hand rifle socket alignment: lock barrel directly from trigger hand (handR) -> support hand (handL)!
@@ -1138,38 +1526,50 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
             continue;
           }
         }
-        // Tactical low-ready carry during non-shooting locomotion (barrel angled forward-down visibly at right hip)
+        // Tactical low-ready carry blended cleanly with live handR orientation
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
         tmpZ.copy(_rifleCarryDir);
         tmpX.crossVectors(_rifleRecoilUp, tmpZ).normalize();
         tmpUp.crossVectors(tmpZ, tmpX).normalize();
         tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
         _carryBasisQ.setFromRotationMatrix(tmpBasis);
-        binding.anchor.quaternion.copy(tmpHipsDeltaQ).multiply(_carryBasisQ).normalize();
-        binding.anchor.position.copy(tmpPos).add(binding.offset);
+        tmpRefQ.copy(tmpHipsDeltaQ).multiply(_carryBasisQ).normalize();
+        tmpRelQ.copy(tmpDeltaQ).multiply(meleeFistBasisQ).normalize();
+        binding.anchor.quaternion.copy(tmpRefQ).slerp(tmpRelQ, 0.35).normalize();
+        tmpOffset.copy(binding.offset).applyQuaternion(tmpDeltaQ);
+        binding.anchor.position.copy(tmpPos).add(tmpOffset);
         continue;
       }
 
-      // Arcane Staff upright carry: keep staff vertical beside right hand with crystal orb above shoulder height
+      // Arcane Staff upright carry: seated inside right palm, angled +12 deg outward laterally to clear Wizard Hat
       if (isStaffEquipped && binding.anchor.name === 'gear_anchor_handR') {
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
         tmpZ.copy(_staffCarryDir);
         tmpX.crossVectors(_staffForwardHint, tmpZ).normalize();
         tmpUp.crossVectors(tmpZ, tmpX).normalize();
         tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
         _carryBasisQ.setFromRotationMatrix(tmpBasis);
         binding.anchor.quaternion.copy(tmpHipsDeltaQ).multiply(_carryBasisQ).normalize();
-        binding.anchor.position.copy(tmpPos).add(binding.offset);
+        tmpOffset.copy(palmNormalR).multiplyScalar(0.022 * s).applyQuaternion(tmpDeltaQ);
+        binding.anchor.position.copy(tmpPos).add(tmpOffset);
         continue;
       }
 
-      // Melee weapon ready carry in curled right fist: extend blade cleanly forward-outward (or full bone swing during attacks)
-      if (isMeleeEquipped && !isAttackClip && binding.anchor.name === 'gear_anchor_handR') {
-        tmpZ.copy(_meleeCarryDir);
-        tmpX.crossVectors(_rifleRecoilUp, tmpZ).normalize();
-        tmpUp.crossVectors(tmpZ, tmpX).normalize();
-        tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
-        _carryBasisQ.setFromRotationMatrix(tmpBasis);
-        binding.anchor.quaternion.copy(tmpHipsDeltaQ).multiply(_carryBasisQ).normalize();
-        binding.anchor.position.copy(tmpPos).add(binding.offset);
+      // True 1:1 hand-locked melee weapons & sculpted armored right gauntlet fist across ALL clips!
+      if ((isMeleeEquipped || hasEnclosedHandArmor) && binding.anchor.name === 'gear_anchor_handR') {
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
+        binding.anchor.quaternion.copy(tmpDeltaQ).multiply(meleeFistBasisQ).normalize();
+        tmpOffset.copy(binding.offset).applyQuaternion(tmpDeltaQ);
+        binding.anchor.position.copy(tmpPos).add(tmpOffset);
+        continue;
+      }
+
+      // True 1:1 hand-locked sculpted armored left gauntlet fist across ALL clips!
+      if (hasEnclosedHandArmor && binding.anchor.name === 'gear_anchor_handL') {
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
+        binding.anchor.quaternion.copy(tmpDeltaQ).multiply(meleeFistBasisQL).normalize();
+        tmpOffset.copy(binding.offset).applyQuaternion(tmpDeltaQ);
+        binding.anchor.position.copy(tmpPos).add(tmpOffset);
         continue;
       }
 
@@ -1245,29 +1645,143 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         }
       } else if (binding.mode === 'foot_grounded') {
         const bindY = binding.bindAnkleY ?? bodyProfile.ankleHeight;
-        // Clamp anchor Y >= bindY so boot sole (at -bindY) never sinks below Y = 0
+        // Soft floor clamp so grounded boot soles never sink below Y = 0
         binding.anchor.position.set(tmpPos.x, Math.max(bindY, tmpPos.y), tmpPos.z);
 
-        if (binding.alignTargetBone) {
-          binding.alignTargetBone.getWorldPosition(tmpTarget);
-          root.worldToLocal(tmpTarget);
-          const dx = tmpTarget.x - tmpPos.x;
-          const dy = tmpTarget.y - tmpPos.y;
-          const dz = tmpTarget.z - tmpPos.z;
-          const horiz = Math.hypot(dx, dz);
-          if (horiz > 1e-3) {
-            const yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.95, 0.95);
-            const currElev = Math.atan2(dy, horiz);
-            const restElev = binding.restFootElev ?? 0;
-            // Positive pitchX tilts +Z toe down; lifting toe (currElev > restElev) produces negative pitchX
-            const rawPitchX = -(currElev - restElev);
-            // Smoothly damp pitch to 0 when grounded; allow full ±54° plantar/dorsiflexion when lifted or sliding
-            const liftBlend = THREE.MathUtils.smoothstep(tmpPos.y, bindY + 0.012 * s, bindY + 0.065 * s);
-            const pitchX = THREE.MathUtils.clamp(rawPitchX, -0.95, 0.95) * liftBlend;
-            binding.anchor.rotation.set(pitchX, yaw, 0, 'YXZ');
+        // True 1:1 full-3D bone_delta tracking from mBones.footL/R:
+        // Gently level 35% toward yaw-only horizontal when planted on the floor,
+        // and transition smoothly to 100% exact 3D bone rotation as soon as the foot lifts!
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
+        if (tmpPos.y < bindY + 0.04 * s) {
+          tmpFwd.copy(_axisZ).applyQuaternion(tmpDeltaQ);
+          tmpFwd.y = 0;
+          if (tmpFwd.lengthSq() > 1e-5) {
+            const yaw = Math.atan2(tmpFwd.x, tmpFwd.z);
+            tmpYawQ.setFromAxisAngle(_axisY, yaw);
+            const liftT = THREE.MathUtils.smoothstep(tmpPos.y, bindY + 0.025 * s, bindY + 0.04 * s);
+            const levelWeight = 0.35 * (1 - liftT);
+            if (levelWeight > 1e-4) {
+              tmpDeltaQ.slerp(tmpYawQ, levelWeight).normalize();
+            }
           }
         }
+        binding.anchor.quaternion.copy(tmpDeltaQ);
       }
+    }
+  };
+
+  // Precomputed anatomical height landmarks for per-bone body-part masking
+  const maskNeckY = pNeck ? pNeck.y : h * 0.83;
+  const maskFootLY = pFootL ? pFootL.y : bodyProfile.ankleHeight;
+  const maskFootRY = pFootR ? pFootR.y : bodyProfile.ankleHeight;
+  const maskLegLY = pLegL ? pLegL.y : h * 0.29;
+  const maskLegRY = pLegR ? pLegR.y : h * 0.29;
+  const maskUpLegLY = pUpLegL ? pUpLegL.y : h * 0.52;
+  const maskUpLegRY = pUpLegR ? pUpLegR.y : h * 0.52;
+
+  const applyBodyGearMask = (gear: GearSlots | undefined) => {
+    if (isHeadOnly || skinnedMaskEntries.length === 0) return;
+
+    const isCompletelyUnarmored =
+      !gear ||
+      (gear.head === 'none' &&
+        gear.shoulders === 'none' &&
+        gear.torso === 'none' &&
+        gear.back === 'none' &&
+        !gear.cape &&
+        gear.gloves === 'none' &&
+        gear.belt === 'none' &&
+        gear.footwear === 'barefoot' &&
+        gear.mainHand === 'none' &&
+        gear.offHand === 'none' &&
+        gear.legs === 'trousers');
+
+    const maskFoot = Boolean(gear && gear.footwear !== 'barefoot');
+    const maskTorso = Boolean(gear && gear.torso !== 'none');
+    const maskForearms = Boolean(gear && gear.gloves !== 'none');
+    const maskHands = Boolean(
+      gear &&
+        (gear.gloves === 'steel_gauntlets' ||
+          gear.gloves === 'leather_gloves' ||
+          gear.gloves === 'cyber_gloves')
+    );
+    const maskLegs = Boolean(
+      gear &&
+        !isCompletelyUnarmored &&
+        (gear.legs === 'plate_greaves' ||
+          gear.legs === 'leather_leggings' ||
+          gear.legs === 'cargo_pants' ||
+          gear.legs === 'trousers')
+    );
+    const maskHead = Boolean(gear && gear.head === 'helm');
+
+    const anyMask = maskFoot || maskTorso || maskForearms || maskHands || maskLegs || maskHead;
+    if (!anyMask) {
+      for (const entry of skinnedMaskEntries) {
+        if (entry.isMasked) {
+          entry.mesh.geometry.setIndex(new THREE.BufferAttribute(entry.origIndices, 1));
+          entry.isMasked = false;
+        }
+      }
+      return;
+    }
+
+    const torsoMaxY = maskNeckY - 0.045 * s;
+    const headMinY = maskNeckY + 0.04 * s;
+    const shinLMinY = maskFootLY + 0.04 * s;
+    const shinLMaxY = maskLegLY - 0.04 * s;
+    const shinRMinY = maskFootRY + 0.04 * s;
+    const shinRMaxY = maskLegRY - 0.04 * s;
+    const thighLMinY = maskLegLY + 0.04 * s;
+    const thighLMaxY = maskUpLegLY - 0.06 * s;
+    const thighRMinY = maskLegRY + 0.04 * s;
+    const thighRMaxY = maskUpLegRY - 0.06 * s;
+
+    for (const entry of skinnedMaskEntries) {
+      const orig = entry.origIndices;
+      const triCount = entry.triBoneNames.length;
+      const out = entry.isUint32 ? new Uint32Array(orig.length) : new Uint16Array(orig.length);
+      let outLen = 0;
+
+      for (let t = 0; t < triCount; t++) {
+        const bName = entry.triBoneNames[t];
+        const cy = entry.triCentroidY[t];
+        const faT = entry.triForearmT[t];
+        let hide = false;
+
+        if (maskFoot && /foot|toe/i.test(bName)) {
+          hide = true;
+        } else if (maskHands && /hand|thumb|index|middle|ring|pinky/i.test(bName)) {
+          hide = true;
+        } else if (maskForearms && faT >= 0.0 && faT <= 0.76) {
+          hide = true;
+        } else if (maskTorso && /spine1$|spine2$|chest/i.test(bName) && cy <= torsoMaxY) {
+          hide = true;
+        } else if (maskHead && /head$|headtop/i.test(bName) && cy >= headMinY) {
+          hide = true;
+        } else if (maskLegs) {
+          if (/leftleg$|calf_l|left.?shin/i.test(bName) && cy >= shinLMinY && cy <= shinLMaxY) {
+            hide = true;
+          } else if (/rightleg$|calf_r|right.?shin/i.test(bName) && cy >= shinRMinY && cy <= shinRMaxY) {
+            hide = true;
+          } else if (/leftupleg$|thigh_l|left.?thigh/i.test(bName) && cy >= thighLMinY && cy <= thighLMaxY) {
+            hide = true;
+          } else if (/rightupleg$|thigh_r|right.?thigh/i.test(bName) && cy >= thighRMinY && cy <= thighRMaxY) {
+            hide = true;
+          }
+        }
+
+        if (!hide) {
+          const base = t * 3;
+          out[outLen++] = orig[base];
+          out[outLen++] = orig[base + 1];
+          out[outLen++] = orig[base + 2];
+        }
+      }
+
+      const trimmed = out.slice(0, outLen);
+      entry.mesh.geometry.setIndex(new THREE.BufferAttribute(trimmed, 1));
+      entry.isMasked = outLen < orig.length;
     }
   };
 
@@ -1275,6 +1789,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const rebuildGear = (currentSpec: AssetSpec) => {
     currentMainHand = currentSpec.gear?.mainHand ?? 'none';
     currentOffHand = currentSpec.gear?.offHand ?? 'none';
+    currentGloves = currentSpec.gear?.gloves ?? 'none';
     currentHandPoseL = currentSpec.handPoseLeft ?? 'relaxed';
     currentHandPoseR = currentSpec.handPoseRight ?? 'relaxed';
     for (const grp of mountedGearGroups) {
@@ -1282,6 +1797,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
     mountedGearGroups = [];
     if (isHeadOnly) return;
+    applyBodyGearMask(currentSpec.gear);
     const built = attachFullGearLoadout(anchors, currentSpec.gear, currentSpec.style, s, true);
     mountedGearGroups = built.groups;
     syncAnchorsToBones();
@@ -1381,6 +1897,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     applyProceduralMixamoPose,
     applyFacialExpression,
     rebuildGear,
+    setBonePoseOverrides,
     setWireframe(enabled: boolean) {
       root.traverse((node) => {
         if (node instanceof THREE.Mesh && node.material && 'wireframe' in node.material) {

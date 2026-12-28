@@ -544,7 +544,16 @@ export function buildFiveRoomDungeon(
   lightSpecs.forEach(([lx, ly, lz, lHex, intensity, dist], idx) => {
     const pt = new THREE.PointLight(new THREE.Color(lHex), intensity, dist, 1.5);
     pt.position.set(lx, ly, lz);
-    pt.castShadow = false;
+    const shouldCast = idx < 2;
+    pt.castShadow = shouldCast;
+    if (shouldCast) {
+      pt.shadow.mapSize.set(512, 512);
+      pt.shadow.bias = -0.002;
+      pt.shadow.normalBias = 0.025;
+      pt.shadow.camera.near = 0.25;
+      pt.shadow.camera.far = dist;
+      pt.userData.dungeonShadowLight = true;
+    }
     group.add(pt);
     dungeonLights.push({ light: pt, baseIntensity: intensity, phase: idx * 2.1 });
   });

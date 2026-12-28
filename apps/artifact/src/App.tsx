@@ -16,6 +16,7 @@ import {
   Gamepad2,
   Info,
   Mic,
+  Move,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -24,6 +25,7 @@ import {
   Play,
   Plug,
   RefreshCw,
+  Rotate3D,
   RotateCw,
   ScrollText,
   Settings,
@@ -32,7 +34,9 @@ import {
   Sliders,
   Smile,
   Sparkles,
+  Sun,
   Swords,
+  Undo2,
   Upload,
   User,
   Zap,
@@ -69,7 +73,8 @@ import {
   HAND_POSE_PRESETS,
   PHASE1_LOOKS,
   PHASE1_THEMES,
-  runAutomaticQA
+  runAutomaticQA,
+  type BonePoseOverride
 } from '@modelscaper/core';
 import {
   ALL_CLIPS,
@@ -143,7 +148,7 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
-type StudioMode = 'create' | 'gear' | 'rig' | 'motion' | 'world' | 'review';
+type StudioMode = 'ai' | 'create' | 'gear' | 'rig' | 'motion' | 'world' | 'review';
 type ReviewSubTab = 'qa' | 'library' | 'approval' | 'assistant';
 type SheetDetent = 'collapsed' | 'half' | 'expanded';
 type StageMode = 'studio' | 'quad' | 'platformer' | 'stride' | 'dungeon';
@@ -265,7 +270,8 @@ const EXPRESSIONS: ExpressionId[] = [
 ];
 
 const MODE_META: { id: StudioMode; label: string; shortLabel: string; icon: React.ReactNode }[] = [
-  { id: 'create', label: 'Create & AI', shortLabel: 'Create', icon: <Box size={16} /> },
+  { id: 'ai', label: 'AI Assistant & Critique', shortLabel: 'AI', icon: <Sparkles size={16} /> },
+  { id: 'create', label: 'Create & Models', shortLabel: 'Create', icon: <Box size={16} /> },
   { id: 'gear', label: 'Gear & Look', shortLabel: 'Gear', icon: <Shirt size={16} /> },
   { id: 'rig', label: 'Rig & Face', shortLabel: 'Rig', icon: <Sliders size={16} /> },
   { id: 'motion', label: 'Motion & QuickPlay', shortLabel: 'Motion', icon: <Film size={16} /> },
@@ -304,11 +310,154 @@ export const App: React.FC = () => {
   const [courseZone, setCourseZone] = useState<string>('');
   const [platformerHud, setPlatformerHud] = useState<PlatformerHudState | null>(null);
 
+  // Shadow popover open state & ref
+  const [shadowMenuOpen, setShadowMenuOpen] = useState(false);
+  const shadowMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Interactive Manual Rig Bone Editor state (3D TransformControls gizmo + X/Y/Z sliders)
+  const [rigEditEnabled, setRigEditEnabled] = useState(false);
+  const [rigGizmoMode, setRigGizmoMode] = useState<'rotate' | 'translate'>('rotate');
+  const [availableBones, setAvailableBones] = useState<string[]>([]);
+  const [selectedBoneName, setSelectedBoneName] = useState<string | null>(null);
+  const [boneOverrides, setBoneOverrides] = useState<Record<string, BonePoseOverride>>({});
+
+  const resolveRigBoneMatch = useCallback(
+    (patterns: RegExp[], list: string[] = availableBones): string | null => {
+      for (const re of patterns) {
+        const hit = list.find((n) => re.test(n));
+        if (hit) return hit;
+      }
+      return null;
+    },
+    [availableBones]
+  );
+
+  const handleBonesListChange = useCallback((boneNames: string[]) => {
+    setAvailableBones(boneNames);
+    setSelectedBoneName((prev) => {
+      if (prev && boneNames.includes(prev)) return prev;
+      return (
+        boneNames.find((n) => /rightarm$|shoulder_r/i.test(n)) ??
+        boneNames.find((n) => /head$/i.test(n)) ??
+        boneNames[0] ??
+        null
+      );
+    });
+  }, []);
+
+  const toggleRigEdit = useCallback(
+    (nextEnabled?: boolean) => {
+      setRigEditEnabled((prev) => {
+        const target = nextEnabled !== undefined ? nextEnabled : !prev;
+        if (target) {
+          setOverlays((o) => ({ ...o, skeleton: true }));
+          if (!selectedBoneName && availableBones.length > 0) {
+            const pick =
+              availableBones.find((n) => /rightarm$|shoulder_r/i.test(n)) ??
+              availableBones.find((n) => /head$/i.test(n)) ??
+              availableBones[0];
+            setSelectedBoneName(pick ?? null);
+          }
+        }
+        return target;
+      });
+    },
+    [availableBones, selectedBoneName]
+  );
+
+  const handleSelectBone = useCallback((boneName: string | null) => {
+    setSelectedBoneName(boneName);
+    if (boneName) {
+      setRigEditEnabled(true);
+      setOverlays((o) => ({ ...o, skeleton: true }));
+      setStatusBanner(`Selected bone: ${boneName.replace(/^mixamorig:?/i, '')} · drag XYZ gizmo or adjust sliders`);
+    }
+  }, []);
+
+  const handleChangeBoneOverride = useCallback((boneName: string, ov: BonePoseOverride) => {
+    setBoneOverrides((prev) => ({
+      ...prev,
+      [boneName]: {
+        rotDeg: [ov.rotDeg[0], ov.rotDeg[1], ov.rotDeg[2]],
+        posOffset: ov.posOffset ? [ov.posOffset[0], ov.posOffset[1], ov.posOffset[2]] : [0, 0, 0]
+      }
+    }));
+  }, []);
+
+  const resetBoneOverride = useCallback((boneName: string) => {
+    setBoneOverrides((prev) => {
+      if (!(boneName in prev)) return prev;
+      const next = { ...prev };
+      delete next[boneName];
+      return next;
+    });
+  }, []);
+
+  const resetAllBoneOverrides = useCallback(() => {
+    setBoneOverrides({});
+    setStatusBanner('Reset all manual rig bone adjustments');
+  }, []);
+
+  const modifiedBoneCount = useMemo(() => {
+    return Object.values(boneOverrides).filter(
+      (ov) =>
+        Math.abs(ov.rotDeg[0]) > 0.1 ||
+        Math.abs(ov.rotDeg[1]) > 0.1 ||
+        Math.abs(ov.rotDeg[2]) > 0.1 ||
+        (ov.posOffset &&
+          (Math.abs(ov.posOffset[0]) > 1e-3 ||
+            Math.abs(ov.posOffset[1]) > 1e-3 ||
+            Math.abs(ov.posOffset[2]) > 1e-3))
+    ).length;
+  }, [boneOverrides]);
+
+  const quickRigBones = useMemo(() => {
+    const defs: Array<{ label: string; patterns: RegExp[] }> = [
+      { label: 'Head', patterns: [/head$/i, /neck$/i] },
+      { label: 'Chest', patterns: [/spine2$|chest$/i, /spine1$/i] },
+      { label: 'Hips', patterns: [/hips$|pelvis$|root$/i] },
+      { label: 'Arm R', patterns: [/rightarm$|shoulder_r$/i] },
+      { label: 'ForeArm R', patterns: [/rightforearm$|elbow_r$/i] },
+      { label: 'Hand R', patterns: [/righthand$|wrist_r$|hand_r$/i] },
+      { label: 'Arm L', patterns: [/leftarm$|shoulder_l$/i] },
+      { label: 'ForeArm L', patterns: [/leftforearm$|elbow_l$/i] },
+      { label: 'Hand L', patterns: [/lefthand$|wrist_l$|hand_l$/i] },
+      { label: 'UpLeg R', patterns: [/rightupleg$|hip_r$/i] },
+      { label: 'Leg R', patterns: [/rightleg$|knee_r$/i] },
+      { label: 'Foot R', patterns: [/rightfoot$|ankle_r$/i] },
+      { label: 'UpLeg L', patterns: [/leftupleg$|hip_l$/i] },
+      { label: 'Leg L', patterns: [/leftleg$|knee_l$/i] },
+      { label: 'Foot L', patterns: [/leftfoot$|ankle_l$/i] }
+    ];
+    return defs
+      .map((d) => ({ label: d.label, boneName: resolveRigBoneMatch(d.patterns, availableBones) }))
+      .filter((d): d is { label: string; boneName: string } => Boolean(d.boneName));
+  }, [availableBones, resolveRigBoneMatch]);
+
   useEffect(() => {
     if (!statusBanner) return;
     const t = window.setTimeout(() => setStatusBanner(''), 3200);
     return () => window.clearTimeout(t);
   }, [statusBanner]);
+
+  // Close shadow popover on outside click or Escape
+  useEffect(() => {
+    if (!shadowMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (shadowMenuRef.current && !shadowMenuRef.current.contains(e.target as Node)) {
+        setShadowMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShadowMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [shadowMenuOpen]);
 
   // Live Notification Bell popover & feed state
   const [notifOpen, setNotifOpen] = useState(false);
@@ -466,11 +615,25 @@ export const App: React.FC = () => {
     }
   };
 
-  // External providers, AI LLM providers, & budgets persisted in IndexedDB
+  // External providers, AI LLM providers, & budgets persisted in BOTH Server Encrypted SQLite Vault + IndexedDB
   const [providers, setProviders] = useState<ProviderInstanceConfig[]>(() => createInitialProviderConfigs(registry));
   const [budgetPolicy, setBudgetPolicy] = useState<BudgetPolicy>(DEFAULT_BUDGET_POLICY);
   const [llmProviders, setLlmProviders] = useState<LlmProviderKeyConfig[]>(() => createDefaultLlmProviderConfigs());
   const [thresholdPolicy, setThresholdPolicy] = useState<ThresholdPolicy>(DEFAULT_THRESHOLD_POLICY);
+
+  const persistStudioConfig = useCallback(async (key: string, value: unknown) => {
+    void saveKv(key, value);
+    try {
+      await fetch('/api/auth/studio-config', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value })
+      });
+    } catch {
+      // Offline / unauthenticated fallback: already persisted in IndexedDB
+    }
+  }, []);
 
   // Playback & clip variant state
   const [playing, setPlaying] = useState(true);
@@ -512,7 +675,11 @@ export const App: React.FC = () => {
     toeRightDeg: 0,
     doorOpen: false,
     chestOpen: false,
-    leverPulled: false
+    leverPulled: false,
+    shadowsEnabled: true,
+    modelShadows: true,
+    envShadows: true,
+    shadowQuality: 'soft'
   });
   const [activeCamPreset, setActiveCamPreset] = useState<CameraPreset>('three_quarter');
 
@@ -564,8 +731,9 @@ export const App: React.FC = () => {
   const [exportTarget, setExportTarget] = useState<ExportTargetId>('godot');
   const [useImperial, setUseImperial] = useState(false);
 
-  // Load persisted IndexedDB state on mount
+  // Load persisted IndexedDB state on mount, then hydrate/merge with Server Encrypted SQLite Vault once authenticated
   useEffect(() => {
+    let active = true;
     (async () => {
       const [
         loadedVersions,
@@ -586,6 +754,7 @@ export const App: React.FC = () => {
         loadKv<ProjectDirection | null>('direction', null),
         loadKv<ClipVariant[]>('clip_variants', [])
       ]);
+      if (!active) return;
       if (loadedVersions.length > 0) setVersions(loadedVersions);
       if (loadedProviders && loadedProviders.length > 0) setProviders(loadedProviders);
       setBudgetPolicy(loadedBudget);
@@ -597,9 +766,69 @@ export const App: React.FC = () => {
       if (loadedDir) setDirection(loadedDir);
       setSavedVariants(loadedVars);
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Global keyboard shortcuts (Cmd/Ctrl+K, [ left dock, ] right dock, 1-6 modes)
+  // Hydrate persistent encrypted provider & AI LLM keys from Server SQLite Vault (so Tripo3D NEVER loses its key!)
+  useEffect(() => {
+    if (!authState || (authState.requireLogin && !authState.authenticated)) return;
+    let active = true;
+    (async () => {
+      try {
+        const [srvRes, localProviders, localLlm] = await Promise.all([
+          fetch('/api/auth/studio-config', { credentials: 'same-origin' }),
+          loadKv<ProviderInstanceConfig[] | null>('providers', null),
+          loadKv<LlmProviderKeyConfig[] | null>('llm_providers', null)
+        ]);
+        if (!active || !srvRes.ok) return;
+        const json = (await srvRes.json()) as {
+          ok?: boolean;
+          data?: {
+            providers?: ProviderInstanceConfig[];
+            llm_providers?: LlmProviderKeyConfig[];
+            budget_policy?: BudgetPolicy;
+            token_threshold_policy?: ThresholdPolicy;
+          };
+        };
+        const srv = json?.data ?? {};
+
+        if (Array.isArray(srv.providers) && srv.providers.length > 0) {
+          setProviders(srv.providers);
+          void saveKv('providers', srv.providers);
+        } else if (Array.isArray(localProviders) && localProviders.some((p) => Object.values(p.secrets || {}).some((v) => String(v || '').trim()))) {
+          // Promote existing local IndexedDB provider keys (e.g. Tripo3D) up into encrypted server vault
+          void persistStudioConfig('providers', localProviders);
+        }
+
+        if (Array.isArray(srv.llm_providers) && srv.llm_providers.length > 0) {
+          const migrated = migrateLegacyLlmProviderConfigs(srv.llm_providers);
+          setLlmProviders(migrated);
+          void saveKv('llm_providers', migrated);
+        } else if (Array.isArray(localLlm) && localLlm.length > 0) {
+          const migrated = migrateLegacyLlmProviderConfigs(localLlm);
+          void persistStudioConfig('llm_providers', migrated);
+        }
+
+        if (srv.budget_policy) {
+          setBudgetPolicy(srv.budget_policy);
+          void saveKv('budget_policy', srv.budget_policy);
+        }
+        if (srv.token_threshold_policy) {
+          setThresholdPolicy(srv.token_threshold_policy);
+          void saveKv('token_threshold_policy', srv.token_threshold_policy);
+        }
+      } catch {
+        // Ignore transient network errors; IndexedDB remains active
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authState?.authenticated, authState?.requireLogin, persistStudioConfig]);
+
+  // Global keyboard shortcuts (Cmd/Ctrl+K, [ left dock, ] right dock, 1-7 modes)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -611,7 +840,7 @@ export const App: React.FC = () => {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === '[') setLeftDockOpen((v) => !v);
       if (e.key === ']') setRightDockOpen((v) => !v);
-      const numIdx = ['1', '2', '3', '4', '5', '6'].indexOf(e.key);
+      const numIdx = ['1', '2', '3', '4', '5', '6', '7'].indexOf(e.key);
       if (numIdx >= 0 && MODE_META[numIdx]) {
         setActiveMode(MODE_META[numIdx].id);
         setLeftDockOpen(true);
@@ -1231,22 +1460,137 @@ export const App: React.FC = () => {
     }
   };
 
+  // Shared AI Assistant Composer & Critique Loop Section (used in dedicated Left-Side AI Section AND Right Dock AI tab)
+  const renderAiAssistantSection = () => (
+    <div className="flex flex-1 flex-col gap-2">
+      <div className="flex items-center justify-between gap-1.5">
+        <a
+          href="/llms.txt"
+          target="_blank"
+          rel="noreferrer"
+          className="no-underline"
+          title="Open machine-readable llms.txt instructions for Claude Code & external MCP agents"
+        >
+          <Badge variant="info" className="cursor-pointer px-2 py-1 text-[11px] hover:bg-sky-500/20">
+            /llms.txt (Agent &amp; MCP) ↗
+          </Badge>
+        </a>
+        <Button size="xs" variant="outline" onClick={() => openSettings('ai_llms')}>
+          AI Keys &amp; OAuth
+        </Button>
+      </div>
+      <AiHarnessPanel
+        spec={spec}
+        onUpdateSpec={(patch, reason) => commitSpecChange(patch, reason)}
+        toolContext={{
+          getSpec: () => spec,
+          updateSpec: (patch, reason) => commitSpecChange(patch, reason),
+          setActiveTab: () => setActiveMode('create'),
+          triggerImpact: (part, force) => viewportRef.current?.triggerImpact(part, force),
+          openProviderSettings: () => openSettings('ai_llms'),
+          exportGlb: handleExportGLB
+        } satisfies StudioToolContext}
+        metrics={metrics}
+        llmProviders={llmProviders}
+        thresholdPolicy={thresholdPolicy}
+        ledger={globalTokenLedger}
+        onOpenAiSettings={() => openSettings('ai_llms')}
+        onApplyWorkflowSpec={(nextSpec, reason) => {
+          commitSpecChange(nextSpec, reason);
+          setStatusBanner(`Applied AI Critique Workflow result: ${reason}`);
+          void emitClientEvent(
+            'critique_finished',
+            'AI Critique Workflow Applied',
+            reason,
+            'info',
+            { asset: nextSpec.name ?? spec.name, version: spec.version + 1 }
+          );
+        }}
+      />
+    </div>
+  );
+
+  // Reusable Shadow Options Card for Stride, 2D Run & Dungeon panels
+  const renderShadowOptionsCard = (idPrefix: string) => (
+    <Card>
+      <CardHeader className="pb-1.5">
+        <CardTitle>
+          <span className="inline-flex items-center gap-1.5">
+            <Sun size={13} className="text-amber-400" />
+            <span>Real-Time Shadows</span>
+          </span>
+          <Badge variant={overlays.shadowsEnabled ? 'success' : 'secondary'}>
+            {overlays.shadowsEnabled ? overlays.shadowQuality.toUpperCase() : 'OFF'}
+          </Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="gap-2">
+        <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-1.5">
+          <Label htmlFor={`${idPrefix}-shadow-master`} className="cursor-pointer text-[11.5px] font-medium text-foreground">
+            Shadows Enabled
+          </Label>
+          <Switch
+            id={`${idPrefix}-shadow-master`}
+            checked={overlays.shadowsEnabled}
+            onCheckedChange={(checked) => setOverlays((o) => ({ ...o, shadowsEnabled: checked }))}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            size="xs"
+            variant={overlays.shadowsEnabled && overlays.modelShadows ? 'active' : 'outline'}
+            disabled={!overlays.shadowsEnabled}
+            onClick={() => setOverlays((o) => ({ ...o, modelShadows: !o.modelShadows }))}
+          >
+            Model Shadows
+          </Button>
+          <Button
+            size="xs"
+            variant={overlays.shadowsEnabled && overlays.envShadows ? 'active' : 'outline'}
+            disabled={!overlays.shadowsEnabled}
+            onClick={() => setOverlays((o) => ({ ...o, envShadows: !o.envShadows }))}
+          >
+            Env Shadows
+          </Button>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            size="xs"
+            variant={overlays.shadowQuality === 'soft' ? 'active' : 'outline'}
+            disabled={!overlays.shadowsEnabled}
+            onClick={() => setOverlays((o) => ({ ...o, shadowQuality: 'soft' }))}
+          >
+            Soft PCF
+          </Button>
+          <Button
+            size="xs"
+            variant={overlays.shadowQuality === 'crisp' ? 'active' : 'outline'}
+            disabled={!overlays.shadowsEnabled}
+            onClick={() => setOverlays((o) => ({ ...o, shadowQuality: 'crisp' }))}
+          >
+            Crisp Hard
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+
   // Shared Review/Ship Panel Body (used both in Desktop Right Dock and Mobile "Ship" Mode!)
   const renderReviewContent = () => (
     <>
       <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as ReviewSubTab)} className="w-full">
         <TabsList className="w-full">
-          <TabsTrigger value="qa" className="px-1.5 text-[10.5px]">
+          <TabsTrigger value="qa" className="px-1.5 text-[11px]">
             QA &amp; Export
           </TabsTrigger>
-          <TabsTrigger value="library" className="px-1.5 text-[10.5px]">
+          <TabsTrigger value="library" className="px-1.5 text-[11px]">
             History
           </TabsTrigger>
-          <TabsTrigger value="approval" className="px-1.5 text-[10.5px]">
+          <TabsTrigger value="approval" className="px-1.5 text-[11px]">
             Approval
           </TabsTrigger>
-          <TabsTrigger value="assistant" className="px-1.5 text-[10.5px]">
-            Tools
+          <TabsTrigger value="assistant" className="px-1.5 text-[11px]">
+            AI
           </TabsTrigger>
         </TabsList>
       </Tabs>
@@ -1540,54 +1884,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      {rightTab === 'assistant' && (
-        <div className="flex flex-1 flex-col gap-2">
-          <div className="flex items-center justify-between gap-1.5">
-            <a
-              href="/llms.txt"
-              target="_blank"
-              rel="noreferrer"
-              className="no-underline"
-              title="Open machine-readable llms.txt instructions for Claude Code & external MCP agents"
-            >
-              <Badge variant="info" className="cursor-pointer hover:bg-sky-500/20">
-                /llms.txt (Agent &amp; MCP Guide) ↗
-              </Badge>
-            </a>
-            <Button size="xs" variant="outline" onClick={() => openSettings('ai_llms')}>
-              AI Keys &amp; Caps
-            </Button>
-          </div>
-          <AiHarnessPanel
-            spec={spec}
-            onUpdateSpec={(patch, reason) => commitSpecChange(patch, reason)}
-            toolContext={{
-              getSpec: () => spec,
-              updateSpec: (patch, reason) => commitSpecChange(patch, reason),
-              setActiveTab: () => setActiveMode('create'),
-              triggerImpact: (part, force) => viewportRef.current?.triggerImpact(part, force),
-              openProviderSettings: () => openSettings('ai_llms'),
-              exportGlb: handleExportGLB
-            } satisfies StudioToolContext}
-            metrics={metrics}
-            llmProviders={llmProviders}
-            thresholdPolicy={thresholdPolicy}
-            ledger={globalTokenLedger}
-            onOpenAiSettings={() => openSettings('ai_llms')}
-            onApplyWorkflowSpec={(nextSpec, reason) => {
-              commitSpecChange(nextSpec, reason);
-              setStatusBanner(`Applied AI Critique Workflow result: ${reason}`);
-              void emitClientEvent(
-                'critique_finished',
-                'AI Critique Workflow Applied',
-                reason,
-                'info',
-                { asset: nextSpec.name ?? spec.name, version: spec.version + 1 }
-              );
-            }}
-          />
-        </div>
-      )}
+      {rightTab === 'assistant' && renderAiAssistantSection()}
     </>
   );
 
@@ -1609,12 +1906,12 @@ export const App: React.FC = () => {
 
   return (
     <div className="ms-shell">
-      {/* HIGH-CRAFT 42PX STUDIO TOPBAR (DESKTOP 3-ZONE + MOBILE PARITY) */}
+      {/* HIGH-CRAFT 48PX STUDIO TOPBAR (DESKTOP 3-ZONE + MOBILE PARITY) */}
       <header className="ms-topbar">
         {/* LEFT: Brand + Studio Title + Active Asset Pill */}
         <div className="ms-brand">
           <div className="ms-brand-badge">
-            <Box size={13} color="#fff" />
+            <Box size={14} color="#fff" />
           </div>
           <span className="truncate font-semibold tracking-tight text-foreground">
             {authState?.studioTitle || 'ModelScaper'}
@@ -1677,7 +1974,7 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT: Compact Utilities (Mobile Stage Toggle, ⌘K, Notification Bell, Settings, Account, Export GLB, Dock) */}
+        {/* RIGHT: Compact Utilities (Mobile Stage Toggle, AI, ⌘K, Notification Bell, Settings, Account, Export GLB, Dock) */}
         <div className="ms-topbar-actions">
           {/* Mobile Stage Quick Cycle Pill */}
           <Button
@@ -1691,6 +1988,18 @@ export const App: React.FC = () => {
             <span>{currentStageMeta.shortLabel}</span>
           </Button>
 
+          {/* Left-Side AI Assistant Composer Quick Toggle */}
+          <Button
+            size="xs"
+            variant={activeMode === 'ai' && leftDockOpen ? 'active' : 'outline'}
+            onClick={() => handleSelectMode('ai', false)}
+            title="Open Left-Side AI Assistant Composer & Critique Loop (1)"
+            className="ms-desktop-only gap-1 border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+          >
+            <Sparkles size={13} />
+            <span>AI</span>
+          </Button>
+
           {/* ⌘K Command Palette */}
           <Button
             size="xs"
@@ -1699,8 +2008,8 @@ export const App: React.FC = () => {
             title="Command Palette (Cmd/Ctrl+K)"
             className="gap-1 border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:text-zinc-50"
           >
-            <Command size={11.5} />
-            <span className="font-mono text-[10.5px]">⌘K</span>
+            <Command size={12} />
+            <span className="font-mono text-[11px]">⌘K</span>
           </Button>
 
           {/* Live Notification Bell + Floating Popover */}
@@ -1913,7 +2222,7 @@ export const App: React.FC = () => {
         <main className="ms-viewport-wrap" style={{ order: 2 }}>
           <div className={cn('ms-hud-top', overlays.multiView && 'multiview')}>
             {/* Translucent Dark Zinc Floating Pill Bar (Top-Left) */}
-            <div className="ms-hud-group">
+            <div className="ms-hud-group relative" ref={shadowMenuRef}>
               <div className="ms-hud-pill-bar" role="group" aria-label="Viewport Overlays">
                 <button
                   type="button"
@@ -1931,6 +2240,32 @@ export const App: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  className={cn('ms-hud-pill-btn', rigEditEnabled && 'active')}
+                  onClick={() => {
+                    const next = !rigEditEnabled;
+                    toggleRigEdit(next);
+                    if (next) {
+                      setActiveMode('rig');
+                      setLeftDockOpen(true);
+                    }
+                  }}
+                  title="Interactive 3D Rig Bone Adjuster — click any joint or drag XYZ gizmo to pose live"
+                >
+                  <Rotate3D size={12} />
+                  <span>Pose{modifiedBoneCount > 0 ? ` (${modifiedBoneCount})` : ''}</span>
+                </button>
+                <button
+                  type="button"
+                  className={cn('ms-hud-pill-btn', overlays.shadowsEnabled && 'active')}
+                  onClick={() => setShadowMenuOpen((v) => !v)}
+                  aria-expanded={shadowMenuOpen}
+                  title="Real-Time Shadowing Options (Model & Environment: Stride, 2D Run, Dungeon)"
+                >
+                  <Sun size={12} />
+                  <span>Shadows</span>
+                </button>
+                <button
+                  type="button"
                   className={cn('ms-hud-pill-btn ms-desktop-only', overlays.weights && 'active')}
                   onClick={() => setOverlays((o) => ({ ...o, weights: !o.weights }))}
                 >
@@ -1944,6 +2279,61 @@ export const App: React.FC = () => {
                   Limits
                 </button>
               </div>
+
+              {shadowMenuOpen && (
+                <div className="ms-shadow-popover" role="dialog" aria-label="Real-Time Shadow Options">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-foreground">
+                      <Sun size={13} className="text-amber-400" /> Real-Time Shadows
+                    </span>
+                    <Switch
+                      id="hud-shadow-master"
+                      checked={overlays.shadowsEnabled}
+                      onCheckedChange={(checked) => setOverlays((o) => ({ ...o, shadowsEnabled: checked }))}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-1.5">
+                    <Label htmlFor="hud-shadow-model" className="cursor-pointer text-[11.5px] text-foreground">
+                      Model Shadows
+                    </Label>
+                    <Switch
+                      id="hud-shadow-model"
+                      disabled={!overlays.shadowsEnabled}
+                      checked={overlays.modelShadows}
+                      onCheckedChange={(checked) => setOverlays((o) => ({ ...o, modelShadows: checked }))}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-1.5">
+                    <Label htmlFor="hud-shadow-env" className="cursor-pointer text-[11.5px] text-foreground">
+                      Environment Shadows
+                    </Label>
+                    <Switch
+                      id="hud-shadow-env"
+                      disabled={!overlays.shadowsEnabled}
+                      checked={overlays.envShadows}
+                      onCheckedChange={(checked) => setOverlays((o) => ({ ...o, envShadows: checked }))}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      size="xs"
+                      variant={overlays.shadowQuality === 'soft' ? 'active' : 'outline'}
+                      disabled={!overlays.shadowsEnabled}
+                      onClick={() => setOverlays((o) => ({ ...o, shadowQuality: 'soft' }))}
+                    >
+                      Soft PCF
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant={overlays.shadowQuality === 'crisp' ? 'active' : 'outline'}
+                      disabled={!overlays.shadowsEnabled}
+                      onClick={() => setOverlays((o) => ({ ...o, shadowQuality: 'crisp' }))}
+                    >
+                      Crisp Hard
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Top-Right Telemetry & Active Stage HUD */}
@@ -2143,6 +2533,13 @@ export const App: React.FC = () => {
             scrubTimeSec={scrubTime}
             lipSyncTrack={lipSyncTrack}
             lipSyncPlaying={lipSyncPlaying}
+            boneOverrides={boneOverrides}
+            selectedBoneName={selectedBoneName}
+            rigEditEnabled={rigEditEnabled}
+            rigGizmoMode={rigGizmoMode}
+            onSelectBone={handleSelectBone}
+            onChangeBoneOverride={handleChangeBoneOverride}
+            onBonesListChange={handleBonesListChange}
             onTimeUpdate={setCurrentTime}
             onMetricsUpdate={setMetrics}
             onCourseZoneChange={setCourseZone}
@@ -2269,7 +2666,7 @@ export const App: React.FC = () => {
         {/* CONTEXT-AWARE INSPECTOR (Desktop Left Dock / Mobile 3-Detent Bottom Sheet) */}
         {(leftDockOpen || mobileSheet !== 'collapsed') && (
           <aside
-            className={cn('ms-inspector', `sheet-${mobileSheet}`)}
+            className={cn('ms-inspector', activeMode === 'ai' && 'mode-ai', `sheet-${mobileSheet}`)}
             style={{ order: 1 }}
             aria-label={activeModeLabel}
           >
@@ -2277,7 +2674,7 @@ export const App: React.FC = () => {
             <div className="ms-inspector-header">
               <span>{activeModeLabel}</span>
               <Button size="iconXs" variant="ghost" onClick={() => setLeftDockOpen(false)} title="Collapse Panel ([)">
-                <PanelLeftClose size={12} />
+                <PanelLeftClose size={13} />
               </Button>
             </div>
 
@@ -2300,7 +2697,10 @@ export const App: React.FC = () => {
             </div>
 
             <div className="ms-panel-body">
-              {/* MODE 1: CREATE & AI PROVIDERS */}
+              {/* MODE 0: DEDICATED LEFT-SIDE AI ASSISTANT COMPOSER & CRITIQUE LOOP */}
+              {activeMode === 'ai' && renderAiAssistantSection()}
+
+              {/* MODE 1: CREATE & MODELS */}
               {activeMode === 'create' && (
                 <>
                   {/* Quick Bundled Base Humans Strip (Clean Unarmored 1-Click Switch) */}
@@ -2806,6 +3206,208 @@ export const App: React.FC = () => {
                 <>
                   <Card>
                     <CardHeader>
+                      <CardTitle>
+                        <span className="flex items-center gap-1.5">
+                          <Rotate3D size={14} className="text-amber-400" />
+                          <span>Manual Rig &amp; Bone Adjuster</span>
+                        </span>
+                        {modifiedBoneCount > 0 && (
+                          <Badge variant="info" className="text-[10px]">
+                            {modifiedBoneCount} posed
+                          </Badge>
+                        )}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-2">
+                        <div className="flex flex-col">
+                          <Label htmlFor="rig-edit-toggle" className="cursor-pointer text-[12px] font-medium text-foreground">
+                            Interactive 3D Bone Gizmo
+                          </Label>
+                          <span className="text-[10.5px] text-muted-foreground">
+                            Click any skeleton joint or drag XYZ handles
+                          </span>
+                        </div>
+                        <Switch
+                          id="rig-edit-toggle"
+                          checked={rigEditEnabled}
+                          onCheckedChange={(checked) => toggleRigEdit(checked)}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <Button
+                          size="xs"
+                          variant={rigGizmoMode === 'rotate' ? 'active' : 'outline'}
+                          onClick={() => {
+                            setRigGizmoMode('rotate');
+                            if (!rigEditEnabled) toggleRigEdit(true);
+                          }}
+                        >
+                          <Rotate3D size={12} />
+                          <span>Rotate Bone</span>
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant={rigGizmoMode === 'translate' ? 'active' : 'outline'}
+                          onClick={() => {
+                            setRigGizmoMode('translate');
+                            if (!rigEditEnabled) toggleRigEdit(true);
+                          }}
+                        >
+                          <Move size={12} />
+                          <span>Move Offset</span>
+                        </Button>
+                      </div>
+
+                      {quickRigBones.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <Label className="text-[11px] text-muted-foreground">Quick Joints</Label>
+                          <div className="grid grid-cols-3 gap-1">
+                            {quickRigBones.map((jb) => {
+                              const isSel = selectedBoneName === jb.boneName;
+                              const isMod = Boolean(boneOverrides[jb.boneName]);
+                              return (
+                                <Button
+                                  key={jb.label}
+                                  size="xs"
+                                  variant={isSel ? 'active' : 'outline'}
+                                  className={cn(
+                                    'justify-center px-1.5 text-[11px]',
+                                    !isSel && isMod && 'border-pink-500/60 text-pink-300'
+                                  )}
+                                  onClick={() => handleSelectBone(jb.boneName)}
+                                >
+                                  {jb.label}
+                                </Button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor="rig-bone-select">Active Bone ({availableBones.length})</Label>
+                        <NativeSelect
+                          id="rig-bone-select"
+                          value={selectedBoneName ?? ''}
+                          onChange={(e) => handleSelectBone(e.target.value || null)}
+                        >
+                          {availableBones.length === 0 && <option value="">No rigged bones on current asset</option>}
+                          {availableBones.map((bn) => {
+                            const clean = bn.replace(/^mixamorig:?/i, '');
+                            const hasOv = Boolean(boneOverrides[bn]);
+                            return (
+                              <option key={bn} value={bn}>
+                                {hasOv ? `● ${clean}` : clean}
+                              </option>
+                            );
+                          })}
+                        </NativeSelect>
+                      </div>
+
+                      {selectedBoneName && (() => {
+                        const cur = boneOverrides[selectedBoneName] ?? {
+                          rotDeg: [0, 0, 0] as [number, number, number],
+                          posOffset: [0, 0, 0] as [number, number, number]
+                        };
+                        const pos = cur.posOffset ?? [0, 0, 0];
+                        const setRotAxis = (idx: 0 | 1 | 2, deg: number) => {
+                          const nextRot: [number, number, number] = [cur.rotDeg[0], cur.rotDeg[1], cur.rotDeg[2]];
+                          nextRot[idx] = deg;
+                          handleChangeBoneOverride(selectedBoneName, { rotDeg: nextRot, posOffset: pos });
+                        };
+                        const setPosAxis = (idx: 0 | 1 | 2, cm: number) => {
+                          const nextPos: [number, number, number] = [pos[0], pos[1], pos[2]];
+                          nextPos[idx] = Math.round((cm / 100) * 1000) / 1000;
+                          handleChangeBoneOverride(selectedBoneName, { rotDeg: cur.rotDeg, posOffset: nextPos });
+                        };
+                        return (
+                          <div className="space-y-2 rounded-md border border-border/70 bg-background/40 p-2">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-amber-300">
+                              <span className="truncate">{selectedBoneName.replace(/^mixamorig:?/i, '')}</span>
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                {rigGizmoMode === 'rotate' ? 'Local Euler (°)' : 'Offset (cm)'}
+                              </span>
+                            </div>
+
+                            {(['X', 'Y', 'Z'] as const).map((axis, idx) => {
+                              const axisIdx = idx as 0 | 1 | 2;
+                              const degVal = cur.rotDeg[axisIdx];
+                              const axisColor =
+                                axis === 'X' ? 'text-rose-400' : axis === 'Y' ? 'text-emerald-400' : 'text-sky-400';
+                              return (
+                                <div key={`rot-${axis}`} className="flex flex-col gap-1">
+                                  <Label className="flex items-center justify-between text-[11px]">
+                                    <span className={axisColor}>Rotate {axis}</span>
+                                    <span className="font-mono text-foreground tabular-nums">
+                                      {degVal > 0 ? `+${degVal.toFixed(0)}°` : `${degVal.toFixed(0)}°`}
+                                    </span>
+                                  </Label>
+                                  <Slider
+                                    min={-180}
+                                    max={180}
+                                    step={1}
+                                    value={[degVal]}
+                                    onValueChange={([v]) => setRotAxis(axisIdx, v)}
+                                  />
+                                </div>
+                              );
+                            })}
+
+                            <div className="border-t border-border/60 pt-1.5">
+                              {(['X', 'Y', 'Z'] as const).map((axis, idx) => {
+                                const axisIdx = idx as 0 | 1 | 2;
+                                const cmVal = Math.round(pos[axisIdx] * 1000) / 10;
+                                const axisColor =
+                                  axis === 'X' ? 'text-rose-400' : axis === 'Y' ? 'text-emerald-400' : 'text-sky-400';
+                                return (
+                                  <div key={`pos-${axis}`} className="mt-1 flex flex-col gap-1">
+                                    <Label className="flex items-center justify-between text-[11px]">
+                                      <span className={axisColor}>Offset {axis}</span>
+                                      <span className="font-mono text-foreground tabular-nums">
+                                        {cmVal > 0 ? `+${cmVal.toFixed(1)} cm` : `${cmVal.toFixed(1)} cm`}
+                                      </span>
+                                    </Label>
+                                    <Slider
+                                      min={-25}
+                                      max={25}
+                                      step={0.5}
+                                      value={[cmVal]}
+                                      onValueChange={([v]) => setPosAxis(axisIdx, v)}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5 pt-1">
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => resetBoneOverride(selectedBoneName)}
+                              >
+                                <Undo2 size={12} />
+                                <span>Reset Bone</span>
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={modifiedBoneCount === 0}
+                                onClick={resetAllBoneOverrides}
+                              >
+                                <RefreshCw size={12} />
+                                <span>Reset All</span>
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader>
                       <CardTitle>Joint Limits &amp; Two-Bone IK</CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -3097,6 +3699,7 @@ export const App: React.FC = () => {
                           </Button>
                         </CardContent>
                       </Card>
+                      {renderShadowOptionsCard('motion')}
                     </>
                   )}
 
@@ -3302,6 +3905,7 @@ export const App: React.FC = () => {
                   </Tabs>
 
                   {worldSubTab === 'dungeon' && (
+                    <>
                     <Card>
                       <CardHeader>
                         <CardTitle>5-Room Dungeon (7 Live Themes)</CardTitle>
@@ -3378,6 +3982,8 @@ export const App: React.FC = () => {
                         </div>
                       </CardContent>
                     </Card>
+                    {renderShadowOptionsCard('dungeon')}
+                    </>
                   )}
 
                   {worldSubTab === 'speech' && (
@@ -3487,13 +4093,13 @@ export const App: React.FC = () => {
               <Button
                 size="xs"
                 variant="default"
-                className="h-5.5 px-2 text-[10.5px]"
+                className="h-7 px-2.5 text-[11px]"
                 onClick={() => {
                   setScrubTime(null);
                   setPlaying((p) => !p);
                 }}
               >
-                {playing ? <Pause size={11} /> : <Play size={11} />}
+                {playing ? <Pause size={12} /> : <Play size={12} />}
                 <span>{playing ? 'Pause' : 'Play'}</span>
               </Button>
               <span className="truncate text-[11.5px] font-semibold text-foreground">
@@ -3520,10 +4126,10 @@ export const App: React.FC = () => {
               <Button
                 size="xs"
                 variant="outline"
-                className="h-5.5 px-2 text-[10.5px]"
+                className="h-7 px-2.5 text-[11px]"
                 onClick={() => setTimelineExpanded((v) => !v)}
               >
-                {timelineExpanded ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
+                {timelineExpanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
                 <span>{timelineExpanded ? 'Slim' : 'Scrub'}</span>
               </Button>
             </div>
@@ -3552,7 +4158,7 @@ export const App: React.FC = () => {
         </footer>
       )}
 
-      {/* MOBILE BOTTOM 6-MODE NAVIGATION BAR (Automatically visible <= 860px, 100% feature parity!) */}
+      {/* MOBILE BOTTOM 7-MODE NAVIGATION BAR (Automatically visible <= 860px, 100% feature parity incl. AI!) */}
       <nav className="ms-mobile-nav" aria-label="Mobile Studio Navigation">
         {MODE_META.map((m) => (
           <button
@@ -3583,22 +4189,22 @@ export const App: React.FC = () => {
           providers={providers}
           onChangeProviders={(next: ProviderInstanceConfig[]) => {
             setProviders(next);
-            void saveKv('providers', next);
+            void persistStudioConfig('providers', next);
           }}
           budgetPolicy={budgetPolicy}
           onChangeBudgetPolicy={(next: BudgetPolicy) => {
             setBudgetPolicy(next);
-            void saveKv('budget_policy', next);
+            void persistStudioConfig('budget_policy', next);
           }}
           llmProviders={llmProviders}
           onChangeLlmProviders={(next: LlmProviderKeyConfig[]) => {
             setLlmProviders(next);
-            void saveKv('llm_providers', next);
+            void persistStudioConfig('llm_providers', next);
           }}
           thresholdPolicy={thresholdPolicy}
           onChangeThresholdPolicy={(next: ThresholdPolicy) => {
             setThresholdPolicy(next);
-            void saveKv('token_threshold_policy', next);
+            void persistStudioConfig('token_threshold_policy', next);
           }}
           tokenLedger={globalTokenLedger}
         />
