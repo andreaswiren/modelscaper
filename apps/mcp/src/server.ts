@@ -416,7 +416,7 @@ function buildToolSchemas(): McpToolSchema[] {
               properties: {
                 id: { type: 'string' },
                 name: { type: 'string' },
-                specialty: { type: 'string', enum: ['topology_qa', 'art_direction', 'game_rigging', 'custom'] },
+                specialty: { type: 'string', enum: ['topology_qa', 'art_direction', 'game_rigging', 'visual_quality', 'custom'] },
                 enabled: { type: 'boolean' },
                 providerId: { type: 'string' },
                 model: { type: 'string' },
@@ -765,6 +765,7 @@ export class ModelScaperMcpServer {
                 c.specialty === 'topology_qa' ||
                 c.specialty === 'art_direction' ||
                 c.specialty === 'game_rigging' ||
+                c.specialty === 'visual_quality' ||
                 c.specialty === 'custom'
                   ? c.specialty
                   : 'custom';

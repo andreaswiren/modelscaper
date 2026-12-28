@@ -26,7 +26,7 @@ import {
   type TokenUsageLedger
 } from './tokenLedger';
 
-export type CriticSpecialty = 'topology_qa' | 'art_direction' | 'game_rigging' | 'custom';
+export type CriticSpecialty = 'topology_qa' | 'art_direction' | 'game_rigging' | 'visual_quality' | 'custom';
 
 export interface CriticAgentConfig {
   id: string;
@@ -157,6 +157,17 @@ export const DEFAULT_CRITIC_AGENTS: CriticAgentConfig[] = [
     weight: 1.0,
     systemPrompt:
       'You are a Lead Character TD reviewing a ModelScaper AssetSpec for rigFamily vs category alignment, jointLimitProfile safety, weapon-to-hand-pose grip matching, clip compatibility, and anatomical measurement ratios. Return strict JSON with score (1-10), approved, summary, issues[], and suggestedToolPatch.'
+  },
+  {
+    id: 'critic-visual-quality',
+    name: 'Visual Quality Reviewer',
+    specialty: 'visual_quality',
+    enabled: true,
+    providerKeyId: null,
+    model: null,
+    weight: 1.15,
+    systemPrompt:
+      'You are a Ruthless AAA Visual Quality Reviewer inspecting every newly created 3D asset & Sculta-forged gear loadout for silhouette quality (rejecting primitive blobs/round cylinders), PBR surface richness (metal/leather/cloth/chainmail contrast), gear-to-body alignment (headwear, boots, greaves, cuirass, pauldrons, weapons), full coverage without awkward gaps, and grounded Y=0 stance. Return strict JSON with score (1-10), approved, summary, issues[], and suggestedToolPatch.'
   }
 ];
 
@@ -779,6 +790,59 @@ function evaluateOfflineCritic(
         });
         suggestedToolPatch.activeClipId = 'bow_draw_release';
       }
+    }
+  } else if (critic.specialty === 'visual_quality') {
+    // Visual Quality Reviewer: checks gear silhouette cohesion, full-body armor coverage, material contrast & grounding
+    if (spec.category === 'character_humanoid') {
+      const hasTorsoArmor = spec.gear.torso === 'cuirass' || spec.gear.torso === 'chainmail' || spec.gear.torso === 'exo_vest';
+      if (hasTorsoArmor && spec.gear.footwear === 'barefoot') {
+        score -= 1.6;
+        issues.push({
+          severity: 'major',
+          area: 'visual_coverage_footwear',
+          description: `Character wears armored torso ("${spec.gear.torso}") while barefoot, breaking visual cohesion.`,
+          suggestedFix: 'Equip matching boots or sabatons.'
+        });
+        suggestedToolPatch.gear = {
+          ...spec.gear,
+          footwear: spec.gear.torso === 'cuirass' ? 'sabatons' : spec.gear.torso === 'exo_vest' ? 'cyber_boots' : 'boots'
+        };
+      }
+      if (spec.gear.torso === 'cuirass' && spec.gear.legs === 'trousers') {
+        score -= 1.2;
+        issues.push({
+          severity: 'major',
+          area: 'visual_coverage_legs',
+          description: 'Plate cuirass paired with basic cloth trousers leaves armor silhouette unbalanced.',
+          suggestedFix: 'Pair cuirass with "plate_greaves" for full thigh-and-shin armored silhouette.'
+        });
+        suggestedToolPatch.gear = {
+          ...(suggestedToolPatch.gear ?? spec.gear),
+          legs: 'plate_greaves'
+        };
+      }
+      if (spec.gear.primaryColor.toLowerCase() === spec.gear.accentColor.toLowerCase()) {
+        score -= 1.1;
+        issues.push({
+          severity: 'minor',
+          area: 'material_contrast',
+          description: 'Primary and accent trim colors are identical, flattening PBR trim readability.',
+          suggestedFix: 'Use a contrasting trim accent color (e.g. burnished gold #f59e0b).'
+        });
+        suggestedToolPatch.gear = {
+          ...(suggestedToolPatch.gear ?? spec.gear),
+          accentColor: '#f59e0b'
+        };
+      }
+    }
+    if (metrics && metrics.triangles > ENGINE_PROFILES[spec.engineProfile].maxTrianglesLod0) {
+      score -= 1.2;
+      issues.push({
+        severity: 'major',
+        area: 'visual_lod_budget',
+        description: `Rendered mesh (${metrics.triangles.toLocaleString()} tris) exceeds ${spec.engineProfile} LOD0 cap.`,
+        suggestedFix: 'Keep gear tessellation balanced within target engine triangle budget.'
+      });
     }
   } else {
     // Custom offline critic checks basic prompt alignment & overall coherence

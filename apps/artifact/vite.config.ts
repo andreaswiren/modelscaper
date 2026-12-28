@@ -599,7 +599,7 @@ function modelscaperServerPlugin(): Plugin {
                 res.statusCode = 200;
                 res.setHeader('Content-Type', 'model/gltf-binary');
                 res.setHeader('Content-Length', String(stat.size));
-                res.setHeader('Cache-Control', 'public, max-age=86400');
+                res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
                 res.setHeader('X-Sculta-Cache', 'hit');
                 if (meta.verts != null) res.setHeader('X-Sculta-Verts', String(meta.verts));
                 if (meta.faces != null) res.setHeader('X-Sculta-Faces', String(meta.faces));
@@ -690,7 +690,7 @@ function modelscaperServerPlugin(): Plugin {
               res.statusCode = 200;
               res.setHeader('Content-Type', 'model/gltf-binary');
               res.setHeader('Content-Length', String(outBuf.length));
-              res.setHeader('Cache-Control', 'public, max-age=86400');
+              res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
               res.setHeader('X-Sculta-Cache', 'miss');
               res.setHeader('X-Sculta-Verts', verts);
               res.setHeader('X-Sculta-Faces', faces);

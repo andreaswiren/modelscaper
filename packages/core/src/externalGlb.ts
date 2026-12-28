@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { AssetSpec } from '@modelscaper/schema';
-import { attachFullGearLoadout, type GearAnchorSet } from './gear';
+import { attachFullGearLoadout, type GearAnchorSet, type MeasuredBodyProfile } from './gear';
 import {
   captureTargetRigRestSnapshot,
   loadAndRetargetMesh2MotionClip,
@@ -33,7 +33,9 @@ export interface ExternalGlbCharacterHandle {
   setWireframe: (enabled: boolean) => void;
 }
 
-const BONE_PATTERNS: Record<keyof GearAnchorSet, RegExp[]> = {
+type GearBoneSlot = Exclude<keyof GearAnchorSet, 'bodyProfile'>;
+
+const BONE_PATTERNS: Record<GearBoneSlot, RegExp[]> = {
   head: [/mixamorig:?head$/i, /^head$/i],
   chest: [/mixamorig:?spine2$/i, /upper.?chest/i, /chest/i, /spine1/i, /spine_03/i],
   back: [/mixamorig:?spine2$/i, /upper.?chest/i, /chest/i, /spine_03/i],
@@ -44,6 +46,8 @@ const BONE_PATTERNS: Record<keyof GearAnchorSet, RegExp[]> = {
   wristR: [/mixamorig:?righthand$/i, /hand.?r$/i],
   handL: [/mixamorig:?lefthand$/i, /hand.?l$/i],
   handR: [/mixamorig:?righthand$/i, /hand.?r$/i],
+  thighL: [/mixamorig:?leftupleg$/i, /thigh.?l/i, /left.?thigh/i],
+  thighR: [/mixamorig:?rightupleg$/i, /thigh.?r/i, /right.?thigh/i],
   kneeL: [/mixamorig:?leftleg$/i, /calf.?l/i, /left.?shin/i],
   kneeR: [/mixamorig:?rightleg$/i, /calf.?r/i, /right.?shin/i],
   ankleL: [/mixamorig:?leftfoot$/i, /foot.?l$/i],
@@ -147,16 +151,26 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const mBones = {
     hips: findBone(/mixamorig:?hips$|^hips$|^pelvis$/i),
     spine: findBone(/mixamorig:?spine$|^spine$|spine_01/i),
+    spine1: findBone(/mixamorig:?spine1$|spine_02/i),
     spine2: findBone(/mixamorig:?spine2$|spine_03|upper.?chest/i),
+    neck: findBone(/mixamorig:?neck$|^neck$/i),
     head: findBone(/mixamorig:?head$|^head$/i),
     armL: findBone(/mixamorig:?leftarm$|upperarm_l/i),
     armR: findBone(/mixamorig:?rightarm$|upperarm_r/i),
     foreArmL: findBone(/mixamorig:?leftforearm$|lowerarm_l/i),
     foreArmR: findBone(/mixamorig:?rightforearm$|lowerarm_r/i),
+    handL: findBone(/mixamorig:?lefthand$|hand.?l$/i),
+    handR: findBone(/mixamorig:?righthand$|hand.?r$/i),
     upLegL: findBone(/mixamorig:?leftupleg$|thigh_l/i),
     upLegR: findBone(/mixamorig:?rightupleg$|thigh_r/i),
     legL: findBone(/mixamorig:?leftleg$|calf_l/i),
-    legR: findBone(/mixamorig:?rightleg$|calf_r/i)
+    legR: findBone(/mixamorig:?rightleg$|calf_r/i),
+    footL: findBone(/mixamorig:?leftfoot$|foot.?l$/i),
+    footR: findBone(/mixamorig:?rightfoot$|foot.?r$/i),
+    toeBaseL: findBone(/mixamorig:?lefttoebase$|left.?toe(?!.?end)|ball_l/i),
+    toeBaseR: findBone(/mixamorig:?righttoebase$|right.?toe(?!.?end)|ball_r/i),
+    toeEndL: findBone(/mixamorig:?lefttoe.?end$|left.?toe.?end/i),
+    toeEndR: findBone(/mixamorig:?righttoe.?end$|right.?toe.?end/i)
   };
 
   // Auto-align character forward axis to +Z (LeftArm at +X, RightArm at -X)
@@ -199,11 +213,132 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   root.add(modelRoot);
   root.updateMatrixWorld(true);
 
-  // CRITICAL: Capture pristine bind-pose rest snapshot BEFORE any procedural pose or animation runs!
+  // CRITICAL: Capture pristine bind-pose rest snapshot, inverse root-space bone quaternions,
+  // and exact anatomical MeasuredBodyProfile BEFORE any procedural pose or animation runs!
   const isHumanoidRig = !isHeadOnly && foundBones.length >= 10 && Boolean(mBones.hips);
   const rigSnapshot: TargetRigRestSnapshot | null = isHumanoidRig
     ? captureTargetRigRestSnapshot(root, foundBones, url)
     : null;
+
+  const h = targetH;
+  const s = h / 1.75;
+  const invRestBoneRootQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+  {
+    const bindRootQ = new THREE.Quaternion();
+    root.getWorldQuaternion(bindRootQ);
+    const bindRootInvQ = bindRootQ.clone().invert();
+    const bindBoneQ = new THREE.Quaternion();
+    for (const b of foundBones) {
+      b.getWorldQuaternion(bindBoneQ);
+      const restRootQ = bindRootInvQ.clone().multiply(bindBoneQ).normalize();
+      invRestBoneRootQuats.set(b, restRootQ.invert());
+    }
+  }
+
+  const getBindRootPos = (bone?: THREE.Object3D): THREE.Vector3 | null => {
+    if (!bone) return null;
+    const wp = new THREE.Vector3();
+    bone.getWorldPosition(wp);
+    return root.worldToLocal(wp);
+  };
+
+  const normalizedBox = new THREE.Box3().setFromObject(modelRoot);
+  const modelTopY = Number.isFinite(normalizedBox.max.y) ? normalizedBox.max.y : targetH;
+
+  const pHips = getBindRootPos(mBones.hips);
+  const pNeck = getBindRootPos(mBones.neck);
+  const pHead = getBindRootPos(mBones.head);
+  const pArmL = getBindRootPos(mBones.armL);
+  const pArmR = getBindRootPos(mBones.armR);
+  const pForeL = getBindRootPos(mBones.foreArmL);
+  const pForeR = getBindRootPos(mBones.foreArmR);
+  const pHandL = getBindRootPos(mBones.handL);
+  const pHandR = getBindRootPos(mBones.handR);
+  const pUpLegL = getBindRootPos(mBones.upLegL);
+  const pUpLegR = getBindRootPos(mBones.upLegR);
+  const pLegL = getBindRootPos(mBones.legL);
+  const pLegR = getBindRootPos(mBones.legR);
+  const pFootL = getBindRootPos(mBones.footL);
+  const pFootR = getBindRootPos(mBones.footR);
+  const pToeBaseL = getBindRootPos(mBones.toeBaseL);
+  const pToeBaseR = getBindRootPos(mBones.toeBaseR);
+  const pToeEndL = getBindRootPos(mBones.toeEndL);
+  const pToeEndR = getBindRootPos(mBones.toeEndR);
+
+  const avgSegmentLen = (
+    a1: THREE.Vector3 | null,
+    b1: THREE.Vector3 | null,
+    a2: THREE.Vector3 | null,
+    b2: THREE.Vector3 | null,
+    fallback: number
+  ): number => {
+    const vals: number[] = [];
+    if (a1 && b1) vals.push(a1.distanceTo(b1));
+    if (a2 && b2) vals.push(a2.distanceTo(b2));
+    return vals.length > 0 ? vals.reduce((acc, v) => acc + v, 0) / vals.length : fallback;
+  };
+
+  const rawShoulderSpan = pArmL && pArmR ? pArmL.distanceTo(pArmR) : 0.38 * s;
+  const shoulderSpan = THREE.MathUtils.clamp(rawShoulderSpan, 0.24 * s, 0.54 * s);
+  const rawTorsoHeight = pNeck && pHips ? pNeck.y - pHips.y : 0.50 * s;
+  const torsoHeight = THREE.MathUtils.clamp(rawTorsoHeight, 0.38 * s, 0.64 * s);
+  const rawHipWidth = pUpLegL && pUpLegR ? Math.abs(pUpLegL.x - pUpLegR.x) + 0.14 * s : 0.33 * s;
+  const hipWidth = THREE.MathUtils.clamp(rawHipWidth, 0.24 * s, 0.46 * s);
+  const headHeight = pHead ? THREE.MathUtils.clamp(modelTopY - pHead.y, 0.19 * s, 0.24 * s) : 0.215 * s;
+  const thighLen = THREE.MathUtils.clamp(avgSegmentLen(pUpLegL, pLegL, pUpLegR, pLegR, 0.41 * s), 0.28 * s, 0.54 * s);
+  const shinLen = THREE.MathUtils.clamp(avgSegmentLen(pLegL, pFootL, pLegR, pFootR, 0.40 * s), 0.26 * s, 0.52 * s);
+  const foreArmLen = THREE.MathUtils.clamp(avgSegmentLen(pForeL, pHandL, pForeR, pHandR, 0.25 * s), 0.18 * s, 0.34 * s);
+
+  const footLens: number[] = [];
+  if (pFootL && pToeEndL) {
+    footLens.push(Math.hypot(pToeEndL.x - pFootL.x, pToeEndL.z - pFootL.z) + 0.048 * s);
+  } else if (pFootL && pToeBaseL) {
+    footLens.push(Math.hypot(pToeBaseL.x - pFootL.x, pToeBaseL.z - pFootL.z) * 1.62 + 0.048 * s);
+  }
+  if (pFootR && pToeEndR) {
+    footLens.push(Math.hypot(pToeEndR.x - pFootR.x, pToeEndR.z - pFootR.z) + 0.048 * s);
+  } else if (pFootR && pToeBaseR) {
+    footLens.push(Math.hypot(pToeBaseR.x - pFootR.x, pToeBaseR.z - pFootR.z) * 1.62 + 0.048 * s);
+  }
+  const footLen = THREE.MathUtils.clamp(
+    footLens.length > 0 ? footLens.reduce((acc, v) => acc + v, 0) / footLens.length : 0.265 * s,
+    0.20 * s,
+    0.34 * s
+  );
+
+  const ankleYs: number[] = [];
+  if (pFootL) ankleYs.push(pFootL.y);
+  if (pFootR) ankleYs.push(pFootR.y);
+  const ankleHeight = THREE.MathUtils.clamp(
+    ankleYs.length > 0 ? ankleYs.reduce((acc, v) => acc + v, 0) / ankleYs.length : 0.085 * s,
+    0.045 * s,
+    0.165 * s
+  );
+
+  const computeFootElev = (footPos: THREE.Vector3 | null, toePos: THREE.Vector3 | null): number => {
+    if (!footPos || !toePos) return 0;
+    const horiz = Math.hypot(toePos.x - footPos.x, toePos.z - footPos.z);
+    if (horiz < 1e-4) return 0;
+    return Math.atan2(toePos.y - footPos.y, horiz);
+  };
+  const restFootElevL = computeFootElev(pFootL, pToeBaseL);
+  const restFootElevR = computeFootElev(pFootR, pToeBaseR);
+
+  const bodyProfile: MeasuredBodyProfile = {
+    scale: s,
+    shoulderSpan,
+    torsoHeight,
+    chestWidth: shoulderSpan * 0.88,
+    chestDepth: shoulderSpan * 0.64,
+    hipWidth,
+    headHeight,
+    headRadius: headHeight * 0.50,
+    thighLen,
+    shinLen,
+    footLen,
+    ankleHeight,
+    foreArmLen
+  };
 
   // Measure each GLB's actual bind-pose arm angle from straight down (-Y) for offline procedural fallback
   const measureArmDropDelta = (arm?: THREE.Object3D, foreArm?: THREE.Object3D, fallback = 0.72): number => {
@@ -439,61 +574,45 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   }
 
   // ---------------------------------------------------------------------------
-  // Gear anchor measurement & frame-synchronized bone tracking
+  // Gear anchor measurement & frame-synchronized 3D bone/segment tracking
   // ---------------------------------------------------------------------------
-  const h = targetH;
-  const s = h / 1.75;
-  const groundedAnkleY = 0.062 * s;
-
-  // Measure grounded bind-pose ankle heights before animation clips run so boots never float or sink below Y=0
-  const measureBindAnkleOffsetY = (patterns: RegExp[]): number => {
-    let footBone: THREE.Object3D | undefined;
-    for (const pat of patterns) {
-      footBone = foundBones.find((b) => pat.test(b.name));
-      if (footBone) break;
-    }
-    if (!footBone) return 0;
-    const savedQuats = new Map<THREE.Object3D, THREE.Quaternion>();
-    for (const b of Object.values(mBones)) {
-      if (!b) continue;
-      savedQuats.set(b, b.quaternion.clone());
-      const rest = restQuats.get(b);
-      if (rest) b.quaternion.copy(rest);
-    }
-    root.updateMatrixWorld(true);
-    const wp = new THREE.Vector3();
-    footBone.getWorldPosition(wp);
-    const localY = root.worldToLocal(wp).y;
-    for (const [b, q] of savedQuats) {
-      b.quaternion.copy(q);
-    }
-    root.updateMatrixWorld(true);
-    return THREE.MathUtils.clamp(groundedAnkleY - localY, -0.095 * s, 0.04 * s);
-  };
-
-  const ankleOffsetYL = measureBindAnkleOffsetY(BONE_PATTERNS.ankleL);
-  const ankleOffsetYR = measureBindAnkleOffsetY(BONE_PATTERNS.ankleR);
-  const toeBoneL = findBone(/mixamorig:?lefttoebase$|left.?toe|ball_l/i);
-  const toeBoneR = findBone(/mixamorig:?righttoebase$|right.?toe|ball_r/i);
+  type AnchorSyncMode = 'bone_delta' | 'shoulder_damped' | 'segment_down' | 'segment_up' | 'foot_grounded';
 
   interface BoneBinding {
     anchor: THREE.Group;
     bone: THREE.Object3D;
+    mode: AnchorSyncMode;
     offset: THREE.Vector3;
-    minY?: number;
-    alignUpToBone?: THREE.Object3D;
-    alignForwardToBone?: THREE.Object3D;
+    midpointBone?: THREE.Object3D;
+    alignTargetBone?: THREE.Object3D;
+    forwardHintBone?: THREE.Object3D;
+    parentRefBone?: THREE.Object3D;
+    dampWeight?: number;
+    bindAnkleY?: number;
+    restFootElev?: number;
   }
   const boneBindings: BoneBinding[] = [];
 
   const makeSlotAnchor = (
-    slot: keyof GearAnchorSet,
+    slot: GearBoneSlot,
     fallbackPos: [number, number, number],
     worldOffset: [number, number, number] = [0, 0, 0],
-    extra: { minY?: number; alignUpToBone?: THREE.Object3D; alignForwardToBone?: THREE.Object3D } = {}
+    extra: {
+      mode?: AnchorSyncMode;
+      midpointBone?: THREE.Object3D;
+      alignTargetBone?: THREE.Object3D;
+      forwardHintBone?: THREE.Object3D;
+      parentRefBone?: THREE.Object3D;
+      dampWeight?: number;
+      bindAnkleY?: number;
+      restFootElev?: number;
+    } = {}
   ): THREE.Group => {
     const anchor = new THREE.Group();
     anchor.name = `gear_anchor_${slot}`;
+    if (extra.mode === 'foot_grounded') {
+      anchor.rotation.order = 'YXZ';
+    }
     root.add(anchor);
 
     const patterns = BONE_PATTERNS[slot];
@@ -509,16 +628,21 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       const localInRoot = root.worldToLocal(worldPos.clone());
       anchor.position.set(
         localInRoot.x + worldOffset[0],
-        extra.minY !== undefined ? Math.max(extra.minY, localInRoot.y + worldOffset[1]) : localInRoot.y + worldOffset[1],
+        extra.bindAnkleY !== undefined ? Math.max(extra.bindAnkleY, localInRoot.y + worldOffset[1]) : localInRoot.y + worldOffset[1],
         localInRoot.z + worldOffset[2]
       );
       boneBindings.push({
         anchor,
         bone: matchedBone,
+        mode: extra.mode ?? 'bone_delta',
         offset: new THREE.Vector3(...worldOffset),
-        minY: extra.minY,
-        alignUpToBone: extra.alignUpToBone,
-        alignForwardToBone: extra.alignForwardToBone
+        midpointBone: extra.midpointBone,
+        alignTargetBone: extra.alignTargetBone,
+        forwardHintBone: extra.forwardHintBone,
+        parentRefBone: extra.parentRefBone,
+        dampWeight: extra.dampWeight,
+        bindAnkleY: extra.bindAnkleY,
+        restFootElev: extra.restFootElev
       });
     } else {
       anchor.position.set(...fallbackPos);
@@ -527,65 +651,214 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   };
 
   const anchors: GearAnchorSet = {
-    head: makeSlotAnchor('head', [0, h * 0.9, 0], [0, 0.05 * s, 0]),
-    chest: makeSlotAnchor('chest', [0, h * 0.72, 0], [0, 0.01 * s, 0]),
-    back: makeSlotAnchor('back', [0, h * 0.72, -0.09 * s], [0, 0.02 * s, -0.09 * s]),
-    hips: makeSlotAnchor('hips', [0, h * 0.52, 0], [0, 0.01 * s, 0]),
-    shoulderL: makeSlotAnchor('shoulderL', [0.2 * s, h * 0.81, 0], [0.02 * s, 0.03 * s, 0]),
-    shoulderR: makeSlotAnchor('shoulderR', [-0.2 * s, h * 0.81, 0], [-0.02 * s, 0.03 * s, 0]),
-    wristL: makeSlotAnchor('wristL', [0.24 * s, h * 0.52, 0.04 * s], [0, 0, 0], { alignUpToBone: mBones.foreArmL }),
-    wristR: makeSlotAnchor('wristR', [-0.24 * s, h * 0.52, 0.04 * s], [0, 0, 0], { alignUpToBone: mBones.foreArmR }),
-    handL: makeSlotAnchor('handL', [0.25 * s, h * 0.49, 0.06 * s], [0.01 * s, -0.02 * s, 0.04 * s]),
-    handR: makeSlotAnchor('handR', [-0.25 * s, h * 0.49, 0.06 * s], [-0.01 * s, -0.02 * s, 0.04 * s]),
-    kneeL: makeSlotAnchor('kneeL', [0.1 * s, h * 0.28, 0], [0, 0, 0]),
-    kneeR: makeSlotAnchor('kneeR', [-0.1 * s, h * 0.28, 0], [0, 0, 0]),
-    ankleL: makeSlotAnchor('ankleL', [0.1 * s, groundedAnkleY, 0], [0, ankleOffsetYL, 0], {
-      minY: groundedAnkleY,
-      alignForwardToBone: toeBoneL
+    head: makeSlotAnchor('head', [0, h * 0.88, 0], [0, 0, 0], { mode: 'bone_delta' }),
+    chest: makeSlotAnchor('chest', [0, h * 0.69, 0], [0, 0, 0], {
+      mode: 'bone_delta',
+      midpointBone: mBones.spine1
     }),
-    ankleR: makeSlotAnchor('ankleR', [-0.1 * s, groundedAnkleY, 0], [0, ankleOffsetYR, 0], {
-      minY: groundedAnkleY,
-      alignForwardToBone: toeBoneR
-    })
+    back: makeSlotAnchor('back', [0, h * 0.72, -bodyProfile.chestDepth * 0.38], [0, 0.02 * s, -bodyProfile.chestDepth * 0.38], {
+      mode: 'bone_delta'
+    }),
+    hips: makeSlotAnchor('hips', [0, h * 0.53, 0], [0, 0, 0], { mode: 'bone_delta' }),
+    shoulderL: makeSlotAnchor('shoulderL', [bodyProfile.shoulderSpan * 0.5, h * 0.80, 0], [0, 0, 0], {
+      mode: 'shoulder_damped',
+      parentRefBone: mBones.spine2,
+      dampWeight: 0.44
+    }),
+    shoulderR: makeSlotAnchor('shoulderR', [-bodyProfile.shoulderSpan * 0.5, h * 0.80, 0], [0, 0, 0], {
+      mode: 'shoulder_damped',
+      parentRefBone: mBones.spine2,
+      dampWeight: 0.44
+    }),
+    wristL: makeSlotAnchor('wristL', [0.24 * s, h * 0.52, 0.04 * s], [0, 0, 0], {
+      mode: 'segment_up',
+      alignTargetBone: mBones.foreArmL
+    }),
+    wristR: makeSlotAnchor('wristR', [-0.24 * s, h * 0.52, 0.04 * s], [0, 0, 0], {
+      mode: 'segment_up',
+      alignTargetBone: mBones.foreArmR
+    }),
+    handL: makeSlotAnchor('handL', [0.25 * s, h * 0.49, 0.06 * s], [0.005 * s, -0.015 * s, 0.025 * s], {
+      mode: 'bone_delta'
+    }),
+    handR: makeSlotAnchor('handR', [-0.25 * s, h * 0.49, 0.06 * s], [-0.005 * s, -0.015 * s, 0.025 * s], {
+      mode: 'bone_delta'
+    }),
+    thighL: makeSlotAnchor('thighL', [0.1 * s, h * 0.52, 0], [0, 0, 0], {
+      mode: 'segment_down',
+      alignTargetBone: mBones.legL
+    }),
+    thighR: makeSlotAnchor('thighR', [-0.1 * s, h * 0.52, 0], [0, 0, 0], {
+      mode: 'segment_down',
+      alignTargetBone: mBones.legR
+    }),
+    kneeL: makeSlotAnchor('kneeL', [0.1 * s, h * 0.29, 0], [0, 0, 0], {
+      mode: 'segment_down',
+      alignTargetBone: mBones.footL,
+      forwardHintBone: mBones.toeBaseL
+    }),
+    kneeR: makeSlotAnchor('kneeR', [-0.1 * s, h * 0.29, 0], [0, 0, 0], {
+      mode: 'segment_down',
+      alignTargetBone: mBones.footR,
+      forwardHintBone: mBones.toeBaseR
+    }),
+    ankleL: makeSlotAnchor('ankleL', [0.09 * s, bodyProfile.ankleHeight, 0], [0, 0, 0], {
+      mode: 'foot_grounded',
+      alignTargetBone: mBones.toeBaseL,
+      bindAnkleY: bodyProfile.ankleHeight,
+      restFootElev: restFootElevL
+    }),
+    ankleR: makeSlotAnchor('ankleR', [-0.09 * s, bodyProfile.ankleHeight, 0], [0, 0, 0], {
+      mode: 'foot_grounded',
+      alignTargetBone: mBones.toeBaseR,
+      bindAnkleY: bodyProfile.ankleHeight,
+      restFootElev: restFootElevR
+    }),
+    bodyProfile
   };
 
-  const tmpVec = new THREE.Vector3();
+  // Pre-allocated scratch math objects (zero per-frame GC allocations)
+  const tmpPos = new THREE.Vector3();
+  const tmpMid = new THREE.Vector3();
   const tmpTarget = new THREE.Vector3();
+  const tmpOffset = new THREE.Vector3();
   const tmpUp = new THREE.Vector3();
+  const tmpFwd = new THREE.Vector3();
+  const tmpToe = new THREE.Vector3();
   const tmpX = new THREE.Vector3();
   const tmpZ = new THREE.Vector3();
   const tmpBasis = new THREE.Matrix4();
+  const tmpRootQ = new THREE.Quaternion();
+  const tmpRootInvQ = new THREE.Quaternion();
+  const tmpBoneQ = new THREE.Quaternion();
+  const tmpDeltaQ = new THREE.Quaternion();
+  const tmpRefQ = new THREE.Quaternion();
+  const tmpRelQ = new THREE.Quaternion();
+  const tmpHipsDeltaQ = new THREE.Quaternion();
+  const _identityQ = new THREE.Quaternion();
+
+  const computeBoneDeltaRootQuat = (bone: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion => {
+    const invRest = invRestBoneRootQuats.get(bone);
+    if (!invRest) return out.identity();
+    bone.getWorldQuaternion(tmpBoneQ);
+    // deltaQ = (rootInvQ * boneWorldQ) * inv(restBoneRootQ)
+    return out.copy(tmpRootInvQ).multiply(tmpBoneQ).multiply(invRest).normalize();
+  };
 
   const syncAnchorsToBones = () => {
     root.updateMatrixWorld(true);
+    root.getWorldQuaternion(tmpRootQ);
+    tmpRootInvQ.copy(tmpRootQ).invert();
+
+    if (mBones.hips) {
+      computeBoneDeltaRootQuat(mBones.hips, tmpHipsDeltaQ);
+    } else {
+      tmpHipsDeltaQ.identity();
+    }
+
     for (const binding of boneBindings) {
-      binding.bone.getWorldPosition(tmpVec);
-      root.worldToLocal(tmpVec);
-      binding.anchor.position.copy(tmpVec).add(binding.offset);
-      if (binding.minY !== undefined && binding.anchor.position.y < binding.minY) {
-        binding.anchor.position.y = binding.minY;
+      binding.bone.getWorldPosition(tmpPos);
+      root.worldToLocal(tmpPos);
+
+      if (binding.midpointBone) {
+        binding.midpointBone.getWorldPosition(tmpMid);
+        root.worldToLocal(tmpMid);
+        tmpPos.lerp(tmpMid, 0.5);
       }
 
-      if (binding.alignUpToBone) {
-        binding.alignUpToBone.getWorldPosition(tmpTarget);
-        root.worldToLocal(tmpTarget);
-        tmpUp.subVectors(tmpTarget, tmpVec);
-        if (tmpUp.lengthSq() > 1e-6) {
-          tmpUp.normalize();
-          const ref = Math.abs(tmpUp.z) > 0.94 ? _axisX : _axisZ;
-          tmpX.crossVectors(tmpUp, ref).normalize();
-          tmpZ.crossVectors(tmpX, tmpUp).normalize();
-          tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
-          binding.anchor.quaternion.setFromRotationMatrix(tmpBasis);
+      if (binding.mode === 'bone_delta') {
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
+        binding.anchor.quaternion.copy(tmpDeltaQ);
+        tmpOffset.copy(binding.offset).applyQuaternion(tmpDeltaQ);
+        binding.anchor.position.copy(tmpPos).add(tmpOffset);
+      } else if (binding.mode === 'shoulder_damped') {
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
+        if (binding.parentRefBone) {
+          computeBoneDeltaRootQuat(binding.parentRefBone, tmpRefQ);
+          // Follow upper chest 100%, damp arm-swing relative to chest so pauldrons never flip sideways
+          tmpRelQ.copy(tmpRefQ).invert().multiply(tmpDeltaQ).normalize();
+          const w = binding.dampWeight ?? 0.44;
+          tmpRelQ.slerp(_identityQ, 1 - w);
+          tmpDeltaQ.copy(tmpRefQ).multiply(tmpRelQ).normalize();
         }
-      } else if (binding.alignForwardToBone) {
-        binding.alignForwardToBone.getWorldPosition(tmpTarget);
-        root.worldToLocal(tmpTarget);
-        const dx = tmpTarget.x - tmpVec.x;
-        const dz = tmpTarget.z - tmpVec.z;
-        if (dx * dx + dz * dz > 1e-5) {
-          const yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.35, 0.35);
-          binding.anchor.rotation.set(0, yaw, 0);
+        binding.anchor.quaternion.copy(tmpDeltaQ);
+        tmpOffset.copy(binding.offset).applyQuaternion(tmpDeltaQ);
+        binding.anchor.position.copy(tmpPos).add(tmpOffset);
+      } else if (binding.mode === 'segment_down') {
+        binding.anchor.position.copy(tmpPos).add(binding.offset);
+        if (binding.alignTargetBone) {
+          binding.alignTargetBone.getWorldPosition(tmpTarget);
+          root.worldToLocal(tmpTarget);
+          // -Y points from bone -> targetBone, so +Y points from targetBone -> bone
+          tmpUp.subVectors(tmpPos, tmpTarget);
+          if (tmpUp.lengthSq() > 1e-6) {
+            tmpUp.normalize();
+            tmpFwd.copy(_axisZ).applyQuaternion(tmpHipsDeltaQ);
+            if (binding.forwardHintBone) {
+              binding.forwardHintBone.getWorldPosition(tmpToe);
+              root.worldToLocal(tmpToe);
+              tmpToe.sub(tmpTarget);
+              tmpToe.y *= 0.35;
+              if (tmpToe.lengthSq() > 1e-5) {
+                tmpToe.normalize();
+                tmpFwd.lerp(tmpToe, 0.65).normalize();
+              }
+            }
+            tmpX.crossVectors(tmpUp, tmpFwd);
+            if (tmpX.lengthSq() < 1e-5) {
+              tmpX.crossVectors(tmpUp, _axisX);
+            }
+            tmpX.normalize();
+            tmpZ.crossVectors(tmpX, tmpUp).normalize();
+            tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
+            binding.anchor.quaternion.setFromRotationMatrix(tmpBasis);
+          }
+        }
+      } else if (binding.mode === 'segment_up') {
+        binding.anchor.position.copy(tmpPos).add(binding.offset);
+        if (binding.alignTargetBone) {
+          binding.alignTargetBone.getWorldPosition(tmpTarget);
+          root.worldToLocal(tmpTarget);
+          // +Y points from hand -> foreArm
+          tmpUp.subVectors(tmpTarget, tmpPos);
+          if (tmpUp.lengthSq() > 1e-6) {
+            tmpUp.normalize();
+            computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
+            tmpFwd.copy(_axisZ).applyQuaternion(tmpDeltaQ);
+            tmpX.crossVectors(tmpUp, tmpFwd);
+            if (tmpX.lengthSq() < 1e-5) {
+              const fallbackRef = Math.abs(tmpUp.z) > 0.94 ? _axisX : _axisZ;
+              tmpX.crossVectors(tmpUp, fallbackRef);
+            }
+            tmpX.normalize();
+            tmpZ.crossVectors(tmpX, tmpUp).normalize();
+            tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
+            binding.anchor.quaternion.setFromRotationMatrix(tmpBasis);
+          }
+        }
+      } else if (binding.mode === 'foot_grounded') {
+        const bindY = binding.bindAnkleY ?? bodyProfile.ankleHeight;
+        // Clamp anchor Y >= bindY so boot sole (at -bindY) never sinks below Y = 0
+        binding.anchor.position.set(tmpPos.x, Math.max(bindY, tmpPos.y), tmpPos.z);
+
+        if (binding.alignTargetBone) {
+          binding.alignTargetBone.getWorldPosition(tmpTarget);
+          root.worldToLocal(tmpTarget);
+          const dx = tmpTarget.x - tmpPos.x;
+          const dy = tmpTarget.y - tmpPos.y;
+          const dz = tmpTarget.z - tmpPos.z;
+          const horiz = Math.hypot(dx, dz);
+          if (horiz > 1e-3) {
+            const yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.85, 0.85);
+            const currElev = Math.atan2(dy, horiz);
+            const restElev = binding.restFootElev ?? 0;
+            // Positive pitchX tilts +Z toe down; lifting toe (currElev > restElev) produces negative pitchX
+            const rawPitchX = -(currElev - restElev);
+            // Smoothly damp pitch to 0 when foot is grounded so sole sits dead-flat on Y = 0
+            const liftBlend = THREE.MathUtils.smoothstep(tmpPos.y, bindY + 0.012 * s, bindY + 0.075 * s);
+            const pitchX = THREE.MathUtils.clamp(rawPitchX, -0.45, 0.45) * liftBlend;
+            binding.anchor.rotation.set(pitchX, yaw, 0, 'YXZ');
+          }
         }
       }
     }

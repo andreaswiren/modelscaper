@@ -68,6 +68,8 @@ export interface ViewportOverlayState {
   weights: boolean;
   jointLimits: boolean;
   multiView: boolean;
+  autoOrbit: boolean;
+  autoOrbitSpeed: 1 | 2 | 3;
   playMode: boolean;
   obstacleCourseMode: 'off' | 'auto_run' | 'manual';
   platformerMode: 'off' | 'auto_demo' | 'manual';
@@ -82,7 +84,17 @@ export interface ViewportOverlayState {
   leverPulled: boolean;
 }
 
-export type CameraPreset = 'front' | 'back' | 'left' | 'right' | 'three_quarter' | 'zoom_in' | 'zoom_out';
+export type CameraPreset =
+  | 'three_quarter'
+  | 'front'
+  | 'back'
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'head'
+  | 'boots'
+  | 'zoom_in'
+  | 'zoom_out';
 
 export interface StudioViewportHandle {
   getActiveExportObject: () => THREE.Object3D | null;
@@ -399,31 +411,43 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (!camera || !controls) return;
       const target = controls.target.clone();
       const offset = camera.position.clone().sub(target);
-      const dist = Math.max(1.2, offset.length());
+      const dist = Math.max(1.2, Math.min(8.5, offset.length()));
+      const h = stateRef.current.spec.measurements.heightM || 1.75;
+      const midY = h * 0.54;
 
       if (preset === 'zoom_in') {
         offset.multiplyScalar(0.76);
-        if (offset.length() < 0.85) offset.setLength(0.85);
+        if (offset.length() < 0.65) offset.setLength(0.65);
         camera.position.copy(target).add(offset);
       } else if (preset === 'zoom_out') {
         offset.multiplyScalar(1.32);
         if (offset.length() > 14) offset.setLength(14);
         camera.position.copy(target).add(offset);
       } else if (preset === 'front') {
-        camera.position.set(0, 1.35, dist);
-        controls.target.set(0, 0.95, 0);
+        camera.position.set(0, midY + 0.25, Math.max(2.6, dist));
+        controls.target.set(0, midY, 0);
       } else if (preset === 'back') {
-        camera.position.set(0, 1.35, -dist);
-        controls.target.set(0, 0.95, 0);
+        camera.position.set(0, midY + 0.25, -Math.max(2.6, dist));
+        controls.target.set(0, midY, 0);
       } else if (preset === 'left') {
-        camera.position.set(dist, 1.3, 0);
-        controls.target.set(0, 0.95, 0);
+        camera.position.set(Math.max(2.6, dist), midY + 0.22, 0);
+        controls.target.set(0, midY, 0);
       } else if (preset === 'right') {
-        camera.position.set(-dist, 1.3, 0);
-        controls.target.set(0, 0.95, 0);
+        camera.position.set(-Math.max(2.6, dist), midY + 0.22, 0);
+        controls.target.set(0, midY, 0);
+      } else if (preset === 'top') {
+        camera.position.set(0, h + 2.35, 0.72);
+        controls.target.set(0, midY, 0);
+      } else if (preset === 'head') {
+        const headY = h * 0.91;
+        camera.position.set(0.32, headY + 0.06, 0.82);
+        controls.target.set(0, headY, 0);
+      } else if (preset === 'boots') {
+        camera.position.set(0.55, 0.42, 0.98);
+        controls.target.set(0, 0.26, 0.04);
       } else {
-        camera.position.set(2.2, 1.75, 3.0);
-        controls.target.set(0, 0.95, 0);
+        camera.position.set(2.2, midY + 0.78, 3.0);
+        controls.target.set(0, midY, 0);
       }
       controls.update();
     }
@@ -947,6 +971,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           clone.rotation.y = Math.sin(evalTime * 0.7 + idx) * 0.4;
         });
       }
+
+      const isGameplayCamera =
+        st.overlays.playMode ||
+        st.overlays.obstacleCourseMode !== 'off' ||
+        st.overlays.platformerMode !== 'off';
+      controls.autoRotate = Boolean(st.overlays.autoOrbit && !isGameplayCamera);
+      controls.autoRotateSpeed =
+        st.overlays.autoOrbitSpeed === 3 ? 4.4 : st.overlays.autoOrbitSpeed === 2 ? 2.4 : 1.15;
 
       controls.update();
 

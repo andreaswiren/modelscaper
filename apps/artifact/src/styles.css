@@ -578,9 +578,9 @@ select:-webkit-autofill:focus {
   gap: 2px;
   padding: 3px;
   border-radius: 8px;
-  background: rgba(14, 14, 17, 0.82);
+  background: rgba(14, 14, 17, 0.84);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(63, 63, 70, 0.7);
+  border: 1px solid rgba(63, 63, 70, 0.72);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
   z-index: 12;
   pointer-events: auto;
@@ -593,7 +593,7 @@ select:-webkit-autofill:focus {
 }
 
 .ms-cam-btn {
-  width: 28px;
+  width: 34px;
   height: 24px;
   border-radius: 5px;
   border: 1px solid transparent;
@@ -603,8 +603,10 @@ select:-webkit-autofill:focus {
   font-weight: 600;
   letter-spacing: 0.02em;
   cursor: pointer;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
@@ -612,6 +614,22 @@ select:-webkit-autofill:focus {
   color: #fafafa;
   border-color: rgba(56, 189, 248, 0.55);
   background: rgba(56, 189, 248, 0.12);
+}
+
+.ms-cam-btn.active {
+  color: #e0f2fe;
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.ms-cam-btn.spin-active {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.72);
+  background: rgba(16, 185, 129, 0.2);
+}
+
+.ms-mobile-cam-bar {
+  display: none;
 }
 
 .ms-touch-dpad .ms-cam-btn {
@@ -1194,6 +1212,83 @@ select:-webkit-autofill:focus {
 
   .ms-hud-top.multiview {
     right: 8px;
+  }
+
+  .ms-cam-strip {
+    display: none !important;
+  }
+
+  .ms-mobile-cam-bar {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 4px 10px 4px 5px;
+    border-radius: 12px;
+    background: rgba(12, 12, 16, 0.9);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(63, 63, 70, 0.8);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    mask-image: linear-gradient(to right, black 90%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black 90%, transparent 100%);
+    z-index: 16;
+    pointer-events: auto;
+  }
+
+  .ms-mobile-cam-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ms-mobile-cam-pill {
+    flex: 0 0 auto;
+    min-width: 34px;
+    height: 31px;
+    padding: 0 7px;
+    border-radius: 8px;
+    border: 1px solid rgba(63, 63, 70, 0.55);
+    background: rgba(24, 24, 27, 0.75);
+    color: #e4e4e7;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.015em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+
+  .ms-mobile-cam-pill.active {
+    color: #e0f2fe;
+    border-color: rgba(56, 189, 248, 0.85);
+    background: rgba(14, 165, 233, 0.28);
+  }
+
+  .ms-mobile-cam-pill.spin-active {
+    color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.85);
+    background: rgba(16, 185, 129, 0.24);
+  }
+
+  .ms-mobile-cam-sep {
+    flex: 0 0 auto;
+    width: 1px;
+    height: 18px;
+    background: rgba(63, 63, 70, 0.8);
+    margin: 0 2px;
+  }
+
+  .ms-hud-bottom {
+    bottom: 50px;
   }
 
   .ms-notif-popover {

@@ -1,6 +1,7 @@
 export * from './jointLimits';
 export * from './styles';
 export * from './proceduralTextures';
+export * from './pbrTextures';
 export * from './gear';
 export * from './mesh2motionRetarget';
 export * from './externalGlb';

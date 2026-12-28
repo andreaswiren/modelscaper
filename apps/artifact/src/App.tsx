@@ -24,6 +24,7 @@ import {
   Play,
   Plug,
   RefreshCw,
+  RotateCw,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -303,6 +304,12 @@ export const App: React.FC = () => {
   const [courseZone, setCourseZone] = useState<string>('');
   const [platformerHud, setPlatformerHud] = useState<PlatformerHudState | null>(null);
 
+  useEffect(() => {
+    if (!statusBanner) return;
+    const t = window.setTimeout(() => setStatusBanner(''), 3200);
+    return () => window.clearTimeout(t);
+  }, [statusBanner]);
+
   // Live Notification Bell popover & feed state
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifItems, setNotifItems] = useState<NotificationFeedItem[]>([]);
@@ -492,6 +499,8 @@ export const App: React.FC = () => {
     weights: false,
     jointLimits: false,
     multiView: false,
+    autoOrbit: false,
+    autoOrbitSpeed: 1,
     playMode: false,
     obstacleCourseMode: 'off',
     platformerMode: 'off',
@@ -505,6 +514,7 @@ export const App: React.FC = () => {
     chestOpen: false,
     leverPulled: false
   });
+  const [activeCamPreset, setActiveCamPreset] = useState<CameraPreset>('three_quarter');
 
   const [ik, setIk] = useState<IkOverrides>({
     enabled: false,
@@ -684,9 +694,6 @@ export const App: React.FC = () => {
   }, [overlays.platformerMode, overlays.obstacleCourseMode, overlays.playMode, overlays.multiView]);
 
   const handleQuickSubject = (subject: QuickSubjectId) => {
-    const unarmored = GEAR_LOADOUT_PRESETS.find((p) => p.id === 'unarmored');
-    const cleanGear = unarmored ? { gear: { ...spec.gear, ...unarmored.gear } } : {};
-
     if (subject === 'male') {
       commitSpecChange(
         {
@@ -696,16 +703,15 @@ export const App: React.FC = () => {
           providerId: 'tripo3d',
           externalGlbUrl: BUNDLED_BASE_HUMANS.male.glbUrl,
           externalTaskId: 'bundled-tripo-male-base',
-          externalPrompt: BUNDLED_BASE_HUMANS.male.prompt,
-          ...cleanGear
+          externalPrompt: BUNDLED_BASE_HUMANS.male.prompt
         },
         'Switch to Male Base Human'
       );
-      setStatusBanner('Loaded Tripo3D Male Base (clean unarmored · 66-bone Mixamo rig).');
+      setStatusBanner('Loaded Tripo3D Male Base (66-bone Mixamo rig · current gear preserved).');
       void emitClientEvent(
         'character_done',
         'Loaded Male Base Human',
-        'Bundled Tripo3D Male Base loaded clean unarmored.',
+        'Bundled Tripo3D Male Base loaded.',
         'info',
         { subject: 'male', providerId: 'tripo3d' }
       );
@@ -721,21 +727,23 @@ export const App: React.FC = () => {
           providerId: 'tripo3d',
           externalGlbUrl: BUNDLED_BASE_HUMANS.female.glbUrl,
           externalTaskId: 'bundled-tripo-female-base',
-          externalPrompt: BUNDLED_BASE_HUMANS.female.prompt,
-          ...cleanGear
+          externalPrompt: BUNDLED_BASE_HUMANS.female.prompt
         },
         'Switch to Female Base Human'
       );
-      setStatusBanner('Loaded Tripo3D Female Base (clean unarmored · 66-bone Mixamo rig).');
+      setStatusBanner('Loaded Tripo3D Female Base (66-bone Mixamo rig · current gear preserved).');
       void emitClientEvent(
         'character_done',
         'Loaded Female Base Human',
-        'Bundled Tripo3D Female Base loaded clean unarmored.',
+        'Bundled Tripo3D Female Base loaded.',
         'info',
         { subject: 'female', providerId: 'tripo3d' }
       );
       return;
     }
+
+    const unarmored = GEAR_LOADOUT_PRESETS.find((p) => p.id === 'unarmored');
+    const cleanGear = unarmored ? { gear: { ...spec.gear, ...unarmored.gear } } : {};
 
     commitSpecChange(
       {
@@ -1188,7 +1196,22 @@ export const App: React.FC = () => {
   }, [spec, activeStageMode]);
 
   const formatMeasure = (m: number) => (useImperial ? `${(m * 3.28084).toFixed(2)} ft` : `${m.toFixed(2)} m`);
-  const cam = (preset: CameraPreset) => viewportRef.current?.setCameraPreset(preset);
+  const cam = (preset: CameraPreset) => {
+    viewportRef.current?.setCameraPreset(preset);
+    if (preset !== 'zoom_in' && preset !== 'zoom_out') {
+      setActiveCamPreset(preset);
+    }
+  };
+  const toggleAutoOrbit = () => {
+    setOverlays((o) => ({ ...o, autoOrbit: !o.autoOrbit }));
+  };
+  const cycleAutoOrbitSpeed = () => {
+    setOverlays((o) => ({
+      ...o,
+      autoOrbit: true,
+      autoOrbitSpeed: o.autoOrbitSpeed === 1 ? 2 : o.autoOrbitSpeed === 2 ? 3 : 1
+    }));
+  };
 
   const handleSelectMode = (mode: StudioMode, isMobileTap = false) => {
     if (isMobileTap) {
@@ -1960,19 +1983,92 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* ULTRA-COMPACT VERTICAL CAMERA STRIP (Right Edge) */}
-          <div className="ms-cam-strip" aria-label="Camera Presets">
-            <button type="button" className="ms-cam-btn" onClick={() => cam('three_quarter')} title="3/4 Orbit View">
+          {/* DESKTOP COMPACT VERTICAL CAMERA & AUTO-ORBIT STRIP (Right Edge) */}
+          <div className="ms-cam-strip" aria-label="Camera Presets & Auto-Orbit">
+            <button
+              type="button"
+              className={cn('ms-cam-btn', overlays.autoOrbit && 'spin-active')}
+              onClick={toggleAutoOrbit}
+              title={overlays.autoOrbit ? 'Stop Auto-Orbit Spin' : 'Start Auto-Orbit Turntable Spin'}
+              aria-pressed={overlays.autoOrbit}
+            >
+              <RotateCw size={12} className={overlays.autoOrbit ? 'animate-spin' : ''} />
+            </button>
+            {overlays.autoOrbit && (
+              <button
+                type="button"
+                className="ms-cam-btn spin-active"
+                onClick={cycleAutoOrbitSpeed}
+                title="Cycle Auto-Orbit Spin Speed (1x / 2x / 3x)"
+              >
+                {overlays.autoOrbitSpeed}x
+              </button>
+            )}
+            <div className="ms-cam-sep" />
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'three_quarter' && 'active')}
+              onClick={() => cam('three_quarter')}
+              title="3/4 Hero Orbit View"
+            >
               3/4
             </button>
-            <button type="button" className="ms-cam-btn" onClick={() => cam('front')} title="Front View">
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'front' && 'active')}
+              onClick={() => cam('front')}
+              title="Front View"
+            >
               FRT
             </button>
-            <button type="button" className="ms-cam-btn" onClick={() => cam('back')} title="Back View (Inspect Backpack)">
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'back' && 'active')}
+              onClick={() => cam('back')}
+              title="Back View (Inspect Cape / Pack)"
+            >
               BCK
             </button>
-            <button type="button" className="ms-cam-btn" onClick={() => cam('left')} title="Side View">
-              SID
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'left' && 'active')}
+              onClick={() => cam('left')}
+              title="Left Side View"
+            >
+              LFT
+            </button>
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'right' && 'active')}
+              onClick={() => cam('right')}
+              title="Right Side View"
+            >
+              RGT
+            </button>
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'top' && 'active')}
+              onClick={() => cam('top')}
+              title="Top Overhead View"
+            >
+              TOP
+            </button>
+            <div className="ms-cam-sep" />
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'head' && 'active')}
+              onClick={() => cam('head')}
+              title="Close-Up Head & Helmet"
+            >
+              HED
+            </button>
+            <button
+              type="button"
+              className={cn('ms-cam-btn', activeCamPreset === 'boots' && 'active')}
+              onClick={() => cam('boots')}
+              title="Close-Up Boots & Greaves"
+            >
+              BOT
             </button>
             <div className="ms-cam-sep" />
             <button type="button" className="ms-cam-btn" onClick={() => cam('zoom_in')} title="Zoom In">
@@ -1982,6 +2078,60 @@ export const App: React.FC = () => {
               <ZoomOut size={13} />
             </button>
           </div>
+
+          {/* MOBILE THUMB-FRIENDLY CAMERA ANGLE & AUTO-ORBIT BAR */}
+          {!overlays.playMode && overlays.obstacleCourseMode !== 'manual' && overlays.platformerMode !== 'manual' && (
+            <div className="ms-mobile-cam-bar" role="toolbar" aria-label="Mobile Camera Angles & Auto-Orbit">
+              <button
+                type="button"
+                className={cn('ms-mobile-cam-pill', overlays.autoOrbit && 'spin-active')}
+                onClick={toggleAutoOrbit}
+                aria-pressed={overlays.autoOrbit}
+              >
+                <RotateCw size={13} className={overlays.autoOrbit ? 'animate-spin' : ''} />
+                <span>{overlays.autoOrbit ? 'Spin' : 'Orbit'}</span>
+              </button>
+              {overlays.autoOrbit && (
+                <button
+                  type="button"
+                  className="ms-mobile-cam-pill spin-active"
+                  onClick={cycleAutoOrbitSpeed}
+                  aria-label="Cycle Spin Speed"
+                >
+                  {overlays.autoOrbitSpeed}x
+                </button>
+              )}
+              <div className="ms-mobile-cam-sep" />
+              {(
+                [
+                  ['three_quarter', '3/4'],
+                  ['front', 'Front'],
+                  ['back', 'Back'],
+                  ['left', 'Left'],
+                  ['right', 'Right'],
+                  ['top', 'Top'],
+                  ['head', 'Head'],
+                  ['boots', 'Boots']
+                ] as const
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={cn('ms-mobile-cam-pill', activeCamPreset === preset && 'active')}
+                  onClick={() => cam(preset)}
+                >
+                  {label}
+                </button>
+              ))}
+              <div className="ms-mobile-cam-sep" />
+              <button type="button" className="ms-mobile-cam-pill" onClick={() => cam('zoom_in')} aria-label="Zoom In">
+                <ZoomIn size={14} />
+              </button>
+              <button type="button" className="ms-mobile-cam-pill" onClick={() => cam('zoom_out')} aria-label="Zoom Out">
+                <ZoomOut size={14} />
+              </button>
+            </div>
+          )}
 
           <StudioViewport
             ref={viewportRef}
@@ -2087,12 +2237,14 @@ export const App: React.FC = () => {
             </>
           )}
 
-          <div className="ms-hud-bottom">
-            <div className="ms-status-toast">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/90" />
-              <span className="truncate">{statusBanner}</span>
+          {statusBanner && (
+            <div className="ms-hud-bottom">
+              <div className="ms-status-toast">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/90" />
+                <span className="truncate">{statusBanner}</span>
+              </div>
             </div>
-          </div>
+          )}
         </main>
 
         {/* CONTEXT-AWARE INSPECTOR (Desktop Left Dock / Mobile 3-Detent Bottom Sheet) */}
