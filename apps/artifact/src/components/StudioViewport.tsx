@@ -219,7 +219,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     vy: 0,
     grounded: true,
     crouching: false,
+    wasSliding: false,
+    slideEnterTimer: 0,
+    slideExitTimer: 0,
     slashTimer: 0,
+    shootTimer: 0,
     keys: new Set<string>()
   });
 
@@ -386,7 +390,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         ps.grounded = false;
       }
       if (action === 'crouch') ps.crouching = !ps.crouching;
-      if (action === 'slash' || action === 'shoot') ps.slashTimer = 0.65;
+      if (action === 'shoot') {
+        ps.shootTimer = 0.55;
+      } else if (action === 'slash') {
+        const mh = st.spec.gear?.mainHand ?? 'none';
+        if (mh === 'rifle' || mh === 'bow' || mh === 'staff') {
+          ps.shootTimer = 0.55;
+        } else {
+          ps.slashTimer = 0.65;
+        }
+      }
       if (action === 'reset') {
         const isCourseManual = st.overlays.obstacleCourseMode === 'manual';
         ps.x = 0;
@@ -396,6 +409,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         ps.vy = 0;
         ps.grounded = true;
         ps.crouching = false;
+        ps.wasSliding = false;
+        ps.slideEnterTimer = 0;
+        ps.slideExitTimer = 0;
+        ps.slashTimer = 0;
+        ps.shootTimer = 0;
       }
       if (action === 'interact') {
         onPlayInteract?.('Interacted with nearest dungeon object (door / lever / chest).');
@@ -583,8 +601,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (k === 'c') {
         playStateRef.current.crouching = !playStateRef.current.crouching;
       }
+      if (k === 'j') {
+        playStateRef.current.shootTimer = 0.55;
+      }
       if (k === 'f') {
-        playStateRef.current.slashTimer = 0.65;
+        const mh = stateRef.current.spec.gear?.mainHand ?? 'none';
+        if (mh === 'rifle' || mh === 'bow' || mh === 'staff') {
+          playStateRef.current.shootTimer = 0.55;
+        } else {
+          playStateRef.current.slashTimer = 0.65;
+        }
       }
       if (k === 'e') {
         onPlayInteract?.('Triggered interact (door / lever / chest).');
@@ -597,6 +623,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         playStateRef.current.vy = 0;
         playStateRef.current.grounded = true;
         playStateRef.current.crouching = false;
+        playStateRef.current.wasSliding = false;
+        playStateRef.current.slideEnterTimer = 0;
+        playStateRef.current.slideExitTimer = 0;
+        playStateRef.current.slashTimer = 0;
+        playStateRef.current.shootTimer = 0;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -761,7 +792,29 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         const moving = mx !== 0 || mz !== 0;
         const sprinting = keys.has('shift');
         const isCrouching = ps.crouching || keys.has('control');
-        const speed = isCrouching ? (sprinting ? 4.4 : 2.6) : sprinting ? 6.6 : 4.2;
+        const isSlidingNow = isCrouching && moving && ps.grounded;
+        if (isSlidingNow && !ps.wasSliding) {
+          ps.slideEnterTimer = 0.36;
+          ps.slideExitTimer = 0;
+        } else if (!isSlidingNow && ps.wasSliding && ps.grounded) {
+          ps.slideExitTimer = 0.38;
+          ps.slideEnterTimer = 0;
+        }
+        ps.wasSliding = isSlidingNow;
+        if (!ps.grounded) {
+          ps.slideEnterTimer = 0;
+          ps.slideExitTimer = 0;
+        }
+        if (ps.slideEnterTimer > 0) ps.slideEnterTimer = Math.max(0, ps.slideEnterTimer - dt);
+        if (ps.slideExitTimer > 0) ps.slideExitTimer = Math.max(0, ps.slideExitTimer - dt);
+        if (keys.has('j')) {
+          ps.shootTimer = Math.max(ps.shootTimer, 0.22);
+        } else if (ps.shootTimer > 0) {
+          ps.shootTimer = Math.max(0, ps.shootTimer - dt);
+        }
+
+        const slideBoost = isSlidingNow && ps.slideEnterTimer > 0 ? 1.3 : 1.0;
+        const speed = isCrouching ? (sprinting ? 4.8 : 3.2) * slideBoost : sprinting ? 6.6 : 4.2;
 
         const prevX = ps.x;
         const prevZ = ps.z;
@@ -783,7 +836,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             nextZ,
             nextY,
             ps.vy,
-            isCrouching,
+            isCrouching || ps.slideExitTimer > 0.18,
             prevX,
             prevZ
           );
@@ -801,12 +854,28 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           if (ps.slashTimer > 0) {
             ps.slashTimer = Math.max(0, ps.slashTimer - dt);
             effectiveClip = 'sword_slash_r';
+          } else if (ps.shootTimer > 0) {
+            if (!ps.grounded && ps.y > col.groundY + 0.14) {
+              effectiveClip = 'jump_shoot';
+            } else if (isSlidingNow || col.underBeam) {
+              effectiveClip = 'slide_shoot';
+            } else if (moving) {
+              effectiveClip = sprinting ? 'sprint_shoot' : 'run_shoot';
+            } else {
+              effectiveClip = 'rifle_aim_fire';
+            }
           } else if (!ps.grounded && ps.vy < -3.2 && ps.y > col.groundY + 0.35) {
             effectiveClip = 'long_fall';
           } else if (!ps.grounded && ps.y > col.groundY + 0.14) {
             effectiveClip = 'jump_running';
           } else if (isCrouching) {
-            effectiveClip = moving ? (sprinting || col.underBeam ? 'slide' : 'crouch_walk') : 'crouch_idle';
+            if (moving) {
+              effectiveClip = ps.slideEnterTimer > 0 ? 'slide_enter' : 'slide_hold';
+            } else {
+              effectiveClip = 'crouch_idle';
+            }
+          } else if (ps.slideExitTimer > 0) {
+            effectiveClip = 'slide_exit';
           } else if (moving) {
             effectiveClip = sprinting ? 'sprint' : 'run';
           } else if (col.finished) {
@@ -834,10 +903,18 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           if (ps.slashTimer > 0) {
             ps.slashTimer = Math.max(0, ps.slashTimer - dt);
             effectiveClip = 'sword_slash_r';
+          } else if (ps.shootTimer > 0) {
+            if (ps.y > 0.15) effectiveClip = 'jump_shoot';
+            else if (isSlidingNow) effectiveClip = 'slide_shoot';
+            else if (moving) effectiveClip = sprinting ? 'sprint_shoot' : 'run_shoot';
+            else effectiveClip = 'rifle_aim_fire';
           } else if (ps.y > 0.15) {
             effectiveClip = 'jump_running';
           } else if (isCrouching) {
-            effectiveClip = moving ? 'slide' : 'crouch_idle';
+            if (moving) effectiveClip = ps.slideEnterTimer > 0 ? 'slide_enter' : 'slide_hold';
+            else effectiveClip = 'crouch_idle';
+          } else if (ps.slideExitTimer > 0) {
+            effectiveClip = 'slide_exit';
           } else if (moving) {
             effectiveClip = sprinting ? 'sprint' : 'run';
           } else {

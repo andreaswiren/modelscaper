@@ -132,6 +132,10 @@ export interface SideScrollerPlayerState {
   liftVy: number;
   sliding: boolean;
   slideTimer: number;
+  /** Remaining fluid crouch-dip entry transition time when entering a slide from walk/run */
+  slideEnterTimer: number;
+  /** Remaining fluid athletic push-up recovery time when exiting a slide back into walk/run */
+  slideExitTimer: number;
   shootCooldown: number;
   shootPoseTimer: number;
   hurtTimer: number;
@@ -389,6 +393,8 @@ export function createSideScrollerState(): SideScrollerPlayerState {
     liftVy: 0,
     sliding: false,
     slideTimer: 0,
+    slideEnterTimer: 0,
+    slideExitTimer: 0,
     shootCooldown: 0,
     shootPoseTimer: 0,
     hurtTimer: 0,
@@ -543,13 +549,32 @@ export function stepSideScrollerPhysics(
 
   const mustStayLow = state.grounded && isUnderOverheadPipe(state.x, state.y, state.platforms);
   const wantSlide = (input.slide || mustStayLow) && state.grounded;
-  if (wantSlide && !state.sliding && Math.abs(state.vx) > 2.2) {
-    state.slideTimer = 0.42;
-    state.vx = state.facing * Math.max(Math.abs(state.vx), 6.8);
+  const speedAbs = Math.abs(state.vx);
+  if (wantSlide && !state.sliding && speedAbs > 0.55) {
+    // Fluid passage from walking OR running into slide with momentum ease-in
+    state.slideTimer = speedAbs > 2.2 ? 0.44 : 0.36;
+    state.slideEnterTimer = 0.36;
+    state.slideExitTimer = 0;
+    const minSlideBoost = speedAbs > 2.2 ? 6.8 : 4.8;
+    state.vx = state.facing * Math.max(speedAbs, minSlideBoost);
+  } else if (!wantSlide && state.sliding && state.grounded) {
+    // Fluid athletic push-up recovery back into walk/run/sprint
+    state.slideExitTimer = 0.38;
+    state.slideEnterTimer = 0;
   }
   state.sliding = wantSlide;
+  if (!state.grounded) {
+    state.slideEnterTimer = 0;
+    state.slideExitTimer = 0;
+  }
   if (state.slideTimer > 0) {
     state.slideTimer = Math.max(0, state.slideTimer - dt);
+  }
+  if (state.slideEnterTimer > 0) {
+    state.slideEnterTimer = Math.max(0, state.slideEnterTimer - dt);
+  }
+  if (state.slideExitTimer > 0) {
+    state.slideExitTimer = Math.max(0, state.slideExitTimer - dt);
   }
 
   // Mid-air Ground-Pound Stomp trigger (press Down/Slide while airborne)
@@ -918,26 +943,47 @@ export function stepSideScrollerPhysics(
     state.score += 1000;
   }
 
-  // 15. Choose appropriate ModelScaper humanoid clip
-  if (state.goalReached && Math.abs(state.vx) < 0.4 && state.grounded) {
+  // 15. Choose appropriate ModelScaper humanoid clip (supporting layered run/sprint/walk/jump/slide shooting & fluid slide transitions!)
+  const vxAbs = Math.abs(state.vx);
+  if (state.goalReached && vxAbs < 0.4 && state.grounded) {
     state.activeClipId = 'wave';
   } else if (state.hurtTimer > 0.45) {
     state.activeClipId = 'hit_front_heavy';
-  } else if (state.shootPoseTimer > 0) {
-    state.activeClipId = 'rifle_aim_fire';
   } else if (state.stompActive) {
     state.activeClipId = 'roll';
+  } else if (state.shootPoseTimer > 0) {
+    if (!state.grounded) {
+      state.activeClipId = 'jump_shoot';
+    } else if (state.sliding && vxAbs > 0.55) {
+      state.activeClipId = 'slide_shoot';
+    } else if (vxAbs > 5.4) {
+      state.activeClipId = 'sprint_shoot';
+    } else if (vxAbs > 2.2) {
+      state.activeClipId = 'run_shoot';
+    } else if (vxAbs > 0.35) {
+      state.activeClipId = 'walk_shoot';
+    } else {
+      state.activeClipId = 'rifle_aim_fire';
+    }
   } else if (!state.grounded) {
     if (state.jumpStyle === 'backflip') state.activeClipId = 'roll';
     else state.activeClipId = state.vy > 0.2 ? 'jump_running' : 'long_fall';
   } else if (state.skidding) {
-    state.activeClipId = 'slide';
+    state.activeClipId = 'slide_enter';
   } else if (state.sliding) {
-    state.activeClipId = Math.abs(state.vx) > 0.7 ? 'slide' : 'crouch_idle';
-  } else if (Math.abs(state.vx) > 5.4) {
+    if (state.slideEnterTimer > 0) {
+      state.activeClipId = 'slide_enter';
+    } else {
+      state.activeClipId = vxAbs > 0.55 ? 'slide_hold' : 'crouch_idle';
+    }
+  } else if (state.slideExitTimer > 0) {
+    state.activeClipId = 'slide_exit';
+  } else if (vxAbs > 5.4) {
     state.activeClipId = 'sprint';
-  } else if (Math.abs(state.vx) > 0.35) {
+  } else if (vxAbs > 2.2) {
     state.activeClipId = 'run';
+  } else if (vxAbs > 0.35) {
+    state.activeClipId = 'walk';
   } else {
     state.activeClipId = 'idle';
   }
@@ -949,8 +995,8 @@ export function stepSideScrollerPhysics(
 /**
  * Deterministic 1-click Auto-Demo showcase path across the entire Wonder Side-Scroller stage
  * so any rigged character automatically runs, jumps, collects coins, spring-launches, slides
- * under the emerald pipe, rides moving platforms, blasts enemies with glowing bolts, and
- * celebrates at the goal flagpole!
+ * fluidly under the emerald pipe, rides moving platforms, runs-and-shoots enemies with glowing bolts,
+ * and celebrates at the goal flagpole!
  */
 export function sampleSideScrollerAutoDemo(timeSec: number): SideScrollerAutoDemoSample {
   const cycleSec = 14.0;
@@ -1006,14 +1052,29 @@ export function sampleSideScrollerAutoDemo(timeSec: number): SideScrollerAutoDem
       projectileY: null
     };
   }
-  // Segment 4: Emerald Slide Pipe (14.6..18.2)
-  if (x < 18.2) {
+  // Segment 4: Emerald Slide Pipe with fluid crouch-dip entry -> low slide -> athletic push-up exit (14.6..18.2)
+  if (x < 15.35) {
     return {
       x,
       y: 0,
       facing,
       yaw,
-      clipId: 'slide',
+      clipId: 'slide_enter',
+      zoneLabel: '4. Emerald Pipe — Slide Entry',
+      progressNorm,
+      shooting: false,
+      sliding: true,
+      projectileX: null,
+      projectileY: null
+    };
+  }
+  if (x < 17.45) {
+    return {
+      x,
+      y: 0,
+      facing,
+      yaw,
+      clipId: 'slide_hold',
       zoneLabel: '4. Emerald Pipe Slide',
       progressNorm,
       shooting: false,
@@ -1022,7 +1083,22 @@ export function sampleSideScrollerAutoDemo(timeSec: number): SideScrollerAutoDem
       projectileY: null
     };
   }
-  // Segment 5: Side-Shooter blast at Enemy #2 (18.2..21.5)
+  if (x < 18.2) {
+    return {
+      x,
+      y: 0,
+      facing,
+      yaw,
+      clipId: 'slide_exit',
+      zoneLabel: '4. Emerald Pipe — Recovery',
+      progressNorm,
+      shooting: false,
+      sliding: false,
+      projectileX: null,
+      projectileY: null
+    };
+  }
+  // Segment 5: Run & Shoot blast at Enemy #2 (18.2..21.5)
   if (x < 21.5) {
     const u = (x - 18.2) / 3.3;
     const boltOffset = (u * 3.2) % 1;
@@ -1031,8 +1107,8 @@ export function sampleSideScrollerAutoDemo(timeSec: number): SideScrollerAutoDem
       y: 0,
       facing,
       yaw,
-      clipId: u < 0.72 ? 'rifle_aim_fire' : 'sprint',
-      zoneLabel: '4. Side-Shooter Fire!',
+      clipId: u < 0.72 ? 'run_shoot' : 'sprint',
+      zoneLabel: '4. Run & Shoot Fire!',
       progressNorm,
       shooting: u < 0.72,
       sliding: false,
@@ -1051,7 +1127,7 @@ export function sampleSideScrollerAutoDemo(timeSec: number): SideScrollerAutoDem
     const y = 1.9 * (1 - u) + 1.2 * u + Math.sin(u * Math.PI) * 1.25;
     return { x, y, facing, yaw, clipId: u < 0.6 ? 'jump_running' : 'long_fall', zoneLabel: '5. Sky Canyon Leap', progressNorm, shooting: false, sliding: false, projectileX: null, projectileY: null };
   }
-  // Segment 7: Finale Side-Shooter Gauntlet (26.7..29.6)
+  // Segment 7: Finale Sprint & Shoot Gauntlet (26.7..29.6)
   if (x < 29.6) {
     const u = (x - 26.7) / 2.9;
     const boltOffset = (u * 2.5) % 1;
@@ -1060,8 +1136,8 @@ export function sampleSideScrollerAutoDemo(timeSec: number): SideScrollerAutoDem
       y: 1.2,
       facing,
       yaw,
-      clipId: 'rifle_aim_fire',
-      zoneLabel: '6. Side-Shooter Gauntlet!',
+      clipId: 'sprint_shoot',
+      zoneLabel: '6. Sprint & Shoot Gauntlet!',
       progressNorm,
       shooting: true,
       sliding: false,

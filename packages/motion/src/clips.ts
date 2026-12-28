@@ -55,7 +55,8 @@ export const PHASE1_HUMANOID_CLIPS: ClipDefinition[] = [
   { id: 'prone_idle', name: 'Prone Idle', group: 'low_movement', family: 'biped_plantigrade', durationSec: 2.0, loop: true, tags: ['low', 'prone'], events: [], source: 'ModelScaper Procedural', license: 'MIT' },
   { id: 'crawl_fwd', name: 'Crawl Forward', group: 'low_movement', family: 'biped_plantigrade', durationSec: 1.15, loop: true, tags: ['low', 'crawl'], events: [], source: 'ModelScaper Procedural', license: 'MIT' },
   { id: 'roll', name: 'Dodge Roll', group: 'low_movement', family: 'biped_plantigrade', durationSec: 0.75, loop: true, tags: ['low', 'dodge'], events: [], source: 'ModelScaper Procedural', license: 'MIT' },
-  { id: 'slide', name: 'Tactical Slide', group: 'low_movement', family: 'biped_plantigrade', durationSec: 0.9, loop: true, tags: ['low', 'slide'], events: [], source: 'ModelScaper Procedural', license: 'MIT' },
+  { id: 'slide', name: 'Tactical Slide (Fluid Run → Slide)', group: 'low_movement', family: 'biped_plantigrade', durationSec: 2.3, loop: true, tags: ['low', 'slide', 'transition', 'run'], events: [{ timeNorm: 0.34, type: 'sound', label: 'Slide Entry' }, { timeNorm: 0.78, type: 'footstep_r', label: 'Push-Up Recovery' }], source: 'ModelScaper Procedural', license: 'MIT' },
+  { id: 'walk_to_slide', name: 'Walk to Slide (Fluid Transition)', group: 'low_movement', family: 'biped_plantigrade', durationSec: 2.55, loop: true, tags: ['low', 'slide', 'walk', 'transition'], events: [{ timeNorm: 0.34, type: 'sound', label: 'Slide Entry' }, { timeNorm: 0.78, type: 'footstep_r', label: 'Recovery Step' }], source: 'ModelScaper Procedural', license: 'MIT' },
   // Jumping
   { id: 'jump_standing', name: 'Standing Jump Cycle', group: 'jumping', family: 'biped_plantigrade', durationSec: 1.05, loop: true, tags: ['jump', 'air'], events: [{ timeNorm: 0.85, type: 'footstep_l', label: 'Land' }], source: 'ModelScaper Procedural', license: 'MIT' },
   { id: 'jump_running', name: 'Running Leap', group: 'jumping', family: 'biped_plantigrade', durationSec: 0.95, loop: true, tags: ['jump', 'run'], events: [], source: 'ModelScaper Procedural', license: 'MIT' },
@@ -73,8 +74,13 @@ export const PHASE1_HUMANOID_CLIPS: ClipDefinition[] = [
   { id: 'sword_block', name: 'Sword Guard & Parry', group: 'sword', family: 'biped_plantigrade', durationSec: 1.2, loop: true, tags: ['combat', 'block'], requiredGear: 'sword', events: [], source: 'ModelScaper Procedural', license: 'MIT' },
   // Bow
   { id: 'bow_draw_release', name: 'Bow Draw, Aim & Release', group: 'bow', family: 'biped_plantigrade', durationSec: 1.5, loop: true, tags: ['combat', 'bow', 'ranged'], requiredGear: 'bow', events: [{ timeNorm: 0.68, type: 'projectile_release', label: 'Arrow Release' }], source: 'ModelScaper Procedural', license: 'MIT' },
-  // Rifle
-  { id: 'rifle_aim_fire', name: 'Rifle Aim & Recoil Fire', group: 'rifle', family: 'biped_plantigrade', durationSec: 1.1, loop: true, tags: ['combat', 'rifle', 'ranged'], requiredGear: 'rifle', events: [{ timeNorm: 0.35, type: 'projectile_release', label: 'Muzzle Flash' }], source: 'ModelScaper Procedural', license: 'MIT' },
+  // Rifle & Run-and-Gun
+  { id: 'rifle_aim_fire', name: 'Rifle Aim & Recoil Fire', group: 'rifle', family: 'biped_plantigrade', durationSec: 1.1, loop: true, tags: ['combat', 'rifle', 'ranged', 'shoot'], requiredGear: 'rifle', events: [{ timeNorm: 0.35, type: 'projectile_release', label: 'Muzzle Flash' }], source: 'ModelScaper Procedural', license: 'MIT' },
+  { id: 'run_shoot', name: 'Run & Shoot (Layered)', group: 'rifle', family: 'biped_plantigrade', durationSec: 0.83, loop: true, tags: ['combat', 'rifle', 'ranged', 'run', 'shoot'], requiredGear: 'rifle', events: [{ timeNorm: 0.22, type: 'footstep_l', label: 'Left Foot' }, { timeNorm: 0.35, type: 'projectile_release', label: 'Muzzle Flash' }, { timeNorm: 0.72, type: 'footstep_r', label: 'Right Foot' }], source: 'ModelScaper Layered', license: 'MIT' },
+  { id: 'sprint_shoot', name: 'Sprint & Shoot (Layered)', group: 'rifle', family: 'biped_plantigrade', durationSec: 0.79, loop: true, tags: ['combat', 'rifle', 'ranged', 'sprint', 'shoot'], requiredGear: 'rifle', events: [{ timeNorm: 0.2, type: 'footstep_l', label: 'Left Foot' }, { timeNorm: 0.4, type: 'projectile_release', label: 'Muzzle Flash' }, { timeNorm: 0.7, type: 'footstep_r', label: 'Right Foot' }], source: 'ModelScaper Layered', license: 'MIT' },
+  { id: 'walk_shoot', name: 'Walk & Shoot (Layered)', group: 'rifle', family: 'biped_plantigrade', durationSec: 1.05, loop: true, tags: ['combat', 'rifle', 'ranged', 'walk', 'shoot'], requiredGear: 'rifle', events: [{ timeNorm: 0.25, type: 'footstep_l', label: 'Left Foot' }, { timeNorm: 0.35, type: 'projectile_release', label: 'Muzzle Flash' }, { timeNorm: 0.75, type: 'footstep_r', label: 'Right Foot' }], source: 'ModelScaper Layered', license: 'MIT' },
+  { id: 'jump_shoot', name: 'Jump & Shoot (Mid-Air)', group: 'rifle', family: 'biped_plantigrade', durationSec: 0.95, loop: true, tags: ['combat', 'rifle', 'ranged', 'jump', 'shoot'], requiredGear: 'rifle', events: [{ timeNorm: 0.35, type: 'projectile_release', label: 'Air Shot' }], source: 'ModelScaper Layered', license: 'MIT' },
+  { id: 'slide_shoot', name: 'Slide & Shoot (Low Fire)', group: 'rifle', family: 'biped_plantigrade', durationSec: 1.0, loop: true, tags: ['combat', 'rifle', 'ranged', 'slide', 'shoot'], requiredGear: 'rifle', events: [{ timeNorm: 0.35, type: 'projectile_release', label: 'Slide Shot' }], source: 'ModelScaper Layered', license: 'MIT' },
   { id: 'rifle_reload', name: 'Rifle Magazine Reload', group: 'rifle', family: 'biped_plantigrade', durationSec: 1.65, loop: true, tags: ['combat', 'rifle'], requiredGear: 'rifle', events: [{ timeNorm: 0.5, type: 'sound', label: 'Mag Click' }], source: 'ModelScaper Procedural', license: 'MIT' },
   // Crawling armed
   { id: 'crawl_rifle_fire', name: 'Prone Crawl & Rifle Fire', group: 'crawling_armed', family: 'biped_plantigrade', durationSec: 1.4, loop: true, tags: ['crawl', 'rifle', 'armed'], requiredGear: 'rifle', events: [{ timeNorm: 0.65, type: 'projectile_release', label: 'Prone Shot' }], source: 'ModelScaper Procedural', license: 'MIT' },
@@ -279,16 +285,72 @@ export function evaluateHumanoidPose(
     set('shoulder_r', -1.1, 0, -0.3);
     set('elbow_l', -1.5, 0, 0);
     set('elbow_r', -1.5, 0, 0);
-  } else if (clipId === 'slide') {
-    hipY = 0.34;
-    hipRotX = -0.68;
-    set('thigh_l', -0.65, 0, 0.12);
-    set('knee_l', 0.18, 0, 0);
-    set('thigh_r', -1.2, 0, -0.2);
-    set('knee_r', 1.85, 0, 0);
-    set('shoulder_l', 0.45, 0, 0.55);
-    set('shoulder_r', -0.4, 0, -0.45);
-  } else if (clipId === 'jump_standing' || clipId === 'jump_running' || clipId === 'long_fall') {
+  } else if (
+    clipId === 'slide' ||
+    clipId === 'walk_to_slide' ||
+    clipId === 'slide_hold' ||
+    clipId === 'slide_enter' ||
+    clipId === 'slide_exit' ||
+    clipId === 'slide_shoot'
+  ) {
+    // Fluid multi-phase walk/run -> crouch-dip -> low slide -> push-up recovery
+    let slideW = 1;
+    let crouchDip = 0;
+    if (clipId === 'slide_enter') {
+      const u = Math.min(1, rawT / 0.4);
+      slideW = u * u * (3 - 2 * u);
+      crouchDip = Math.sin(u * Math.PI) * 0.55;
+    } else if (clipId === 'slide_exit') {
+      const u = Math.min(1, rawT / 0.42);
+      slideW = 1 - u * u * (3 - 2 * u);
+      crouchDip = Math.sin(u * Math.PI) * 0.58;
+    } else if (clipId === 'slide' || clipId === 'walk_to_slide') {
+      if (norm < 0.28 || norm >= 0.9) {
+        slideW = 0;
+      } else if (norm < 0.46) {
+        const e = (norm - 0.28) / 0.18;
+        slideW = e * e * (3 - 2 * e);
+        crouchDip = Math.sin(e * Math.PI) * 0.55;
+      } else if (norm < 0.72) {
+        slideW = 1;
+      } else {
+        const e = (norm - 0.72) / 0.18;
+        slideW = 1 - e * e * (3 - 2 * e);
+        crouchDip = Math.sin(e * Math.PI) * 0.58;
+      }
+    }
+
+    const runW = Math.max(0, 1 - slideW);
+    const runAmp = (clipId === 'walk_to_slide' ? 0.45 : 0.82) * stride * energy;
+    const stridePhase = phase * (clipId === 'walk_to_slide' ? 2.4 : 3.4);
+    const rs = Math.sin(stridePhase);
+    const rc = Math.cos(stridePhase);
+
+    const runHipY = baseHipY - 0.05 * runAmp + Math.abs(rs) * 0.06 * runAmp;
+    hipY = runHipY * runW + 0.34 * slideW - crouchDip * 0.22;
+    hipRotX = -0.68 * slideW + crouchDip * 0.14;
+    hipRotY = rs * 0.14 * runW;
+
+    set('spine', 0.2 * runW + crouchDip * 0.32 - 0.05 * slideW, -rs * 0.12 * runW, 0);
+    set('thigh_l', -rs * runAmp * runW - 0.65 * slideW - crouchDip * 0.45, 0, 0.03 * runW + 0.12 * slideW);
+    set('thigh_r', rs * runAmp * runW - 1.2 * slideW - crouchDip * 0.45, 0, -0.03 * runW - 0.2 * slideW);
+    set('knee_l', Math.max(0.05, (rc * 0.6 + 0.55) * runAmp * 1.15) * runW + 0.18 * slideW + crouchDip * 0.85, 0, 0);
+    set('knee_r', Math.max(0.05, (-rc * 0.6 + 0.55) * runAmp * 1.15) * runW + 1.85 * slideW + crouchDip * 0.85, 0, 0);
+
+    if (clipId === 'slide_shoot') {
+      const recoil = Math.max(0, Math.sin(phase * 3)) * 0.15;
+      set('chest', 0.24 - recoil * 0.4, 0.22, 0);
+      set('shoulder_r', -1.25 - recoil, 0.22, -0.18);
+      set('elbow_r', -1.35, 0, 0);
+      set('shoulder_l', -1.4, -0.42, 0.24);
+      set('elbow_l', -1.0, 0, 0);
+    } else {
+      set('shoulder_l', rs * runAmp * 0.85 * runW + 0.45 * slideW, 0, 0.18 * armSpread * runW + 0.55 * slideW);
+      set('shoulder_r', -rs * runAmp * 0.85 * runW - 0.4 * slideW, 0, -0.18 * armSpread * runW - 0.45 * slideW);
+      set('elbow_l', -(0.45 + Math.max(0, -rs) * 0.65 * runAmp) * runW - 0.25 * slideW, 0, 0);
+      set('elbow_r', -(0.45 + Math.max(0, rs) * 0.65 * runAmp) * runW - 0.25 * slideW, 0, 0);
+    }
+  } else if (clipId === 'jump_standing' || clipId === 'jump_running' || clipId === 'long_fall' || clipId === 'jump_shoot') {
     const air = clipId === 'long_fall' ? 1 : Math.sin(norm * Math.PI);
     hipY = baseHipY + air * 0.72;
     set('spine', 0.18, 0, 0);
@@ -296,10 +358,19 @@ export function evaluateHumanoidPose(
     set('thigh_r', -0.45 * air, 0, -0.1);
     set('knee_l', 1.35 * air + 0.15, 0, 0);
     set('knee_r', 0.9 * air + 0.15, 0, 0);
-    set('shoulder_l', -1.9 * air, 0, 0.55 * air);
-    set('shoulder_r', -1.75 * air, 0, -0.55 * air);
-    set('elbow_l', -0.55, 0, 0);
-    set('elbow_r', -0.55, 0, 0);
+    if (clipId === 'jump_shoot') {
+      const recoil = Math.max(0, Math.sin(phase * 3)) * 0.15;
+      set('chest', 0.08 - recoil * 0.4, 0.24, 0);
+      set('shoulder_r', -1.32 - recoil, 0.22, -0.18);
+      set('elbow_r', -1.45, 0, 0);
+      set('shoulder_l', -1.48, -0.45, 0.25);
+      set('elbow_l', -1.05, 0, 0);
+    } else {
+      set('shoulder_l', -1.9 * air, 0, 0.55 * air);
+      set('shoulder_r', -1.75 * air, 0, -0.55 * air);
+      set('elbow_l', -0.55, 0, 0);
+      set('elbow_r', -0.55, 0, 0);
+    }
   } else if (clipId === 'ledge_hang' || clipId === 'ledge_climb_up' || clipId === 'ladder_climb_up' || clipId === 'ladder_slide_down') {
     const s = Math.sin(phase);
     const climb = clipId === 'ledge_climb_up' ? norm : 0;
@@ -378,6 +449,28 @@ export function evaluateHumanoidPose(
     set('thigh_l', -0.25, 0, 0.14);
     set('knee_l', 0.38, 0, 0);
     set('knee_r', 0.32, 0, 0);
+  } else if (clipId === 'walk_shoot' || clipId === 'run_shoot' || clipId === 'sprint_shoot') {
+    // Layered locomotion lower-body + stabilized aimed upper-body firing with recoil
+    const amp = (clipId === 'sprint_shoot' ? 1.02 : clipId === 'run_shoot' ? 0.84 : 0.48) * stride * energy;
+    const lean = clipId === 'sprint_shoot' ? 0.24 : clipId === 'run_shoot' ? 0.16 : 0.06;
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+    const recoil = Math.max(0, Math.sin(phase * 2.5)) * 0.16;
+    hipY = baseHipY - 0.06 * amp + Math.abs(s) * 0.065 * amp;
+    hipRotY = s * 0.14;
+    set('spine', lean + posture * 0.18, -s * 0.12, 0);
+    set('chest', 0.08 + lean * 0.35 - recoil * 0.45, 0.22 - s * 0.06, 0);
+    set('head', -lean * 0.35, -0.1, 0);
+    set('thigh_l', -s * amp, 0, 0.03);
+    set('thigh_r', s * amp, 0, -0.03);
+    set('knee_l', Math.max(0.05, (c * 0.6 + 0.55) * amp * 1.15), 0, 0);
+    set('knee_r', Math.max(0.05, (-c * 0.6 + 0.55) * amp * 1.15), 0, 0);
+    set('ankle_l', -s * 0.25, 0, 0);
+    set('ankle_r', s * 0.25, 0, 0);
+    set('shoulder_r', -1.32 - recoil, 0.22, -0.18);
+    set('elbow_r', -1.45, 0, 0);
+    set('shoulder_l', -1.48 - recoil * 0.5, -0.45, 0.25);
+    set('elbow_l', -1.05, 0, 0);
   } else if (clipId === 'throw_overhand') {
     const throwArc = Math.sin(phase);
     hipRotY = -throwArc * 0.65;

@@ -507,9 +507,17 @@ export function buildStrideObstacleCourse(style: StyleConfig): ObstacleCourseHan
     if (z < 8.9) {
       return { z, y: 0, clipId: 'sprint', zoneLabel: 'Approach Low Beam', progressNorm };
     }
+    if (z < 9.75) {
+      // Fluid crouch-dip drop-in from sprint into low slide
+      return { z, y: 0, clipId: 'slide_enter', zoneLabel: '3. Low Beam — Slide Entry', progressNorm };
+    }
+    if (z < 11.75) {
+      // Low Overhead Beam at z = 10.2..11.4 -> sustained tactical slide underneath!
+      return { z, y: 0, clipId: 'slide_hold', zoneLabel: '3. Low Beam Slide', progressNorm };
+    }
     if (z < 12.6) {
-      // Low Overhead Beam at z = 10.2..11.4 -> tactical slide underneath!
-      return { z, y: 0, clipId: 'slide', zoneLabel: '3. Low Beam Slide', progressNorm };
+      // Fluid athletic push-up recovery back into run stride
+      return { z, y: 0, clipId: 'slide_exit', zoneLabel: '3. Low Beam — Slide Recovery', progressNorm };
     }
     if (z < 14.1) {
       return { z, y: 0, clipId: 'run', zoneLabel: 'Approach Vault Box', progressNorm };

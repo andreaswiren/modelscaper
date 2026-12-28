@@ -2,12 +2,35 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
+export type Mesh2MotionCompositeSpec =
+  | {
+      kind: 'layered_upper';
+      lowerClipId: string;
+      upperClipId: string;
+      spineBlendWeight?: number;
+      upperPitchRad?: number;
+    }
+  | {
+      kind: 'fluid_slide';
+      mode: 'enter' | 'exit' | 'run_cycle' | 'walk_cycle';
+      approachClipId: string;
+      crouchClipId: string;
+      slideClipId: string;
+      durationSec: number;
+    };
+
 export interface Mesh2MotionClipMeta {
+  /** Canonical cache & action key (defaults to `file` for raw GLB clips) */
+  key?: string;
   file: string;
   url: string;
   loop: boolean;
   speed: number;
   stripHorizontalRootMotion?: boolean;
+  /** Optional locomotion phase-sync group so switching e.g. run <-> run_shoot keeps exact leg phase */
+  syncGroup?: 'walk' | 'run' | 'sprint' | 'jump' | 'slide_hold';
+  /** Optional synthesized composite clip built from cached Mesh2Motion base clips */
+  composite?: Mesh2MotionCompositeSpec;
 }
 
 export interface RetargetOptions {
@@ -58,9 +81,19 @@ export const MESH2MOTION_CORE_PRELOAD_CLIPS: readonly string[] = [
   'jump_running',
   'jump_standing',
   'long_fall',
+  'crouch_idle',
+  'crouch_walk',
+  'slide_hold',
+  'slide_enter',
+  'slide_exit',
   'slide',
   'roll',
-  'crouch_idle',
+  'rifle_aim_fire',
+  'run_shoot',
+  'sprint_shoot',
+  'walk_shoot',
+  'jump_shoot',
+  'slide_shoot',
   'ledge_climb_up',
   'sword_slash_r',
   'celebrate'
@@ -69,13 +102,13 @@ export const MESH2MOTION_CORE_PRELOAD_CLIPS: readonly string[] = [
 export const MESH2MOTION_CLIP_REGISTRY: Record<string, Mesh2MotionClipMeta> = {
   idle: { file: 'idle-subtle.glb', url: `${MESH2MOTION_BASE_URL}/idle-subtle.glb`, loop: true, speed: 1.0, stripHorizontalRootMotion: true },
   idle_look: { file: 'idle-subtle.glb', url: `${MESH2MOTION_BASE_URL}/idle-subtle.glb`, loop: true, speed: 1.0, stripHorizontalRootMotion: true },
-  walk: { file: 'walk.glb', url: `${MESH2MOTION_BASE_URL}/walk.glb`, loop: true, speed: 1.15, stripHorizontalRootMotion: true },
-  walk_female: { file: 'walk-female.glb', url: `${MESH2MOTION_BASE_URL}/walk-female.glb`, loop: true, speed: 1.1, stripHorizontalRootMotion: true },
-  walk_stealth: { file: 'walk-stealth.glb', url: `${MESH2MOTION_BASE_URL}/walk-stealth.glb`, loop: true, speed: 1.1, stripHorizontalRootMotion: true },
+  walk: { file: 'walk.glb', url: `${MESH2MOTION_BASE_URL}/walk.glb`, loop: true, speed: 1.15, stripHorizontalRootMotion: true, syncGroup: 'walk' },
+  walk_female: { file: 'walk-female.glb', url: `${MESH2MOTION_BASE_URL}/walk-female.glb`, loop: true, speed: 1.1, stripHorizontalRootMotion: true, syncGroup: 'walk' },
+  walk_stealth: { file: 'walk-stealth.glb', url: `${MESH2MOTION_BASE_URL}/walk-stealth.glb`, loop: true, speed: 1.1, stripHorizontalRootMotion: true, syncGroup: 'walk' },
   walk_back: { file: 'walk-backwards.glb', url: `${MESH2MOTION_BASE_URL}/walk-backwards.glb`, loop: true, speed: 1.05, stripHorizontalRootMotion: true },
-  jog: { file: 'jog.glb', url: `${MESH2MOTION_BASE_URL}/jog.glb`, loop: true, speed: 1.05, stripHorizontalRootMotion: true },
-  run: { file: 'run-female.glb', url: `${MESH2MOTION_BASE_URL}/run-female.glb`, loop: true, speed: 1.05, stripHorizontalRootMotion: true },
-  sprint: { file: 'sprint.glb', url: `${MESH2MOTION_BASE_URL}/sprint.glb`, loop: true, speed: 1.12, stripHorizontalRootMotion: true },
+  jog: { file: 'jog.glb', url: `${MESH2MOTION_BASE_URL}/jog.glb`, loop: true, speed: 1.05, stripHorizontalRootMotion: true, syncGroup: 'run' },
+  run: { file: 'run-female.glb', url: `${MESH2MOTION_BASE_URL}/run-female.glb`, loop: true, speed: 1.05, stripHorizontalRootMotion: true, syncGroup: 'run' },
+  sprint: { file: 'sprint.glb', url: `${MESH2MOTION_BASE_URL}/sprint.glb`, loop: true, speed: 1.12, stripHorizontalRootMotion: true, syncGroup: 'sprint' },
   strafe_l: { file: 'strafe-left.glb', url: `${MESH2MOTION_BASE_URL}/strafe-left.glb`, loop: true, speed: 1.05, stripHorizontalRootMotion: true },
   strafe_r: { file: 'strafe-right.glb', url: `${MESH2MOTION_BASE_URL}/strafe-right.glb`, loop: true, speed: 1.05, stripHorizontalRootMotion: true },
   pivot_180: { file: 'turn-right-180.glb', url: `${MESH2MOTION_BASE_URL}/turn-right-180.glb`, loop: true, speed: 1.5, stripHorizontalRootMotion: true },
@@ -88,11 +121,85 @@ export const MESH2MOTION_CLIP_REGISTRY: Record<string, Mesh2MotionClipMeta> = {
   crawl_sword: { file: 'crawl.glb', url: `${MESH2MOTION_BASE_URL}/crawl.glb`, loop: true, speed: 1.0, stripHorizontalRootMotion: true },
   roll: { file: 'roll.glb', url: `${MESH2MOTION_BASE_URL}/roll.glb`, loop: true, speed: 1.45, stripHorizontalRootMotion: true },
   land_roll: { file: 'roll.glb', url: `${MESH2MOTION_BASE_URL}/roll.glb`, loop: true, speed: 1.5, stripHorizontalRootMotion: true },
-  slide: { file: 'slide.glb', url: `${MESH2MOTION_BASE_URL}/slide.glb`, loop: true, speed: 1.25, stripHorizontalRootMotion: true },
+
+  // Fluid Slide Suite: raw hold + biomechanical crouch-dip enter/exit + full Studio preview cycles
+  slide_hold: {
+    key: 'slide_hold',
+    file: 'slide.glb',
+    url: `${MESH2MOTION_BASE_URL}/slide.glb`,
+    loop: true,
+    speed: 1.25,
+    stripHorizontalRootMotion: true,
+    syncGroup: 'slide_hold'
+  },
+  slide_enter: {
+    key: 'slide_enter',
+    file: 'slide.glb',
+    url: `${MESH2MOTION_BASE_URL}/slide.glb`,
+    loop: false,
+    speed: 1.0,
+    stripHorizontalRootMotion: true,
+    composite: {
+      kind: 'fluid_slide',
+      mode: 'enter',
+      approachClipId: 'run',
+      crouchClipId: 'crouch_walk',
+      slideClipId: 'slide_hold',
+      durationSec: 0.4
+    }
+  },
+  slide_exit: {
+    key: 'slide_exit',
+    file: 'slide.glb',
+    url: `${MESH2MOTION_BASE_URL}/slide.glb`,
+    loop: false,
+    speed: 1.0,
+    stripHorizontalRootMotion: true,
+    composite: {
+      kind: 'fluid_slide',
+      mode: 'exit',
+      approachClipId: 'run',
+      crouchClipId: 'crouch_walk',
+      slideClipId: 'slide_hold',
+      durationSec: 0.42
+    }
+  },
+  slide: {
+    key: 'slide_fluid_cycle',
+    file: 'slide.glb',
+    url: `${MESH2MOTION_BASE_URL}/slide.glb`,
+    loop: true,
+    speed: 1.0,
+    stripHorizontalRootMotion: true,
+    composite: {
+      kind: 'fluid_slide',
+      mode: 'run_cycle',
+      approachClipId: 'run',
+      crouchClipId: 'crouch_walk',
+      slideClipId: 'slide_hold',
+      durationSec: 2.3
+    }
+  },
+  walk_to_slide: {
+    key: 'walk_to_slide_cycle',
+    file: 'slide.glb',
+    url: `${MESH2MOTION_BASE_URL}/slide.glb`,
+    loop: true,
+    speed: 1.0,
+    stripHorizontalRootMotion: true,
+    composite: {
+      kind: 'fluid_slide',
+      mode: 'walk_cycle',
+      approachClipId: 'walk',
+      crouchClipId: 'crouch_walk',
+      slideClipId: 'slide_hold',
+      durationSec: 2.55
+    }
+  },
 
   jump_standing: { file: 'jump-start.glb', url: `${MESH2MOTION_BASE_URL}/jump-start.glb`, loop: true, speed: 1.25, stripHorizontalRootMotion: true },
-  jump_running: { file: 'jump-running.glb', url: `${MESH2MOTION_BASE_URL}/jump-running.glb`, loop: true, speed: 1.15, stripHorizontalRootMotion: true },
-  jump_air: { file: 'jump-air.glb', url: `${MESH2MOTION_BASE_URL}/jump-air.glb`, loop: true, speed: 1.1, stripHorizontalRootMotion: true },
+  jump_running: { file: 'jump-running.glb', url: `${MESH2MOTION_BASE_URL}/jump-running.glb`, loop: true, speed: 1.15, stripHorizontalRootMotion: true, syncGroup: 'jump' },
+  jump_air: { file: 'jump-air.glb', url: `${MESH2MOTION_BASE_URL}/jump-air.glb`, loop: true, speed: 1.1, stripHorizontalRootMotion: true, syncGroup: 'jump' },
   jump_land: { file: 'jump-land.glb', url: `${MESH2MOTION_BASE_URL}/jump-land.glb`, loop: true, speed: 1.25, stripHorizontalRootMotion: true },
   land_three_point: { file: 'land-three-point.glb', url: `${MESH2MOTION_BASE_URL}/land-three-point.glb`, loop: true, speed: 1.2, stripHorizontalRootMotion: true },
   long_fall: { file: 'freefall.glb', url: `${MESH2MOTION_BASE_URL}/freefall.glb`, loop: true, speed: 1.1, stripHorizontalRootMotion: true },
@@ -114,6 +221,89 @@ export const MESH2MOTION_CLIP_REGISTRY: Record<string, Mesh2MotionClipMeta> = {
   bow_draw_release: { file: 'bow-release.glb', url: `${MESH2MOTION_BASE_URL}/bow-release.glb`, loop: true, speed: 1.0, stripHorizontalRootMotion: true },
   rifle_aim_fire: { file: 'rifle-fire.glb', url: `${MESH2MOTION_BASE_URL}/rifle-fire.glb`, loop: true, speed: 1.15, stripHorizontalRootMotion: true },
   rifle_reload: { file: 'rifle-reload.glb', url: `${MESH2MOTION_BASE_URL}/rifle-reload.glb`, loop: true, speed: 1.2, stripHorizontalRootMotion: true },
+
+  // Layered Run-and-Gun / Locomotion + Stabilized Upper-Body Shooting Clips
+  walk_shoot: {
+    key: 'walk_shoot',
+    file: 'walk.glb',
+    url: `${MESH2MOTION_BASE_URL}/walk.glb`,
+    loop: true,
+    speed: 1.15,
+    stripHorizontalRootMotion: true,
+    syncGroup: 'walk',
+    composite: {
+      kind: 'layered_upper',
+      lowerClipId: 'walk',
+      upperClipId: 'rifle_aim_fire',
+      spineBlendWeight: 0.62,
+      upperPitchRad: 0.02
+    }
+  },
+  run_shoot: {
+    key: 'run_shoot',
+    file: 'run-female.glb',
+    url: `${MESH2MOTION_BASE_URL}/run-female.glb`,
+    loop: true,
+    speed: 1.05,
+    stripHorizontalRootMotion: true,
+    syncGroup: 'run',
+    composite: {
+      kind: 'layered_upper',
+      lowerClipId: 'run',
+      upperClipId: 'rifle_aim_fire',
+      spineBlendWeight: 0.62,
+      upperPitchRad: 0.05
+    }
+  },
+  sprint_shoot: {
+    key: 'sprint_shoot',
+    file: 'sprint.glb',
+    url: `${MESH2MOTION_BASE_URL}/sprint.glb`,
+    loop: true,
+    speed: 1.12,
+    stripHorizontalRootMotion: true,
+    syncGroup: 'sprint',
+    composite: {
+      kind: 'layered_upper',
+      lowerClipId: 'sprint',
+      upperClipId: 'rifle_aim_fire',
+      spineBlendWeight: 0.64,
+      upperPitchRad: 0.09
+    }
+  },
+  jump_shoot: {
+    key: 'jump_shoot',
+    file: 'jump-running.glb',
+    url: `${MESH2MOTION_BASE_URL}/jump-running.glb`,
+    loop: true,
+    speed: 1.15,
+    stripHorizontalRootMotion: true,
+    syncGroup: 'jump',
+    composite: {
+      kind: 'layered_upper',
+      lowerClipId: 'jump_running',
+      upperClipId: 'rifle_aim_fire',
+      spineBlendWeight: 0.65,
+      upperPitchRad: 0.04
+    }
+  },
+  slide_shoot: {
+    key: 'slide_shoot',
+    file: 'slide.glb',
+    url: `${MESH2MOTION_BASE_URL}/slide.glb`,
+    loop: true,
+    speed: 1.25,
+    stripHorizontalRootMotion: true,
+    syncGroup: 'slide_hold',
+    composite: {
+      kind: 'layered_upper',
+      lowerClipId: 'slide_hold',
+      upperClipId: 'rifle_aim_fire',
+      spineBlendWeight: 0.34,
+      upperPitchRad: -0.2
+    }
+  },
+
   throw_overhand: { file: 'overhandthrow.glb', url: `${MESH2MOTION_BASE_URL}/overhandthrow.glb`, loop: true, speed: 1.15, stripHorizontalRootMotion: true },
   spell_charged_cast: { file: 'spell-simple-shoot.glb', url: `${MESH2MOTION_BASE_URL}/spell-simple-shoot.glb`, loop: true, speed: 0.95, stripHorizontalRootMotion: true },
 
@@ -728,6 +918,501 @@ export function retargetMesh2MotionClipFromSnapshot(
   );
 }
 
+interface IndexedClipTracks {
+  duration: number;
+  hipsPosTrack: THREE.VectorKeyframeTrack | null;
+  quatByBone: Map<string, THREE.QuaternionKeyframeTrack>;
+}
+
+function indexClipTracks(clip: THREE.AnimationClip, hipsBoneName?: string | null): IndexedClipTracks {
+  let hipsPosTrack: THREE.VectorKeyframeTrack | null = null;
+  const quatByBone = new Map<string, THREE.QuaternionKeyframeTrack>();
+  for (const track of clip.tracks) {
+    const dotIdx = track.name.lastIndexOf('.');
+    if (dotIdx < 0) continue;
+    const boneName = track.name.slice(0, dotIdx);
+    const prop = track.name.slice(dotIdx + 1);
+    if (prop === 'quaternion' && track instanceof THREE.QuaternionKeyframeTrack) {
+      quatByBone.set(boneName, track);
+    } else if (prop === 'position' && track instanceof THREE.VectorKeyframeTrack) {
+      if (!hipsBoneName || boneName === hipsBoneName) {
+        hipsPosTrack = track;
+      }
+    }
+  }
+  return { duration: Math.max(0.01, clip.duration), hipsPosTrack, quatByBone };
+}
+
+function findBracket(times: ArrayLike<number>, t: number): { i0: number; i1: number; alpha: number } {
+  const n = times.length;
+  if (n <= 1) return { i0: 0, i1: 0, alpha: 0 };
+  if (t <= times[0]) return { i0: 0, i1: 0, alpha: 0 };
+  if (t >= times[n - 1]) return { i0: n - 1, i1: n - 1, alpha: 0 };
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] <= t) lo = mid;
+    else hi = mid;
+  }
+  const span = times[hi] - times[lo];
+  const alpha = span > 1e-6 ? (t - times[lo]) / span : 0;
+  return { i0: lo, i1: hi, alpha };
+}
+
+const _tmpQA = new THREE.Quaternion();
+const _tmpQB = new THREE.Quaternion();
+const _tmpVA = new THREE.Vector3();
+const _tmpVB = new THREE.Vector3();
+
+function sampleQuatTrack(
+  track: THREE.QuaternionKeyframeTrack,
+  rawTime: number,
+  loop: boolean,
+  out: THREE.Quaternion
+): THREE.Quaternion {
+  const times = track.times;
+  const vals = track.values;
+  const dur = times.length > 0 ? times[times.length - 1] : 0;
+  const t = dur > 1e-6 ? (loop ? ((rawTime % dur) + dur) % dur : Math.max(0, Math.min(dur, rawTime))) : 0;
+  const { i0, i1, alpha } = findBracket(times, t);
+  const o0 = i0 * 4;
+  _tmpQA.set(vals[o0], vals[o0 + 1], vals[o0 + 2], vals[o0 + 3]);
+  if (i0 === i1 || alpha <= 1e-5) return out.copy(_tmpQA).normalize();
+  const o1 = i1 * 4;
+  _tmpQB.set(vals[o1], vals[o1 + 1], vals[o1 + 2], vals[o1 + 3]);
+  if (_tmpQA.dot(_tmpQB) < 0) _tmpQB.set(-_tmpQB.x, -_tmpQB.y, -_tmpQB.z, -_tmpQB.w);
+  return out.copy(_tmpQA).slerp(_tmpQB, alpha).normalize();
+}
+
+function sampleVec3Track(
+  track: THREE.VectorKeyframeTrack,
+  rawTime: number,
+  loop: boolean,
+  out: THREE.Vector3
+): THREE.Vector3 {
+  const times = track.times;
+  const vals = track.values;
+  const dur = times.length > 0 ? times[times.length - 1] : 0;
+  const t = dur > 1e-6 ? (loop ? ((rawTime % dur) + dur) % dur : Math.max(0, Math.min(dur, rawTime))) : 0;
+  const { i0, i1, alpha } = findBracket(times, t);
+  const o0 = i0 * 3;
+  _tmpVA.set(vals[o0], vals[o0 + 1], vals[o0 + 2]);
+  if (i0 === i1 || alpha <= 1e-5) return out.copy(_tmpVA);
+  const o1 = i1 * 3;
+  _tmpVB.set(vals[o1], vals[o1 + 1], vals[o1 + 2]);
+  return out.lerpVectors(_tmpVA, _tmpVB, alpha);
+}
+
+function evaluateClipWorldQuats(
+  indexed: IndexedClipTracks,
+  sortedBones: THREE.Object3D[],
+  snapshot: TargetRigRestSnapshot,
+  timeSec: number,
+  loop: boolean,
+  outMap: Map<THREE.Object3D, THREE.Quaternion>
+): void {
+  outMap.clear();
+  const tmpLocal = new THREE.Quaternion();
+  for (const tb of sortedBones) {
+    const parentWQ =
+      (tb.parent && outMap.get(tb.parent)) ??
+      snapshot.targetRestParentWorldQuats.get(tb);
+    const track = indexed.quatByBone.get(tb.name);
+    if (track) {
+      sampleQuatTrack(track, timeSec, loop, tmpLocal);
+    } else {
+      tmpLocal.copy(snapshot.targetRestLocalQuats.get(tb) ?? tb.quaternion);
+    }
+    const wq = parentWQ ? parentWQ.clone().multiply(tmpLocal).normalize() : tmpLocal.clone().normalize();
+    outMap.set(tb, wq);
+  }
+}
+
+function classifyUpperBodyMask(boneName: string): 'lower' | 'lower_spine' | 'upper' {
+  const k = normalizeBoneLookupKey(boneName);
+  if (k === 'spine' || k === 'spine01' || k === 'defspine' || k === 'lowerback' || k === 'torso') {
+    return 'lower_spine';
+  }
+  if (
+    k === 'spine1' ||
+    k === 'spine02' ||
+    k === 'spine2' ||
+    k === 'spine03' ||
+    k === 'chest' ||
+    k === 'upperchest' ||
+    k.startsWith('defspine00') ||
+    k.startsWith('neck') ||
+    k.startsWith('head') ||
+    k.includes('shoulder') ||
+    k.includes('clavicle') ||
+    k.includes('arm') ||
+    k.includes('hand') ||
+    k.includes('wrist') ||
+    k.includes('thumb') ||
+    k.includes('index') ||
+    k.includes('middle') ||
+    k.includes('ring') ||
+    k.includes('pinky') ||
+    k.includes('little')
+  ) {
+    return 'upper';
+  }
+  return 'lower';
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * World-space upper/lower body animation compositor.
+ * Preserves 100% lower-body locomotion (hips + legs + feet from `lowerClip`) while locking the
+ * upper torso, head, and arms in world space to `upperClip` (e.g. `rifle_aim_fire`) so characters
+ * can run, sprint, walk, jump, or slide AND shoot simultaneously without skating or torso wobble.
+ */
+export function composeLayeredMesh2MotionClip(
+  lowerClip: THREE.AnimationClip,
+  upperClip: THREE.AnimationClip,
+  snapshot: TargetRigRestSnapshot,
+  options: {
+    clipName: string;
+    spineBlendWeight?: number;
+    upperPitchRad?: number;
+    loop?: boolean;
+  }
+): THREE.AnimationClip {
+  const sortedBones = [...snapshot.targetBones].sort(
+    (a, b) => getNodeDepth(a, snapshot.targetRoot) - getNodeDepth(b, snapshot.targetRoot)
+  );
+  const hipsName = snapshot.targetHipsBone?.name ?? null;
+  const lowerIdx = indexClipTracks(lowerClip, hipsName);
+  const upperIdx = indexClipTracks(upperClip, hipsName);
+  const trackedBones = sortedBones.filter((tb) => lowerIdx.quatByBone.has(tb.name) || upperIdx.quatByBone.has(tb.name));
+
+  const duration = Math.max(0.05, lowerIdx.duration);
+  const numFrames = Math.max(20, Math.min(48, Math.round(duration * 30) + 1));
+  const times = new Float32Array(numFrames);
+  const quatBuffers = new Map<THREE.Object3D, Float32Array>();
+  const prevLocal = new Map<THREE.Object3D, THREE.Quaternion>();
+  for (const tb of trackedBones) {
+    quatBuffers.set(tb, new Float32Array(numFrames * 4));
+  }
+  const hipsPosBuf = snapshot.targetHipsBone && lowerIdx.hipsPosTrack ? new Float32Array(numFrames * 3) : null;
+
+  const spineW = options.spineBlendWeight ?? 0.62;
+  const qPitch =
+    options.upperPitchRad && Math.abs(options.upperPitchRad) > 1e-4
+      ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), options.upperPitchRad)
+      : null;
+
+  const lowerWQ = new Map<THREE.Object3D, THREE.Quaternion>();
+  const upperWQ = new Map<THREE.Object3D, THREE.Quaternion>();
+  const finalWQ = new Map<THREE.Object3D, THREE.Quaternion>();
+  const tmpDesired = new THREE.Quaternion();
+  const tmpParentInv = new THREE.Quaternion();
+  const tmpLocal = new THREE.Quaternion();
+  const tmpPos = new THREE.Vector3();
+  const isLoop = options.loop ?? true;
+
+  for (let f = 0; f < numFrames; f++) {
+    const u = f / (numFrames - 1);
+    const t = u * duration;
+    times[f] = t;
+    const sampleU = isLoop && f === numFrames - 1 ? 0 : u;
+    const tLower = sampleU * lowerIdx.duration;
+    const tUpper = sampleU * upperIdx.duration;
+
+    evaluateClipWorldQuats(lowerIdx, sortedBones, snapshot, tLower, true, lowerWQ);
+    evaluateClipWorldQuats(upperIdx, sortedBones, snapshot, tUpper, true, upperWQ);
+    finalWQ.clear();
+
+    for (const tb of sortedBones) {
+      const lq = lowerWQ.get(tb)!;
+      const uq = upperWQ.get(tb)!;
+      const role = classifyUpperBodyMask(tb.name);
+
+      if (role === 'lower') {
+        tmpDesired.copy(lq);
+      } else if (role === 'lower_spine') {
+        tmpDesired.copy(uq);
+        if (qPitch) tmpDesired.premultiply(qPitch).normalize();
+        if (lq.dot(tmpDesired) < 0) tmpDesired.set(-tmpDesired.x, -tmpDesired.y, -tmpDesired.z, -tmpDesired.w);
+        tmpDesired.copy(lq).slerp(tmpDesired, spineW).normalize();
+      } else {
+        tmpDesired.copy(uq);
+        if (qPitch) tmpDesired.premultiply(qPitch).normalize();
+      }
+
+      const parentWQ =
+        (tb.parent && finalWQ.get(tb.parent)) ??
+        snapshot.targetRestParentWorldQuats.get(tb);
+      if (parentWQ) {
+        tmpParentInv.copy(parentWQ).invert();
+        tmpLocal.copy(tmpParentInv).multiply(tmpDesired).normalize();
+      } else {
+        tmpLocal.copy(tmpDesired).normalize();
+      }
+
+      const buf = quatBuffers.get(tb);
+      if (buf) {
+        const prev = prevLocal.get(tb);
+        if (prev && prev.dot(tmpLocal) < 0) {
+          tmpLocal.set(-tmpLocal.x, -tmpLocal.y, -tmpLocal.z, -tmpLocal.w);
+        }
+        if (!prev) prevLocal.set(tb, tmpLocal.clone());
+        else prev.copy(tmpLocal);
+
+        const o = f * 4;
+        buf[o] = tmpLocal.x;
+        buf[o + 1] = tmpLocal.y;
+        buf[o + 2] = tmpLocal.z;
+        buf[o + 3] = tmpLocal.w;
+      }
+
+      finalWQ.set(tb, tmpDesired.clone());
+    }
+
+    if (hipsPosBuf && lowerIdx.hipsPosTrack) {
+      sampleVec3Track(lowerIdx.hipsPosTrack, tLower, true, tmpPos);
+      const o = f * 3;
+      hipsPosBuf[o] = tmpPos.x;
+      hipsPosBuf[o + 1] = tmpPos.y;
+      hipsPosBuf[o + 2] = tmpPos.z;
+    }
+  }
+
+  const tracks: THREE.KeyframeTrack[] = [];
+  if (snapshot.targetHipsBone && hipsPosBuf) {
+    tracks.push(new THREE.VectorKeyframeTrack(`${snapshot.targetHipsBone.name}.position`, times, hipsPosBuf));
+  }
+  for (const tb of trackedBones) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${tb.name}.quaternion`, times, quatBuffers.get(tb)!));
+  }
+  return new THREE.AnimationClip(options.clipName, duration, tracks);
+}
+
+/**
+ * Biomechanical fluid slide synthesizer bridging Walk/Run -> Crouch Dip -> Low Tactical Slide -> Push-Up Recovery.
+ * Prevents the jarring upright-to-flat snap by routing center-of-gravity and knee flexion cleanly through
+ * an athletic crouch-walk waypoint before settling into `slide_hold` and rising smoothly back into stride.
+ */
+export function composeFluidSlideClip(
+  approachClip: THREE.AnimationClip,
+  crouchClip: THREE.AnimationClip,
+  slideClip: THREE.AnimationClip,
+  snapshot: TargetRigRestSnapshot,
+  options: {
+    clipName: string;
+    mode: 'enter' | 'exit' | 'run_cycle' | 'walk_cycle';
+    durationSec: number;
+  }
+): THREE.AnimationClip {
+  const sortedBones = [...snapshot.targetBones].sort(
+    (a, b) => getNodeDepth(a, snapshot.targetRoot) - getNodeDepth(b, snapshot.targetRoot)
+  );
+  const hipsName = snapshot.targetHipsBone?.name ?? null;
+  const approachIdx = indexClipTracks(approachClip, hipsName);
+  const crouchIdx = indexClipTracks(crouchClip, hipsName);
+  const slideIdx = indexClipTracks(slideClip, hipsName);
+  const trackedBones = sortedBones.filter(
+    (tb) =>
+      approachIdx.quatByBone.has(tb.name) ||
+      crouchIdx.quatByBone.has(tb.name) ||
+      slideIdx.quatByBone.has(tb.name)
+  );
+
+  const duration = Math.max(0.15, options.durationSec);
+  const isCycle = options.mode === 'run_cycle' || options.mode === 'walk_cycle';
+  const numFrames = isCycle ? 69 : 18;
+  const times = new Float32Array(numFrames);
+  const quatBuffers = new Map<THREE.Object3D, Float32Array>();
+  const prevLocal = new Map<THREE.Object3D, THREE.Quaternion>();
+  for (const tb of trackedBones) {
+    quatBuffers.set(tb, new Float32Array(numFrames * 4));
+  }
+  const hasHipsPos = Boolean(
+    snapshot.targetHipsBone && (approachIdx.hipsPosTrack || crouchIdx.hipsPosTrack || slideIdx.hipsPosTrack)
+  );
+  const hipsPosBuf = hasHipsPos ? new Float32Array(numFrames * 3) : null;
+
+  const wqApproach = new Map<THREE.Object3D, THREE.Quaternion>();
+  const wqCrouch = new Map<THREE.Object3D, THREE.Quaternion>();
+  const wqSlide = new Map<THREE.Object3D, THREE.Quaternion>();
+  const finalWQ = new Map<THREE.Object3D, THREE.Quaternion>();
+
+  const tmpDesired = new THREE.Quaternion();
+  const tmpParentInv = new THREE.Quaternion();
+  const tmpLocal = new THREE.Quaternion();
+  const tmpPosA = new THREE.Vector3();
+  const tmpPosC = new THREE.Vector3();
+  const tmpPosS = new THREE.Vector3();
+  const restHipsLocal =
+    (snapshot.targetHipsBone && snapshot.targetRestLocalPositions.get(snapshot.targetHipsBone)) ??
+    new THREE.Vector3();
+
+  const blendThreeQuats = (
+    qA: THREE.Quaternion,
+    wA: number,
+    qC: THREE.Quaternion,
+    wC: number,
+    qS: THREE.Quaternion,
+    wS: number,
+    out: THREE.Quaternion
+  ): THREE.Quaternion => {
+    // Align all 3 quaternions into the hemisphere of the dominant contributor
+    const ref = wS >= wA && wS >= wC ? qS : wA >= wC ? qA : qC;
+    const sA = ref.dot(qA) < 0 ? -wA : wA;
+    const sC = ref.dot(qC) < 0 ? -wC : wC;
+    const sS = ref.dot(qS) < 0 ? -wS : wS;
+    const x = qA.x * sA + qC.x * sC + qS.x * sS;
+    const y = qA.y * sA + qC.y * sC + qS.y * sS;
+    const z = qA.z * sA + qC.z * sC + qS.z * sS;
+    const w = qA.w * sA + qC.w * sC + qS.w * sS;
+    const len = Math.hypot(x, y, z, w);
+    if (len < 1e-6) return out.copy(ref);
+    return out.set(x / len, y / len, z / len, w / len);
+  };
+
+  for (let f = 0; f < numFrames; f++) {
+    const u = f / (numFrames - 1);
+    const t = u * duration;
+    times[f] = t;
+
+    let wA = 0;
+    let wC = 0;
+    let wS = 0;
+    let tA = 0;
+    let tC = 0;
+    let tS = 0;
+
+    if (options.mode === 'enter') {
+      // Staggered athletic stride-to-slide drop-in: lead foot shoots forward while trail knee tucks smoothly
+      const sSlide = smoothstep01(0.12, 0.94, u);
+      const sCrouch = Math.sin(u * Math.PI) * 0.38 * (1 - smoothstep01(0.56, 0.94, u));
+      const sApp = Math.max(0, 1 - sSlide - sCrouch);
+      const sum = Math.max(1e-6, sApp + sCrouch + sSlide);
+      wA = sApp / sum;
+      wC = sCrouch / sum;
+      wS = sSlide / sum;
+      tA = (0.12 + u * 0.48) * approachIdx.duration;
+      tC = (0.04 + u * 0.3) * crouchIdx.duration;
+      tS = 0;
+    } else if (options.mode === 'exit') {
+      // Smooth push-up recovery driving through crouch power-stance cleanly back into running stride
+      const sApp = smoothstep01(0.18, 0.96, u);
+      const sCrouch = Math.sin(u * Math.PI) * 0.54 * (1 - smoothstep01(0.66, 0.96, u));
+      const sSlide = Math.max(0, 1 - sApp - sCrouch);
+      const sum = Math.max(1e-6, sApp + sCrouch + sSlide);
+      wA = sApp / sum;
+      wC = sCrouch / sum;
+      wS = sSlide / sum;
+      tS = 0;
+      tC = (0.42 + u * 0.38) * crouchIdx.duration;
+      tA = (0.35 + u * 0.55) * approachIdx.duration;
+    } else {
+      // Complete seamless Studio cycle: Walk/Run -> Staggered Stride Drop-In -> Low Slide -> Push-Up Recovery -> Walk/Run
+      const uWrap = f === numFrames - 1 ? 0 : u;
+      if (uWrap < 0.28) {
+        wA = 1;
+        tA = (uWrap / 0.28) * approachIdx.duration;
+      } else if (uWrap < 0.46) {
+        const e = (uWrap - 0.28) / 0.18;
+        const sSlide = smoothstep01(0.12, 0.94, e);
+        const sCrouch = Math.sin(e * Math.PI) * 0.38 * (1 - smoothstep01(0.56, 0.94, e));
+        const sApp = Math.max(0, 1 - sSlide - sCrouch);
+        const sum = Math.max(1e-6, sApp + sCrouch + sSlide);
+        wA = sApp / sum;
+        wC = sCrouch / sum;
+        wS = sSlide / sum;
+        tA = (0.12 + e * 0.44) * approachIdx.duration;
+        tC = (0.04 + e * 0.3) * crouchIdx.duration;
+        tS = 0;
+      } else if (uWrap < 0.72) {
+        const e = (uWrap - 0.46) / 0.26;
+        wS = 1;
+        tS = e * slideIdx.duration * 0.55;
+      } else if (uWrap < 0.9) {
+        const e = (uWrap - 0.72) / 0.18;
+        const sApp = smoothstep01(0.16, 0.96, e);
+        const sCrouch = Math.sin(e * Math.PI) * 0.58 * (1 - smoothstep01(0.66, 0.96, e));
+        const sSlide = Math.max(0, 1 - sApp - sCrouch);
+        const sum = Math.max(1e-6, sApp + sCrouch + sSlide);
+        wA = sApp / sum;
+        wC = sCrouch / sum;
+        wS = sSlide / sum;
+        tS = 0.55 * slideIdx.duration;
+        tC = (0.42 + e * 0.38) * crouchIdx.duration;
+        tA = (0.55 + e * 0.22) * approachIdx.duration;
+      } else {
+        const e = (uWrap - 0.9) / 0.1;
+        wA = 1;
+        tA = (0.77 + e * 0.23) * approachIdx.duration;
+      }
+    }
+
+    evaluateClipWorldQuats(approachIdx, sortedBones, snapshot, tA, true, wqApproach);
+    evaluateClipWorldQuats(crouchIdx, sortedBones, snapshot, tC, true, wqCrouch);
+    evaluateClipWorldQuats(slideIdx, sortedBones, snapshot, tS, true, wqSlide);
+    finalWQ.clear();
+
+    for (const tb of sortedBones) {
+      blendThreeQuats(wqApproach.get(tb)!, wA, wqCrouch.get(tb)!, wC, wqSlide.get(tb)!, wS, tmpDesired);
+
+      const parentWQ =
+        (tb.parent && finalWQ.get(tb.parent)) ??
+        snapshot.targetRestParentWorldQuats.get(tb);
+      if (parentWQ) {
+        tmpParentInv.copy(parentWQ).invert();
+        tmpLocal.copy(tmpParentInv).multiply(tmpDesired).normalize();
+      } else {
+        tmpLocal.copy(tmpDesired).normalize();
+      }
+
+      const buf = quatBuffers.get(tb);
+      if (buf) {
+        const prev = prevLocal.get(tb);
+        if (prev && prev.dot(tmpLocal) < 0) {
+          tmpLocal.set(-tmpLocal.x, -tmpLocal.y, -tmpLocal.z, -tmpLocal.w);
+        }
+        if (!prev) prevLocal.set(tb, tmpLocal.clone());
+        else prev.copy(tmpLocal);
+
+        const o = f * 4;
+        buf[o] = tmpLocal.x;
+        buf[o + 1] = tmpLocal.y;
+        buf[o + 2] = tmpLocal.z;
+        buf[o + 3] = tmpLocal.w;
+      }
+      finalWQ.set(tb, tmpDesired.clone());
+    }
+
+    if (hipsPosBuf) {
+      if (approachIdx.hipsPosTrack) sampleVec3Track(approachIdx.hipsPosTrack, tA, true, tmpPosA);
+      else tmpPosA.copy(restHipsLocal);
+      if (crouchIdx.hipsPosTrack) sampleVec3Track(crouchIdx.hipsPosTrack, tC, true, tmpPosC);
+      else tmpPosC.copy(restHipsLocal);
+      if (slideIdx.hipsPosTrack) sampleVec3Track(slideIdx.hipsPosTrack, tS, true, tmpPosS);
+      else tmpPosS.copy(restHipsLocal);
+
+      const o = f * 3;
+      hipsPosBuf[o] = tmpPosA.x * wA + tmpPosC.x * wC + tmpPosS.x * wS;
+      hipsPosBuf[o + 1] = tmpPosA.y * wA + tmpPosC.y * wC + tmpPosS.y * wS;
+      hipsPosBuf[o + 2] = tmpPosA.z * wA + tmpPosC.z * wC + tmpPosS.z * wS;
+    }
+  }
+
+  const tracks: THREE.KeyframeTrack[] = [];
+  if (snapshot.targetHipsBone && hipsPosBuf) {
+    tracks.push(new THREE.VectorKeyframeTrack(`${snapshot.targetHipsBone.name}.position`, times, hipsPosBuf));
+  }
+  for (const tb of trackedBones) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${tb.name}.quaternion`, times, quatBuffers.get(tb)!));
+  }
+  return new THREE.AnimationClip(options.clipName, duration, tracks);
+}
+
 // ---------------------------------------------------------------------------
 // Global in-memory caches for parsed Mesh2Motion GLBs & retargeted clips
 // ---------------------------------------------------------------------------
@@ -748,16 +1433,33 @@ function ensureMeshoptReady(): Promise<void> {
   return meshoptReadyPromise;
 }
 
+export function getMesh2MotionClipKey(meta: Mesh2MotionClipMeta): string {
+  return meta.key ?? meta.file;
+}
+
 export function resolveMesh2MotionClipMeta(clipId: string): Mesh2MotionClipMeta {
   const exact = MESH2MOTION_CLIP_REGISTRY[clipId];
   if (exact) return exact;
 
   const lower = clipId.toLowerCase();
+  const wantsShoot = lower.includes('shoot') || lower.includes('fire') || lower.includes('rifle');
+  if (wantsShoot) {
+    if (lower.includes('sprint')) return MESH2MOTION_CLIP_REGISTRY.sprint_shoot;
+    if (lower.includes('run') || lower.includes('jog')) return MESH2MOTION_CLIP_REGISTRY.run_shoot;
+    if (lower.includes('walk')) return MESH2MOTION_CLIP_REGISTRY.walk_shoot;
+    if (lower.includes('jump')) return MESH2MOTION_CLIP_REGISTRY.jump_shoot;
+    if (lower.includes('slide')) return MESH2MOTION_CLIP_REGISTRY.slide_shoot;
+    return MESH2MOTION_CLIP_REGISTRY.rifle_aim_fire;
+  }
+  if (lower.includes('slide_enter')) return MESH2MOTION_CLIP_REGISTRY.slide_enter;
+  if (lower.includes('slide_exit')) return MESH2MOTION_CLIP_REGISTRY.slide_exit;
+  if (lower.includes('slide_hold')) return MESH2MOTION_CLIP_REGISTRY.slide_hold;
+  if (lower.includes('walk') && lower.includes('slide')) return MESH2MOTION_CLIP_REGISTRY.walk_to_slide;
+  if (lower.includes('slide')) return MESH2MOTION_CLIP_REGISTRY.slide;
   if (lower.includes('sprint')) return MESH2MOTION_CLIP_REGISTRY.sprint;
   if (lower.includes('run')) return MESH2MOTION_CLIP_REGISTRY.run;
   if (lower.includes('jog')) return MESH2MOTION_CLIP_REGISTRY.jog;
   if (lower.includes('walk')) return MESH2MOTION_CLIP_REGISTRY.walk;
-  if (lower.includes('slide')) return MESH2MOTION_CLIP_REGISTRY.slide;
   if (lower.includes('roll')) return MESH2MOTION_CLIP_REGISTRY.roll;
   if (lower.includes('jump')) return MESH2MOTION_CLIP_REGISTRY.jump_running;
   if (lower.includes('fall')) return MESH2MOTION_CLIP_REGISTRY.long_fall;
@@ -765,7 +1467,6 @@ export function resolveMesh2MotionClipMeta(clipId: string): Mesh2MotionClipMeta 
   if (lower.includes('crouch')) return MESH2MOTION_CLIP_REGISTRY.crouch_idle;
   if (lower.includes('crawl') || lower.includes('prone')) return MESH2MOTION_CLIP_REGISTRY.crawl_fwd;
   if (lower.includes('sword') || lower.includes('slash') || lower.includes('attack')) return MESH2MOTION_CLIP_REGISTRY.sword_slash_r;
-  if (lower.includes('rifle') || lower.includes('shoot') || lower.includes('fire')) return MESH2MOTION_CLIP_REGISTRY.rifle_aim_fire;
   if (lower.includes('bow')) return MESH2MOTION_CLIP_REGISTRY.bow_draw_release;
   if (lower.includes('spell') || lower.includes('cast')) return MESH2MOTION_CLIP_REGISTRY.spell_charged_cast;
   if (lower.includes('death') || lower.includes('die')) return MESH2MOTION_CLIP_REGISTRY.death;
@@ -807,25 +1508,61 @@ export async function fetchMesh2MotionSource(url: string): Promise<ParsedMesh2Mo
 }
 
 /**
- * Fetches (cached) and retargets a Mesh2Motion CC0 animation clip for a target rig snapshot.
- * Retargeted clips are cached per `(snapshot.signature, resolvedFile)` so switching clips is < 1ms!
+ * Fetches (cached) and retargets a Mesh2Motion CC0 animation clip (including synthesized layered
+ * run-and-shoot and biomechanical fluid slide transitions) for a target rig snapshot.
+ * Retargeted clips are cached per `(snapshot.signature, clipKey)` so switching clips is < 1ms!
  */
 export async function loadAndRetargetMesh2MotionClip(
   clipId: string,
   snapshot: TargetRigRestSnapshot
 ): Promise<{ clip: THREE.AnimationClip; meta: Mesh2MotionClipMeta } | null> {
   const meta = resolveMesh2MotionClipMeta(clipId);
-  const cacheKey = `${snapshot.signature}::${meta.file}`;
+  const clipKey = getMesh2MotionClipKey(meta);
+  const cacheKey = `${snapshot.signature}::${clipKey}`;
   const cached = retargetedClipCache.get(cacheKey);
   if (cached) {
     return { clip: cached, meta };
+  }
+
+  if (meta.composite?.kind === 'layered_upper') {
+    const spec = meta.composite;
+    const [lower, upper] = await Promise.all([
+      loadAndRetargetMesh2MotionClip(spec.lowerClipId, snapshot),
+      loadAndRetargetMesh2MotionClip(spec.upperClipId, snapshot)
+    ]);
+    if (!lower || !upper) return lower ?? upper ?? null;
+    const composed = composeLayeredMesh2MotionClip(lower.clip, upper.clip, snapshot, {
+      clipName: `m2m_${clipKey}`,
+      spineBlendWeight: spec.spineBlendWeight,
+      upperPitchRad: spec.upperPitchRad,
+      loop: meta.loop
+    });
+    retargetedClipCache.set(cacheKey, composed);
+    return { clip: composed, meta };
+  }
+
+  if (meta.composite?.kind === 'fluid_slide') {
+    const spec = meta.composite;
+    const [approach, crouch, slide] = await Promise.all([
+      loadAndRetargetMesh2MotionClip(spec.approachClipId, snapshot),
+      loadAndRetargetMesh2MotionClip(spec.crouchClipId, snapshot),
+      loadAndRetargetMesh2MotionClip(spec.slideClipId, snapshot)
+    ]);
+    if (!approach || !crouch || !slide) return slide ?? null;
+    const composed = composeFluidSlideClip(approach.clip, crouch.clip, slide.clip, snapshot, {
+      clipName: `m2m_${clipKey}`,
+      mode: spec.mode,
+      durationSec: spec.durationSec
+    });
+    retargetedClipCache.set(cacheKey, composed);
+    return { clip: composed, meta };
   }
 
   const src = await fetchMesh2MotionSource(meta.url);
   if (!src) return null;
 
   const result = retargetMesh2MotionClipFromSnapshot(src.scene, src.clip, snapshot, {
-    clipName: `m2m_${clipId}`,
+    clipName: `m2m_${clipKey}`,
     stripHorizontalRootMotion: meta.stripHorizontalRootMotion ?? true
   });
   if (result.mappedBoneCount < 8) {

@@ -789,7 +789,7 @@ export const App: React.FC = () => {
       setStatusBanner(
         mode === 'auto_run'
           ? 'Stride 36m Course: Auto-Running Sprint → Hurdle → Slide → Jump → Vault → Roll → Strike.'
-          : 'Stride Manual: WASD/D-Pad to run, Shift sprint, Space jump, C slide, F slash.'
+          : 'Stride Manual: WASD/D-Pad run, Shift sprint, Space jump, C fluid slide, J run & shoot, F slash.'
       );
     } else {
       setCourseZone('');
@@ -2215,16 +2215,35 @@ export const App: React.FC = () => {
                 >
                   Slide / Crouch
                 </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
-                  onClick={() =>
-                    viewportRef.current?.sendPlayInput(overlays.platformerMode === 'manual' ? 'shoot' : 'slash')
-                  }
-                >
-                  {overlays.platformerMode === 'manual' ? 'Shoot Bolt (F)' : 'Slash'}
-                </Button>
+                {overlays.platformerMode === 'manual' ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
+                    onClick={() => viewportRef.current?.sendPlayInput('shoot')}
+                  >
+                    Shoot Bolt (F)
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
+                      onClick={() => viewportRef.current?.sendPlayInput('shoot')}
+                    >
+                      Run &amp; Shoot (J)
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
+                      onClick={() => viewportRef.current?.sendPlayInput('slash')}
+                    >
+                      Slash (F)
+                    </Button>
+                  </>
+                )}
                 <Button
                   size="xs"
                   variant="outline"

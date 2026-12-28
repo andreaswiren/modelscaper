@@ -2943,8 +2943,8 @@ export function attachFullGearLoadout(
       mainAlignZ = 'origin';
       if (gear.mainHand === 'rifle') {
         mainAlignY = 'origin';
-        scultaOffset = [0, 0.02 * scale, 0];
-        g.rotation.set(0.18, 0, 0);
+        scultaOffset = [0, 0.01 * scale, 0];
+        g.rotation.set(0, 0, 0);
       } else {
         scultaOffset = [0, 0, 0];
         g.rotation.set(-0.55, 0.32, -0.22);

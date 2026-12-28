@@ -5,6 +5,7 @@ import type { AssetSpec } from '@modelscaper/schema';
 import { attachFullGearLoadout, type GearAnchorSet, type MeasuredBodyProfile } from './gear';
 import {
   captureTargetRigRestSnapshot,
+  getMesh2MotionClipKey,
   loadAndRetargetMesh2MotionClip,
   MESH2MOTION_CORE_PRELOAD_CLIPS,
   resolveMesh2MotionClipMeta,
@@ -388,33 +389,89 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     if (mBones.foreArmR) rotateBoneCharAxis(mBones.foreArmR, root, _axisX, -0.16);
     if (mBones.head) rotateBoneCharAxis(mBones.head, root, _axisY, Math.sin(timeSec * 0.9) * 0.09);
 
-    if (clipId === 'walk' || clipId === 'jog' || clipId === 'run' || clipId === 'sprint') {
-      const freq = clipId === 'sprint' ? 10.5 : clipId === 'run' ? 8.2 : 5.4;
-      const amp = clipId === 'sprint' ? 0.68 : clipId === 'run' ? 0.52 : 0.34;
+    const isLocomotion =
+      clipId === 'walk' ||
+      clipId === 'jog' ||
+      clipId === 'run' ||
+      clipId === 'sprint' ||
+      clipId === 'walk_shoot' ||
+      clipId === 'run_shoot' ||
+      clipId === 'sprint_shoot';
+    const isShooting =
+      clipId === 'rifle_aim_fire' ||
+      clipId === 'walk_shoot' ||
+      clipId === 'run_shoot' ||
+      clipId === 'sprint_shoot' ||
+      clipId === 'jump_shoot' ||
+      clipId === 'slide_shoot';
+
+    if (isLocomotion) {
+      const isSprint = clipId.startsWith('sprint');
+      const isRun = clipId.startsWith('run') || clipId === 'jog';
+      const freq = isSprint ? 10.5 : isRun ? 8.2 : 5.4;
+      const amp = isSprint ? 0.68 : isRun ? 0.52 : 0.34;
       const s = Math.sin(timeSec * freq);
       const c = Math.cos(timeSec * freq);
-      if (mBones.spine) rotateBoneCharAxis(mBones.spine, root, _axisX, clipId === 'sprint' ? 0.25 : 0.12);
+      if (mBones.spine) rotateBoneCharAxis(mBones.spine, root, _axisX, isSprint ? 0.22 : 0.1);
       if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -s * amp);
       if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, s * amp);
       root.updateMatrixWorld(true);
       if (mBones.legL) rotateBoneCharAxis(mBones.legL, root, _axisX, Math.max(0.05, c) * amp * 1.15);
       if (mBones.legR) rotateBoneCharAxis(mBones.legR, root, _axisX, Math.max(0.05, -c) * amp * 1.15);
-      if (mBones.armL) rotateBoneCharAxis(mBones.armL, root, _axisX, s * amp * 0.9);
-      if (mBones.armR) rotateBoneCharAxis(mBones.armR, root, _axisX, -s * amp * 0.9);
-    } else if (clipId === 'slide') {
-      if (mBones.hips) rotateBoneCharAxis(mBones.hips, root, _axisX, -0.62);
-      if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -0.5);
-      if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, -0.95);
+      if (!isShooting) {
+        if (mBones.armL) rotateBoneCharAxis(mBones.armL, root, _axisX, s * amp * 0.9);
+        if (mBones.armR) rotateBoneCharAxis(mBones.armR, root, _axisX, -s * amp * 0.9);
+      }
+    } else if (
+      clipId === 'slide' ||
+      clipId === 'slide_hold' ||
+      clipId === 'slide_enter' ||
+      clipId === 'slide_exit' ||
+      clipId === 'slide_shoot' ||
+      clipId === 'walk_to_slide'
+    ) {
+      let slideWeight = 1;
+      if (clipId === 'slide_enter') {
+        const u = Math.min(1, Math.max(0, timeSec / 0.4));
+        slideWeight = u * u * (3 - 2 * u);
+      } else if (clipId === 'slide_exit') {
+        const u = Math.min(1, Math.max(0, timeSec / 0.42));
+        slideWeight = 1 - u * u * (3 - 2 * u);
+      } else if (clipId === 'slide' || clipId === 'walk_to_slide') {
+        const dur = clipId === 'walk_to_slide' ? 2.55 : 2.3;
+        const u = ((timeSec % dur) + dur) % dur / dur;
+        if (u < 0.28 || u >= 0.9) slideWeight = 0;
+        else if (u < 0.46) {
+          const e = (u - 0.28) / 0.18;
+          slideWeight = e * e * (3 - 2 * e);
+        } else if (u < 0.72) slideWeight = 1;
+        else {
+          const e = (u - 0.72) / 0.18;
+          slideWeight = 1 - e * e * (3 - 2 * e);
+        }
+      }
+      if (slideWeight < 0.99) {
+        const freq = clipId === 'walk_to_slide' ? 5.4 : 8.2;
+        const amp = (clipId === 'walk_to_slide' ? 0.34 : 0.52) * (1 - slideWeight);
+        const s = Math.sin(timeSec * freq);
+        if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -s * amp);
+        if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, s * amp);
+      }
+      if (mBones.hips) rotateBoneCharAxis(mBones.hips, root, _axisX, -0.62 * slideWeight);
+      if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -0.5 * slideWeight);
+      if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, -0.95 * slideWeight);
       root.updateMatrixWorld(true);
-      if (mBones.legR) rotateBoneCharAxis(mBones.legR, root, _axisX, 1.4);
-    } else if (clipId === 'jump_running' || clipId === 'jump_standing' || clipId === 'long_fall') {
+      if (mBones.legR) rotateBoneCharAxis(mBones.legR, root, _axisX, 1.4 * slideWeight);
+    } else if (clipId === 'jump_running' || clipId === 'jump_standing' || clipId === 'long_fall' || clipId === 'jump_shoot') {
       if (mBones.upLegL) rotateBoneCharAxis(mBones.upLegL, root, _axisX, -0.65);
       if (mBones.upLegR) rotateBoneCharAxis(mBones.upLegR, root, _axisX, -0.3);
       root.updateMatrixWorld(true);
       if (mBones.legL) rotateBoneCharAxis(mBones.legL, root, _axisX, 1.15);
       if (mBones.legR) rotateBoneCharAxis(mBones.legR, root, _axisX, 0.85);
-      if (mBones.armL) rotateBoneCharAxis(mBones.armL, root, _axisZ, 0.65);
-      if (mBones.armR) rotateBoneCharAxis(mBones.armR, root, _axisZ, -0.65);
+      if (!isShooting) {
+        if (mBones.armL) rotateBoneCharAxis(mBones.armL, root, _axisZ, 0.65);
+        if (mBones.armR) rotateBoneCharAxis(mBones.armR, root, _axisZ, -0.65);
+      }
     } else if (clipId.includes('sword') || clipId.includes('two_hand')) {
       const sw = Math.sin(timeSec * 5.2);
       if (mBones.armR) {
@@ -425,6 +482,22 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     } else if (clipId === 'roll' || clipId === 'land_roll') {
       if (mBones.hips) rotateBoneCharAxis(mBones.hips, root, _axisX, (timeSec * 5) % (Math.PI * 2));
     }
+
+    if (isShooting) {
+      const recoil = Math.max(0, Math.sin(timeSec * 14.0)) * 0.14;
+      if (mBones.spine2) rotateBoneCharAxis(mBones.spine2, root, _axisY, 0.22);
+      if (mBones.armR) {
+        rotateBoneCharAxis(mBones.armR, root, _axisX, -1.25 - recoil);
+        rotateBoneCharAxis(mBones.armR, root, _axisY, 0.2);
+      }
+      if (mBones.armL) {
+        rotateBoneCharAxis(mBones.armL, root, _axisX, -1.32 - recoil * 0.6);
+        rotateBoneCharAxis(mBones.armL, root, _axisY, -0.4);
+      }
+      root.updateMatrixWorld(true);
+      if (mBones.foreArmR) rotateBoneCharAxis(mBones.foreArmR, root, _axisX, -0.65);
+      if (mBones.foreArmL) rotateBoneCharAxis(mBones.foreArmL, root, _axisX, -0.85);
+    }
     root.updateMatrixWorld(true);
   };
 
@@ -432,26 +505,49 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   applyProceduralMixamoPose(spec.activeClipId || 'idle', 0);
 
   // ---------------------------------------------------------------------------
-  // Retargeted CC0 Mesh2Motion AnimationMixer & smooth crossfading controller
+  // Retargeted CC0 Mesh2Motion AnimationMixer & phase-locked crossfade controller
   // (NEVER plays Tripo3D's useless embedded dummy T-pose clip!)
   // ---------------------------------------------------------------------------
   const mixer: THREE.AnimationMixer | null = isHumanoidRig ? new THREE.AnimationMixer(modelRoot) : null;
   const retargetedClips: THREE.AnimationClip[] = [];
-  const loadedActionsByFile = new Map<string, { action: THREE.AnimationAction; clip: THREE.AnimationClip; meta: Mesh2MotionClipMeta }>();
-  const pendingByFile = new Map<string, Promise<void>>();
+  const loadedActionsByKey = new Map<string, { action: THREE.AnimationAction; clip: THREE.AnimationClip; meta: Mesh2MotionClipMeta }>();
+  const pendingByKey = new Map<string, Promise<void>>();
 
   let requestedClipId = spec.activeClipId || 'idle';
-  let requestedFile = resolveMesh2MotionClipMeta(requestedClipId).file;
-  let activeFile: string | null = null;
+  let requestedKey = getMesh2MotionClipKey(resolveMesh2MotionClipMeta(requestedClipId));
+  let activeKey: string | null = null;
   let activeAction: THREE.AnimationAction | null = null;
   let activeMeta: Mesh2MotionClipMeta | null = null;
   let activeClip: THREE.AnimationClip | null = null;
   let pendingFadeDuration = 0.16;
 
-  const activateLoadedFile = (file: string, fadeDuration: number) => {
-    const entry = loadedActionsByFile.get(file);
+  const computeSmartFadeDuration = (
+    fromKey: string | null,
+    fromMeta: Mesh2MotionClipMeta | null,
+    toKey: string,
+    toMeta: Mesh2MotionClipMeta,
+    fallbackFade: number
+  ): number => {
+    if (fromMeta?.syncGroup && toMeta.syncGroup && fromMeta.syncGroup === toMeta.syncGroup) {
+      // Phase-locked locomotion <-> shoot blend: crisp 0.10s arm raise/lower with zero leg hitch
+      return 0.1;
+    }
+    if (toKey === 'slide_enter' || fromKey === 'slide_enter') return 0.11;
+    if (toKey === 'slide_exit' || fromKey === 'slide_exit') return 0.12;
+    if (toKey === 'slide_hold' && fromKey !== 'slide_enter' && fromKey !== 'slide_shoot') {
+      // Smooth cushion if anything enters slide_hold directly without slide_enter
+      return 0.26;
+    }
+    if (fromKey === 'slide_hold' && toKey !== 'slide_exit' && toKey !== 'slide_shoot') {
+      return 0.26;
+    }
+    return fallbackFade;
+  };
+
+  const activateLoadedKey = (key: string, fadeDuration: number) => {
+    const entry = loadedActionsByKey.get(key);
     if (!entry || !mixer) return;
-    if (activeFile === file && activeAction === entry.action) return;
+    if (activeKey === key && activeAction === entry.action) return;
 
     const next = entry.action;
     next.enabled = true;
@@ -461,15 +557,30 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     next.setEffectiveTimeScale(entry.meta.speed);
 
     if (activeAction && activeAction !== next) {
-      next.reset().play();
-      activeAction.crossFadeTo(next, Math.max(0.04, fadeDuration), false);
+      const smartFade = computeSmartFadeDuration(activeKey, activeMeta, key, entry.meta, fadeDuration);
+      next.reset();
+      // Preserve exact leg stride phase when toggling shooting overlays on the same locomotion cycle
+      if (
+        activeMeta?.syncGroup &&
+        entry.meta.syncGroup &&
+        activeMeta.syncGroup === entry.meta.syncGroup &&
+        activeClip &&
+        activeClip.duration > 0.01 &&
+        entry.clip.duration > 0.01
+      ) {
+        const durA = activeClip.duration;
+        const prevNorm = (((activeAction.time % durA) + durA) % durA) / durA;
+        next.time = prevNorm * entry.clip.duration;
+      }
+      next.play();
+      activeAction.crossFadeTo(next, Math.max(0.04, smartFade), false);
     } else {
       // Transitioning from procedural fallback into first retargeted clip: reset bones cleanly first!
       restoreRestPose();
       next.reset().play();
     }
 
-    activeFile = file;
+    activeKey = key;
     activeAction = next;
     activeMeta = entry.meta;
     activeClip = entry.clip;
@@ -478,28 +589,29 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const ensureClipLoaded = (clipId: string): Promise<void> => {
     if (!rigSnapshot || !mixer) return Promise.resolve();
     const meta = resolveMesh2MotionClipMeta(clipId);
-    if (loadedActionsByFile.has(meta.file)) return Promise.resolve();
+    const clipKey = getMesh2MotionClipKey(meta);
+    if (loadedActionsByKey.has(clipKey)) return Promise.resolve();
 
-    let inflight = pendingByFile.get(meta.file);
+    let inflight = pendingByKey.get(clipKey);
     if (!inflight) {
       inflight = loadAndRetargetMesh2MotionClip(clipId, rigSnapshot)
         .then((loaded) => {
           if (!loaded || !mixer) return;
           const action = mixer.clipAction(loaded.clip);
-          loadedActionsByFile.set(meta.file, { action, clip: loaded.clip, meta: loaded.meta });
+          loadedActionsByKey.set(clipKey, { action, clip: loaded.clip, meta: loaded.meta });
           retargetedClips.push(loaded.clip);
           // If this is the currently requested clip, immediately crossfade into it!
-          if (requestedFile === meta.file) {
-            activateLoadedFile(meta.file, pendingFadeDuration);
+          if (requestedKey === clipKey) {
+            activateLoadedKey(clipKey, pendingFadeDuration);
           }
         })
         .catch(() => {
           // Offline / SSR fallback handled gracefully via procedural pose
         })
         .finally(() => {
-          pendingByFile.delete(meta.file);
+          pendingByKey.delete(clipKey);
         });
-      pendingByFile.set(meta.file, inflight);
+      pendingByKey.set(clipKey, inflight);
     }
     return inflight;
   };
@@ -507,12 +619,13 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const setActiveClip = (clipId: string, fadeDuration = 0.16) => {
     const nextId = clipId || 'idle';
     const meta = resolveMesh2MotionClipMeta(nextId);
+    const clipKey = getMesh2MotionClipKey(meta);
     requestedClipId = nextId;
-    requestedFile = meta.file;
+    requestedKey = clipKey;
     pendingFadeDuration = fadeDuration;
 
-    if (loadedActionsByFile.has(meta.file)) {
-      activateLoadedFile(meta.file, fadeDuration);
+    if (loadedActionsByKey.has(clipKey)) {
+      activateLoadedKey(clipKey, fadeDuration);
     } else {
       void ensureClipLoaded(nextId);
     }
@@ -522,8 +635,9 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
     const targetId = clipId || 'idle';
     const targetMeta = resolveMesh2MotionClipMeta(targetId);
+    const targetKey = getMesh2MotionClipKey(targetMeta);
 
-    if (targetMeta.file !== requestedFile || targetId !== requestedClipId) {
+    if (targetKey !== requestedKey || targetId !== requestedClipId) {
       setActiveClip(targetId, 0.16);
     }
 
@@ -549,9 +663,10 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const sampleClipAtTime = (clipId: string, timeSec: number) => {
     const targetId = clipId || 'idle';
     const meta = resolveMesh2MotionClipMeta(targetId);
-    const entry = loadedActionsByFile.get(meta.file);
+    const clipKey = getMesh2MotionClipKey(meta);
+    const entry = loadedActionsByKey.get(clipKey);
     if (mixer && entry) {
-      activateLoadedFile(meta.file, 0);
+      activateLoadedKey(clipKey, 0);
       const dur = Math.max(0.01, entry.clip.duration);
       const scaledT = Math.max(0, timeSec * entry.meta.speed);
       entry.action.time = entry.meta.loop ? scaledT % dur : Math.min(dur, scaledT);
@@ -745,6 +860,10 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     return out.copy(tmpRootInvQ).multiply(tmpBoneQ).multiply(invRest).normalize();
   };
 
+  let currentMainHand: string = spec.gear?.mainHand ?? 'none';
+  const _rifleCarryPitchQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 1.18);
+  const _rifleRecoilUp = new THREE.Vector3(0, 1, 0);
+
   const syncAnchorsToBones = () => {
     root.updateMatrixWorld(true);
     root.getWorldQuaternion(tmpRootQ);
@@ -756,6 +875,10 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       tmpHipsDeltaQ.identity();
     }
 
+    const isRifleEquipped = currentMainHand === 'rifle';
+    const isRifleAimClip =
+      isRifleEquipped && /rifle|shoot|fire/i.test(requestedClipId);
+
     for (const binding of boneBindings) {
       binding.bone.getWorldPosition(tmpPos);
       root.worldToLocal(tmpPos);
@@ -764,6 +887,37 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         binding.midpointBone.getWorldPosition(tmpMid);
         root.worldToLocal(tmpMid);
         tmpPos.lerp(tmpMid, 0.5);
+      }
+
+      // Two-hand rifle socket alignment: lock barrel directly from trigger hand (handR) -> support hand (handL)!
+      if (isRifleEquipped && binding.anchor.name === 'gear_anchor_handR') {
+        if (isRifleAimClip && mBones.handL) {
+          mBones.handL.getWorldPosition(tmpTarget);
+          root.worldToLocal(tmpTarget);
+          tmpZ.subVectors(tmpTarget, tmpPos);
+          if (tmpZ.lengthSq() > 1e-4) {
+            tmpZ.normalize();
+            tmpX.crossVectors(_rifleRecoilUp, tmpZ);
+            if (tmpX.lengthSq() < 1e-5) tmpX.set(1, 0, 0);
+            else tmpX.normalize();
+            tmpUp.crossVectors(tmpZ, tmpX).normalize();
+            tmpBasis.makeBasis(tmpX, tmpUp, tmpZ);
+            binding.anchor.quaternion.setFromRotationMatrix(tmpBasis);
+            // Seat pistol grip cleanly in right palm with cheek-weld clearance (+0.012m fwd) & slide knee clearance
+            const isSlideShoot = requestedKey === 'slide_shoot';
+            const upOff = (isSlideShoot ? 0.062 : 0.03) * s;
+            const fwdOff = (isSlideShoot ? 0.01 : 0.008) * s;
+            binding.anchor.position.copy(tmpPos).addScaledVector(tmpUp, upOff).addScaledVector(tmpZ, fwdOff);
+            continue;
+          }
+        }
+        // Tactical low-ready carry during non-shooting locomotion (prevents barrel pointing straight up at sky)
+        computeBoneDeltaRootQuat(binding.bone, tmpDeltaQ);
+        tmpDeltaQ.multiply(_rifleCarryPitchQ).normalize();
+        binding.anchor.quaternion.copy(tmpDeltaQ);
+        tmpOffset.copy(binding.offset).applyQuaternion(tmpDeltaQ);
+        binding.anchor.position.copy(tmpPos).add(tmpOffset);
+        continue;
       }
 
       if (binding.mode === 'bone_delta') {
@@ -849,14 +1003,14 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
           const dz = tmpTarget.z - tmpPos.z;
           const horiz = Math.hypot(dx, dz);
           if (horiz > 1e-3) {
-            const yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.85, 0.85);
+            const yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.95, 0.95);
             const currElev = Math.atan2(dy, horiz);
             const restElev = binding.restFootElev ?? 0;
             // Positive pitchX tilts +Z toe down; lifting toe (currElev > restElev) produces negative pitchX
             const rawPitchX = -(currElev - restElev);
-            // Smoothly damp pitch to 0 when foot is grounded so sole sits dead-flat on Y = 0
-            const liftBlend = THREE.MathUtils.smoothstep(tmpPos.y, bindY + 0.012 * s, bindY + 0.075 * s);
-            const pitchX = THREE.MathUtils.clamp(rawPitchX, -0.45, 0.45) * liftBlend;
+            // Smoothly damp pitch to 0 when grounded; allow full ±54° plantar/dorsiflexion when lifted or sliding
+            const liftBlend = THREE.MathUtils.smoothstep(tmpPos.y, bindY + 0.012 * s, bindY + 0.065 * s);
+            const pitchX = THREE.MathUtils.clamp(rawPitchX, -0.95, 0.95) * liftBlend;
             binding.anchor.rotation.set(pitchX, yaw, 0, 'YXZ');
           }
         }
@@ -866,6 +1020,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
 
   let mountedGearGroups: THREE.Group[] = [];
   const rebuildGear = (currentSpec: AssetSpec) => {
+    currentMainHand = currentSpec.gear?.mainHand ?? 'none';
     for (const grp of mountedGearGroups) {
       grp.parent?.remove(grp);
     }
