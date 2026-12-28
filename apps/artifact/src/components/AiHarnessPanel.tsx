@@ -1240,7 +1240,6 @@ export const AiHarnessPanel: React.FC<AiHarnessPanelProps> = ({
                       step={0.1}
                       value={[minApprovalScore]}
                       onValueChange={([v]) => setMinApprovalScore(v)}
-                      className="h-6"
                       aria-label="Minimum approval score"
                     />
                   </div>

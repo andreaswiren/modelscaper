@@ -56,7 +56,20 @@
     border-color: var(--border);
   }
 
-  html,
+  html {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    font-size: 16px;
+    color-scheme: dark;
+    background: var(--background);
+    color: var(--foreground);
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   body,
   #root {
     margin: 0;
@@ -68,16 +81,16 @@
     background: var(--background);
     color: var(--foreground);
     font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    font-size: 12px;
-    line-height: 1.35;
+    font-size: 13.5px;
+    line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
     overscroll-behavior: none;
   }
 
   ::-webkit-scrollbar {
-    width: 5px;
-    height: 5px;
+    width: 6px;
+    height: 6px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
@@ -115,7 +128,7 @@ select:-webkit-autofill:focus {
   transition: background-color 99999s ease-in-out 0s !important;
 }
 
-/* ===== PRO STUDIO SHELL (COMPACT SHADCN ZINC LAYOUT) ===== */
+/* ===== PRO STUDIO SHELL (COMFORTABLE SHADCN ZINC LAYOUT) ===== */
 .ms-shell {
   display: flex;
   flex-direction: column;
@@ -125,9 +138,9 @@ select:-webkit-autofill:focus {
   overflow: hidden;
 }
 
-/* High-Craft 48px Studio Topbar */
+/* High-Craft 56px Studio Topbar */
 .ms-topbar {
-  height: 48px;
+  height: 56px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -144,18 +157,18 @@ select:-webkit-autofill:focus {
 .ms-brand {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-weight: 600;
-  font-size: 13px;
+  font-size: 14px;
   letter-spacing: -0.02em;
   min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
 }
 
 .ms-brand-badge {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   flex-shrink: 0;
   background: linear-gradient(135deg, #38bdf8 0%, #6366f1 100%);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset, 0 2px 8px rgba(56, 189, 248, 0.22);
@@ -166,14 +179,14 @@ select:-webkit-autofill:focus {
 .ms-asset-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: 190px;
-  height: 26px;
-  padding: 0 9px;
+  gap: 6px;
+  max-width: 180px;
+  height: 30px;
+  padding: 0 10px;
   border-radius: 999px;
   background: rgba(24, 24, 27, 0.9);
   border: 1px solid rgba(63, 63, 70, 0.65);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: #d4d4d8;
 }
@@ -185,16 +198,16 @@ select:-webkit-autofill:focus {
   justify-content: center;
   gap: 6px;
   min-width: 0;
-  flex-shrink: 0;
+  flex-shrink: 1;
 }
 
 .ms-seg-pill {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  height: 34px;
-  border-radius: 8px;
+  padding: 3px;
+  height: 40px;
+  border-radius: 9px;
   background: rgba(9, 9, 11, 0.88);
   border: 1px solid rgba(63, 63, 70, 0.68);
 }
@@ -204,13 +217,13 @@ select:-webkit-autofill:focus {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 28px;
+  height: 34px;
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: #a1a1aa;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -244,7 +257,7 @@ select:-webkit-autofill:focus {
 .ms-topbar-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -252,14 +265,14 @@ select:-webkit-autofill:focus {
 .ms-account-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 10px;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid rgba(63, 63, 70, 0.75);
   background: rgba(24, 24, 27, 0.8);
   color: #e4e4e7;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
@@ -355,26 +368,26 @@ select:-webkit-autofill:focus {
   overflow: hidden;
 }
 
-/* Left Activity Rail with Comfortable 46px Buttons & Left-Edge Accent Indicator Bar */
+/* Left Activity Rail with Comfortable 52px Buttons & Left-Edge Accent Indicator Bar */
 .ms-rail {
-  width: 56px;
+  width: 62px;
   flex-shrink: 0;
   background: #0b0b0e;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 6px 4px;
-  gap: 4px;
+  padding: 8px 4px;
+  gap: 5px;
   z-index: 20;
 }
 
 .ms-rail-btn {
   position: relative;
-  width: 46px;
-  min-height: 44px;
+  width: 52px;
+  min-height: 48px;
   padding: 6px 2px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: #8b8b96;
@@ -384,7 +397,7 @@ select:-webkit-autofill:focus {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 500;
   letter-spacing: -0.01em;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
@@ -407,16 +420,16 @@ select:-webkit-autofill:focus {
   left: -4px;
   top: 50%;
   transform: translateY(-50%);
-  width: 2.5px;
-  height: 22px;
+  width: 3px;
+  height: 24px;
   border-radius: 0 3px 3px 0;
   background: #38bdf8;
   box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
 }
 
-/* Left Inspector (Wider 340px when AI Assistant Composer is open!) & Right Dock */
+/* Spacious Left Inspector (344px standard, 384px for AI Assistant) & Right Dock */
 .ms-inspector {
-  width: 280px;
+  width: 344px;
   flex-shrink: 0;
   background: #0d0d10;
   border-right: 1px solid var(--border);
@@ -428,11 +441,11 @@ select:-webkit-autofill:focus {
 }
 
 .ms-inspector.mode-ai {
-  width: 344px;
+  width: 384px;
 }
 
 .ms-right-dock {
-  width: 268px;
+  width: 292px;
   flex-shrink: 0;
   background: #0d0d10;
   border-left: 1px solid var(--border);
@@ -443,12 +456,12 @@ select:-webkit-autofill:focus {
 }
 
 .ms-inspector-header {
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -462,10 +475,10 @@ select:-webkit-autofill:focus {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 9px;
+  padding: 11px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -494,26 +507,26 @@ select:-webkit-autofill:focus {
 
 .ms-hud-top {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  right: 8px;
+  top: 10px;
+  left: 10px;
+  right: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   pointer-events: none;
   z-index: 10;
   flex-wrap: wrap;
 }
 
 .ms-hud-top.multiview {
-  right: calc(34% + 8px);
+  right: calc(34% + 10px);
 }
 
 .ms-hud-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   pointer-events: auto;
   flex-wrap: wrap;
 }
@@ -522,10 +535,10 @@ select:-webkit-autofill:focus {
 .ms-hud-pill-bar {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
+  gap: 3px;
+  padding: 4px;
   border-radius: 999px;
-  background: rgba(14, 14, 17, 0.85);
+  background: rgba(14, 14, 17, 0.88);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(63, 63, 70, 0.72);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
@@ -534,14 +547,14 @@ select:-webkit-autofill:focus {
 .ms-hud-pill-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 11px;
+  gap: 5px;
+  height: 34px;
+  padding: 0 13px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: #a1a1aa;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
@@ -562,29 +575,29 @@ select:-webkit-autofill:focus {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  width: 248px;
+  width: 268px;
   max-width: calc(100vw - 24px);
   background: rgba(17, 17, 20, 0.96);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(63, 63, 70, 0.85);
   border-radius: 10px;
-  padding: 10px;
+  padding: 12px;
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.7);
   z-index: 35;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .ms-hud-bottom {
   position: absolute;
-  bottom: 8px;
-  left: 8px;
-  right: 8px;
+  bottom: 10px;
+  left: 10px;
+  right: 10px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: 8px;
   pointer-events: none;
   z-index: 10;
 }
@@ -596,29 +609,29 @@ select:-webkit-autofill:focus {
 .ms-status-toast {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: min(560px, 76%);
-  height: 28px;
-  padding: 0 11px;
+  gap: 7px;
+  max-width: min(600px, 78%);
+  height: 32px;
+  padding: 0 13px;
   border-radius: 999px;
-  background: rgba(14, 14, 17, 0.82);
+  background: rgba(14, 14, 17, 0.85);
   backdrop-filter: blur(10px);
   border: 1px solid rgba(63, 63, 70, 0.62);
   color: #d4d4d8;
-  font-size: 11px;
+  font-size: 12px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
 }
 
 .ms-cam-strip {
   position: absolute;
-  right: 8px;
-  top: 48px;
+  right: 10px;
+  top: 56px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 4px;
-  border-radius: 9px;
-  background: rgba(14, 14, 17, 0.85);
+  gap: 4px;
+  padding: 5px;
+  border-radius: 10px;
+  background: rgba(14, 14, 17, 0.88);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(63, 63, 70, 0.72);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
@@ -633,20 +646,20 @@ select:-webkit-autofill:focus {
 }
 
 .ms-cam-btn {
-  width: 38px;
-  height: 28px;
-  border-radius: 6px;
+  width: 44px;
+  height: 34px;
+  border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: #d4d4d8;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
@@ -673,8 +686,8 @@ select:-webkit-autofill:focus {
 }
 
 .ms-touch-dpad .ms-cam-btn {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   background: rgba(17, 17, 20, 0.86);
   border: 1px solid rgba(63, 63, 70, 0.8);
   backdrop-filter: blur(8px);
@@ -682,12 +695,12 @@ select:-webkit-autofill:focus {
 
 .ms-mv-label {
   position: absolute;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(9, 9, 11, 0.8);
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(9, 9, 11, 0.82);
   border: 1px solid rgba(56, 189, 248, 0.35);
   color: #bae6fd;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
   pointer-events: none;
@@ -697,13 +710,13 @@ select:-webkit-autofill:focus {
 .ms-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: 5px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(17, 17, 20, 0.86);
+  background: rgba(17, 17, 20, 0.88);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(63, 63, 70, 0.75);
-  font-size: 11px;
+  font-size: 12px;
   color: #e4e4e7;
 }
 
@@ -720,37 +733,37 @@ select:-webkit-autofill:focus {
   color: #fca5a5;
 }
 
-/* Clean 30px Slim Timeline Footer (smooth scrub expand) */
+/* Comfortable Timeline Footer (smooth scrub expand) */
 .ms-timeline {
   flex-shrink: 0;
-  min-height: 30px;
+  min-height: 44px;
   background: #0e0e11;
   border-top: 1px solid var(--border);
-  padding: 3px 10px;
+  padding: 5px 12px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   transition: padding 0.16s ease;
 }
 
 .ms-timeline.expanded {
-  padding: 6px 10px 7px;
+  padding: 8px 12px 10px;
 }
 
-/* ===== COMPACT SHADCN-COMPATIBLE UTILITY CLASSES ===== */
+/* ===== COMFORTABLE SHADCN-COMPATIBLE UTILITY CLASSES ===== */
 .ms-section {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 8px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ms-section-title {
-  font-size: 10.5px;
+  font-size: 11.5px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted-foreground);
@@ -765,14 +778,15 @@ select:-webkit-autofill:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 34px;
-  padding: 0 11px;
-  border-radius: 6px;
+  gap: 6px;
+  min-height: 38px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--secondary);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
@@ -819,42 +833,44 @@ select:-webkit-autofill:focus {
 }
 
 .ms-btn-sm {
-  height: 30px;
-  padding: 0 9px;
-  font-size: 11.5px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
   border-radius: 6px;
 }
 
 .ms-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
+  gap: 6px;
 }
 
 .ms-grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  gap: 6px;
 }
 
 .ms-segmented {
   display: flex;
   background: #18181b;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px;
-  gap: 2px;
+  border-radius: 7px;
+  padding: 3px;
+  gap: 3px;
 }
 
 .ms-seg-btn {
   flex: 1;
+  min-height: 32px;
   border: none;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 500;
-  padding: 4px 6px;
-  border-radius: 4px;
+  padding: 6px 10px;
+  border-radius: 5px;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -872,11 +888,11 @@ select:-webkit-autofill:focus {
 .ms-field {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .ms-field label {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   display: flex;
   justify-content: space-between;
@@ -891,10 +907,10 @@ select:-webkit-autofill:focus {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--foreground);
-  padding: 4px 8px;
-  font-size: 11.5px;
+  padding: 6px 10px;
+  font-size: 13px;
   font-family: inherit;
-  min-height: 27px;
+  min-height: 36px;
 }
 
 .ms-input:focus,
@@ -908,16 +924,16 @@ select:-webkit-autofill:focus {
 .ms-range {
   width: 100%;
   accent-color: #38bdf8;
-  height: 16px;
+  height: 20px;
 }
 
 .ms-badge {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
+  gap: 4px;
+  padding: 2px 8px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   background: var(--secondary);
   border: 1px solid var(--border);
@@ -953,8 +969,8 @@ select:-webkit-autofill:focus {
 
 .ms-tabs {
   display: flex;
-  gap: 3px;
-  padding: 6px 12px;
+  gap: 4px;
+  padding: 8px 14px;
   background: #111114;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
@@ -963,14 +979,15 @@ select:-webkit-autofill:focus {
 .ms-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 6px;
+  gap: 6px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1212,7 +1229,7 @@ select:-webkit-autofill:focus {
     display: none;
   }
   .ms-inspector {
-    width: 248px;
+    width: 300px;
   }
 }
 
@@ -1224,8 +1241,8 @@ select:-webkit-autofill:focus {
 
 @media (max-width: 860px) {
   .ms-topbar {
-    height: 44px;
-    padding: 0 8px;
+    height: 48px;
+    padding: 0 10px;
     gap: 6px;
   }
   .ms-desktop-only,
@@ -1265,8 +1282,8 @@ select:-webkit-autofill:focus {
     bottom: 8px;
     display: flex;
     align-items: center;
-    gap: 3px;
-    padding: 4px 10px 4px 5px;
+    gap: 4px;
+    padding: 5px 10px 5px 6px;
     border-radius: 12px;
     background: rgba(12, 12, 16, 0.9);
     backdrop-filter: blur(14px);
@@ -1288,20 +1305,20 @@ select:-webkit-autofill:focus {
 
   .ms-mobile-cam-pill {
     flex: 0 0 auto;
-    min-width: 40px;
-    height: 36px;
-    padding: 0 10px;
+    min-width: 46px;
+    height: 40px;
+    padding: 0 12px;
     border-radius: 9px;
     border: 1px solid rgba(63, 63, 70, 0.55);
     background: rgba(24, 24, 27, 0.78);
     color: #e4e4e7;
-    font-size: 11.5px;
+    font-size: 12.5px;
     font-weight: 600;
     letter-spacing: 0.015em;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 5px;
     cursor: pointer;
     touch-action: manipulation;
     transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
@@ -1322,18 +1339,18 @@ select:-webkit-autofill:focus {
   .ms-mobile-cam-sep {
     flex: 0 0 auto;
     width: 1px;
-    height: 20px;
+    height: 22px;
     background: rgba(63, 63, 70, 0.8);
     margin: 0 2px;
   }
 
   .ms-hud-bottom {
-    bottom: 56px;
+    bottom: 60px;
   }
 
   .ms-notif-popover {
     position: fixed;
-    top: 48px;
+    top: 52px;
     right: 8px;
     left: 8px;
     width: auto;
@@ -1356,8 +1373,8 @@ select:-webkit-autofill:focus {
   }
 
   .ms-inspector.sheet-half {
-    height: 46dvh;
-    max-height: 48dvh;
+    height: 48dvh;
+    max-height: 50dvh;
   }
 
   .ms-inspector.sheet-expanded {
@@ -1374,10 +1391,10 @@ select:-webkit-autofill:focus {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 12px 7px;
+    padding: 12px 14px 8px;
     border-bottom: 1px solid var(--border);
     background: #111114;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -1391,8 +1408,8 @@ select:-webkit-autofill:focus {
     top: 4px;
     left: 50%;
     transform: translateX(-50%);
-    width: 34px;
-    height: 3.5px;
+    width: 36px;
+    height: 4px;
     border-radius: 999px;
     background: #3f3f46;
   }
@@ -1400,7 +1417,7 @@ select:-webkit-autofill:focus {
   .ms-mobile-nav {
     display: grid;
     grid-template-columns: repeat(7, 1fr);
-    height: calc(56px + env(safe-area-inset-bottom, 0px));
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
     background: #0e0e11;
     border-top: 1px solid var(--border);
@@ -1417,11 +1434,11 @@ select:-webkit-autofill:focus {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    font-size: 9.5px;
+    gap: 3px;
+    font-size: 10.5px;
     font-weight: 500;
     cursor: pointer;
-    padding: 5px 2px;
+    padding: 6px 2px;
     transition: color 0.12s ease, background 0.12s ease;
   }
 
@@ -1436,7 +1453,7 @@ select:-webkit-autofill:focus {
     top: 0;
     left: 18%;
     right: 18%;
-    height: 2px;
+    height: 2.5px;
     border-radius: 0 0 3px 3px;
     background: #38bdf8;
   }
@@ -1460,22 +1477,22 @@ select:-webkit-autofill:focus {
 /* Comfortable touch targets on phones & tablets */
 @media (pointer: coarse) {
   .ms-hud-pill-btn {
-    height: 34px;
-    padding: 0 12px;
-    font-size: 12px;
+    height: 40px;
+    padding: 0 14px;
+    font-size: 13px;
   }
   .ms-btn,
   .ms-btn-sm {
-    min-height: 38px;
+    min-height: 44px;
   }
   .ms-touch-dpad {
-    grid-template-columns: repeat(3, 42px);
-    grid-template-rows: repeat(2, 42px);
-    gap: 4px;
+    grid-template-columns: repeat(3, 46px);
+    grid-template-rows: repeat(2, 46px);
+    gap: 5px;
   }
   .ms-touch-dpad .ms-cam-btn {
-    width: 42px;
-    height: 42px;
-    font-size: 13px;
+    width: 46px;
+    height: 46px;
+    font-size: 14px;
   }
 }

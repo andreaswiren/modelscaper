@@ -405,7 +405,7 @@ export const PixelConverterPanel: React.FC<PixelConverterPanelProps> = ({
                     setSelectedRowIdx(idx);
                     setFrameIdx(0);
                   }}
-                  className="h-5 px-1.5 text-[10px] uppercase"
+                  className="uppercase"
                 >
                   {label}
                 </Button>

@@ -4067,12 +4067,25 @@ export const App: React.FC = () => {
                   <Card>
                     <CardHeader>
                       <CardTitle>
-                        <span>Face, Eyes &amp; 13 Expressions</span>
-                        <Smile size={13} className="text-sky-400" />
+                        <span className="flex items-center gap-1.5">
+                          <Smile size={14} className="text-sky-400" />
+                          Face, Eyes &amp; 13 Expressions
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          className="h-7 min-h-7 px-2 text-[11.5px]"
+                          onClick={() => {
+                            setSpec((s) => ({ ...s, expression: 'neutral' }));
+                            setOverlays((o) => ({ ...o, eyeTarget: [0, 1.55, 2.5], blinkAmount: 0 }));
+                          }}
+                        >
+                          Reset
+                        </Button>
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <div className="grid grid-cols-3 gap-1">
+                      <div className="grid grid-cols-3 gap-1.5">
                         {EXPRESSIONS.map((ex) => (
                           <Button
                             key={ex}
@@ -4085,7 +4098,7 @@ export const App: React.FC = () => {
                           </Button>
                         ))}
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-2 gap-2.5 pt-1">
                         <div className="flex flex-col gap-1">
                           <Label className="flex items-center justify-between">
                             <span>Eye Gaze X</span>
@@ -4103,19 +4116,34 @@ export const App: React.FC = () => {
                         </div>
                         <div className="flex flex-col gap-1">
                           <Label className="flex items-center justify-between">
-                            <span>Blink</span>
-                            <span className="font-mono text-foreground tabular-nums">
-                              {Math.round(overlays.blinkAmount * 100)}%
-                            </span>
+                            <span>Eye Gaze Y</span>
+                            <span className="font-mono text-foreground tabular-nums">{overlays.eyeTarget[1].toFixed(2)}</span>
                           </Label>
                           <Slider
-                            min={0}
-                            max={1}
+                            min={0.6}
+                            max={2.4}
                             step={0.05}
-                            value={[overlays.blinkAmount]}
-                            onValueChange={([val]) => setOverlays((o) => ({ ...o, blinkAmount: val }))}
+                            value={[overlays.eyeTarget[1]]}
+                            onValueChange={([val]) =>
+                              setOverlays((o) => ({ ...o, eyeTarget: [o.eyeTarget[0], val, o.eyeTarget[2]] }))
+                            }
                           />
                         </div>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label className="flex items-center justify-between">
+                          <span>Blink</span>
+                          <span className="font-mono text-foreground tabular-nums">
+                            {Math.round(overlays.blinkAmount * 100)}%
+                          </span>
+                        </Label>
+                        <Slider
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={[overlays.blinkAmount]}
+                          onValueChange={([val]) => setOverlays((o) => ({ ...o, blinkAmount: val }))}
+                        />
                       </div>
                     </CardContent>
                   </Card>
@@ -4672,43 +4700,41 @@ export const App: React.FC = () => {
               <Button
                 size="xs"
                 variant="default"
-                className="h-7 px-2.5 text-[11px]"
                 onClick={() => {
                   setScrubTime(null);
                   setPlaying((p) => !p);
                 }}
               >
-                {playing ? <Pause size={12} /> : <Play size={12} />}
+                {playing ? <Pause size={14} /> : <Play size={14} />}
                 <span>{playing ? 'Pause' : 'Play'}</span>
               </Button>
-              <span className="truncate text-[11.5px] font-semibold text-foreground">
+              <span className="truncate text-[12.5px] font-semibold text-foreground">
                 {overlays.platformerMode !== 'off'
                   ? platformerHud?.zoneLabel || '2.5D Side-Scroller'
                   : overlays.obstacleCourseMode === 'auto_run'
                     ? courseZone || 'Stride Course'
                     : activeClip.name}
               </span>
-              <Badge variant="info" className="px-1.5 py-0 text-[9.5px]">
+              <Badge variant="info">
                 {activeClip.group.replace('_', ' ')}
               </Badge>
-              <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-[11.5px] text-muted-foreground tabular-nums">
                 {(scrubTime ?? (currentTime % activeClip.durationSec)).toFixed(2)}s / {activeClip.durationSec.toFixed(2)}s
               </span>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
               {activeClip.events.map((ev, idx) => (
-                <Badge key={idx} variant="warning" className="px-1.5 py-0 text-[9.5px]">
+                <Badge key={idx} variant="warning">
                   @{Math.round(ev.timeNorm * 100)}% {ev.label}
                 </Badge>
               ))}
               <Button
                 size="xs"
                 variant="outline"
-                className="h-7 px-2.5 text-[11px]"
                 onClick={() => setTimelineExpanded((v) => !v)}
               >
-                {timelineExpanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+                {timelineExpanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
                 <span>{timelineExpanded ? 'Slim' : 'Scrub'}</span>
               </Button>
             </div>

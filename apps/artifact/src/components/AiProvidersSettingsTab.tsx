@@ -1922,7 +1922,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
               <span>Live LLM Call Ledger</span>
               <div className="flex items-center gap-1.5">
                 <NativeSelect
-                  className="h-6 w-auto px-2 py-0 text-[11px]"
+                  className="w-auto"
                   value={roleFilter}
                   onChange={(e) => setRoleFilter(e.target.value as '' | LlmAgentRole)}
                 >
@@ -1932,7 +1932,7 @@ export const AiProvidersSettingsTab: React.FC<AiProvidersSettingsTabProps> = ({
                   <option value="assistant">Assistant</option>
                 </NativeSelect>
                 <NativeSelect
-                  className="h-6 w-auto px-2 py-0 text-[11px]"
+                  className="w-auto"
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value as '' | LlmProviderId)}
                 >

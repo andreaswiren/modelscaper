@@ -217,7 +217,6 @@ export const GnmGenerateCard: React.FC<GnmGenerateCardProps> = ({ onModelReady, 
               step={0.02}
               value={[heightScale]}
               onValueChange={([v]) => setHeightScale(v)}
-              className="h-7"
               aria-label="Height scale"
             />
           </div>

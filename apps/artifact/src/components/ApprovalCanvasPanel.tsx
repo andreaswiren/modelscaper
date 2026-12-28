@@ -221,7 +221,6 @@ export const ApprovalCanvasPanel: React.FC<ApprovalCanvasPanelProps> = ({
                       key={r}
                       variant={active ? 'active' : 'outline'}
                       size="xs"
-                      className="h-5 px-1.5 text-[10px]"
                       onClick={() =>
                         onUpdateCard(card.id, {
                           reasons: active ? card.reasons.filter((x) => x !== r) : [...card.reasons, r]

@@ -1400,6 +1400,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           jawOpen = sampleLipSyncAt(st.lipSyncTrack, lipTimeRef.current).jawOpen;
         }
         externalGlbRef.current.applyFacialExpression(st.spec.expression, blink, jawOpen);
+        externalGlbRef.current.applyEyeLookAt(new THREE.Vector3(...st.overlays.eyeTarget));
         externalGlbRef.current.syncAnchorsToBones();
       }
 

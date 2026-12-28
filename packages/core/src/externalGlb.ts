@@ -18,6 +18,7 @@ import {
   type ExternalMeshDiagnostics,
   type ExternalRigSource
 } from './autoRigger';
+import { synthesizeFacialMorphTargets } from './facialMorphs';
 
 export interface BonePoseOverride {
   rotDeg: [number, number, number];
@@ -43,6 +44,7 @@ export interface ExternalGlbCharacterHandle {
   sampleClipAtTime: (clipId: string, timeSec: number) => void;
   applyProceduralMixamoPose: (clipId: string, timeSec: number) => void;
   applyFacialExpression: (expression: string, blinkAmount: number, jawOpen: number) => void;
+  applyEyeLookAt: (worldTarget: THREE.Vector3) => void;
   setBonePoseOverrides: (overrides: Record<string, BonePoseOverride>) => void;
   rebuildGear: (spec: AssetSpec) => void;
   setWireframe: (enabled: boolean) => void;
@@ -280,6 +282,17 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   root.updateMatrixWorld(true);
 
   const diagnostics = analyzeExternalGlbMesh(root, foundBones, rigSource);
+
+  // Synthesize GPU facial morph targets on humanoids lacking embedded blendshapes (e.g. Tripo3D Base Humans)
+  let facialMetrics: ReturnType<typeof synthesizeFacialMorphTargets>['metrics'] = null;
+  if (morphMeshes.length === 0 && (isHeadOnly || Boolean(mBones.head) || foundBones.length >= 10)) {
+    const synth = synthesizeFacialMorphTargets(root, modelRoot, mBones.head, mBones.neck, isHeadOnly);
+    if (synth.synthesized) {
+      morphMeshes.push(...synth.morphMeshes);
+      for (const mn of synth.morphTargetNames) morphNameSet.add(mn);
+      facialMetrics = synth.metrics;
+    }
+  }
 
   // CRITICAL: Capture pristine bind-pose rest snapshot, inverse root-space bone quaternions,
   // and exact anatomical MeasuredBodyProfile BEFORE any procedural pose or animation runs!
@@ -1089,9 +1102,18 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     root.updateMatrixWorld(true);
   };
 
+  const preFaceHeadQ = new THREE.Quaternion();
+  const preFaceNeckQ = new THREE.Quaternion();
+  const snapshotPreFaceHeadPose = () => {
+    if (mBones.head) preFaceHeadQ.copy(mBones.head.quaternion);
+    if (mBones.neck) preFaceNeckQ.copy(mBones.neck.quaternion);
+  };
+  snapshotPreFaceHeadPose();
+
   const setBonePoseOverrides = (overrides: Record<string, BonePoseOverride>) => {
     manualBoneOverrides = { ...overrides };
     applyManualBoneOverrides();
+    snapshotPreFaceHeadPose();
     syncAnchorsToBones();
   };
 
@@ -1102,6 +1124,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     if (mBones.foreArmR) baseAnimForeArmRQ.copy(mBones.foreArmR.quaternion);
     if (mBones.handR) baseAnimHandRQ.copy(mBones.handR.quaternion);
     hasBaseAnimArmR = Boolean(mBones.foreArmR && mBones.handR);
+    snapshotPreFaceHeadPose();
   };
   snapshotRightArmBasePose();
 
@@ -1859,68 +1882,40 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   };
   rebuildGear(spec);
 
-  const applyFacialExpression = (expression: string, blinkAmount: number, jawOpen: number) => {
-    if (morphMeshes.length === 0) return;
-    const weights: Record<string, number> = {
-      happy: 0,
-      sad: 0,
-      angry: 0,
-      surprised: 0,
-      jawOpen: Math.max(0, Math.min(1, jawOpen)),
-      blink: Math.max(0, Math.min(1, blinkAmount))
-    };
+  let exprHeadPitch = 0;
+  let exprHeadRoll = 0;
+  let lastGazeYaw = 0;
+  let lastGazePitch = 0;
+  const _gazeLocalTarget = new THREE.Vector3();
 
-    switch (expression) {
-      case 'happy':
-        weights.happy = 0.92;
-        break;
-      case 'sad':
-        weights.sad = 0.9;
-        break;
-      case 'angry':
-        weights.angry = 0.92;
-        break;
-      case 'surprised':
-        weights.surprised = 0.95;
-        weights.jawOpen = Math.max(weights.jawOpen, 0.45);
-        break;
-      case 'scared':
-        weights.surprised = 0.72;
-        weights.sad = 0.42;
-        weights.jawOpen = Math.max(weights.jawOpen, 0.35);
-        break;
-      case 'disgusted':
-        weights.angry = 0.58;
-        weights.sad = 0.35;
-        break;
-      case 'confused':
-        weights.surprised = 0.35;
-        weights.angry = 0.3;
-        break;
-      case 'smirk':
-        weights.happy = 0.48;
-        break;
-      case 'pain':
-        weights.angry = 0.65;
-        weights.sad = 0.5;
-        weights.blink = Math.max(weights.blink, 0.65);
-        weights.jawOpen = Math.max(weights.jawOpen, 0.32);
-        break;
-      case 'asleep':
-        weights.blink = 1.0;
-        break;
-      case 'tired':
-        weights.blink = Math.max(weights.blink, 0.52);
-        weights.sad = 0.35;
-        break;
-      case 'talking':
-        weights.happy = 0.15;
-        weights.jawOpen = Math.max(weights.jawOpen, 0.25);
-        break;
-      default:
-        break;
+  const applyFacialHeadAndNeckAttitude = () => {
+    const headName = mBones.head?.name;
+    const neckName = mBones.neck?.name;
+    const headOverridden = Boolean(headName && manualBoneOverrides[headName]);
+    const neckOverridden = Boolean(neckName && manualBoneOverrides[neckName]);
+
+    const totalYaw = lastGazeYaw;
+    const totalPitch = lastGazePitch + exprHeadPitch;
+    const totalRoll = exprHeadRoll;
+
+    if (mBones.neck && !neckOverridden) {
+      mBones.neck.quaternion.copy(preFaceNeckQ);
+      if (Math.abs(totalYaw) > 1e-4) rotateBoneCharAxis(mBones.neck, root, _axisY, totalYaw * 0.34);
+      if (Math.abs(totalPitch) > 1e-4) rotateBoneCharAxis(mBones.neck, root, _axisX, totalPitch * 0.32);
+      if (Math.abs(totalRoll) > 1e-4) rotateBoneCharAxis(mBones.neck, root, _axisZ, totalRoll * 0.3);
     }
+    if (mBones.head && !headOverridden) {
+      mBones.head.quaternion.copy(preFaceHeadQ);
+      if (Math.abs(totalYaw) > 1e-4) rotateBoneCharAxis(mBones.head, root, _axisY, totalYaw * 0.66);
+      if (Math.abs(totalPitch) > 1e-4) rotateBoneCharAxis(mBones.head, root, _axisX, totalPitch * 0.68);
+      if (Math.abs(totalRoll) > 1e-4) rotateBoneCharAxis(mBones.head, root, _axisZ, totalRoll * 0.7);
+    }
+    if (mBones.neck || mBones.head) {
+      root.updateMatrixWorld(true);
+    }
+  };
 
+  const setMorphWeights = (weights: Record<string, number>) => {
     for (const mesh of morphMeshes) {
       const dict = mesh.morphTargetDictionary;
       const infl = mesh.morphTargetInfluences;
@@ -1932,6 +1927,192 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         }
       }
     }
+  };
+
+  const applyFacialExpression = (expression: string, blinkAmount: number, jawOpen: number) => {
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    const weights: Record<string, number> = {
+      // GNM v4 native morphs
+      happy: 0,
+      sad: 0,
+      angry: 0,
+      surprised: 0,
+      // Synthesized anatomical morphs (Tripo3D & custom humanoids)
+      eyeWide: 0,
+      squint: 0,
+      browUp: 0,
+      browDown: 0,
+      browSad: 0,
+      smile: 0,
+      frown: 0,
+      smirk: 0,
+      sneer: 0,
+      mouthPucker: 0,
+      // Shared morphs
+      jawOpen: clamp01(jawOpen),
+      blink: clamp01(blinkAmount)
+    };
+
+    exprHeadPitch = 0;
+    exprHeadRoll = 0;
+
+    switch (expression) {
+      case 'happy':
+        weights.happy = 0.95;
+        weights.smile = 1.0;
+        weights.browUp = 0.35;
+        weights.squint = 0.25;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.22);
+        exprHeadPitch = -0.04;
+        exprHeadRoll = 0.04;
+        break;
+      case 'sad':
+        weights.sad = 0.95;
+        weights.browSad = 1.0;
+        weights.frown = 1.0;
+        weights.blink = Math.max(weights.blink, 0.28);
+        exprHeadPitch = 0.14;
+        exprHeadRoll = -0.06;
+        break;
+      case 'angry':
+        weights.angry = 0.95;
+        weights.browDown = 1.0;
+        weights.squint = 0.72;
+        weights.frown = 0.58;
+        weights.sneer = 0.25;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.2);
+        exprHeadPitch = 0.1;
+        break;
+      case 'afraid':
+      case 'scared':
+        weights.surprised = 0.78;
+        weights.sad = 0.45;
+        weights.browSad = 0.85;
+        weights.browUp = 0.55;
+        weights.eyeWide = 1.0;
+        weights.frown = 0.42;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.62);
+        exprHeadPitch = -0.08;
+        exprHeadRoll = 0.05;
+        break;
+      case 'surprised':
+        weights.surprised = 1.0;
+        weights.browUp = 1.0;
+        weights.eyeWide = 1.0;
+        weights.mouthPucker = 0.75;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.78);
+        exprHeadPitch = -0.1;
+        break;
+      case 'disgusted':
+        weights.angry = 0.62;
+        weights.sad = 0.35;
+        weights.sneer = 0.85;
+        weights.squint = 0.78;
+        weights.browDown = 0.7;
+        weights.frown = 0.45;
+        exprHeadPitch = -0.05;
+        exprHeadRoll = -0.09;
+        break;
+      case 'pain':
+        weights.angry = 0.68;
+        weights.sad = 0.58;
+        weights.browSad = 0.95;
+        weights.squint = 0.92;
+        weights.blink = Math.max(weights.blink, 0.7);
+        weights.frown = 0.52;
+        weights.sneer = 0.14;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.48);
+        exprHeadPitch = 0.09;
+        exprHeadRoll = 0.1;
+        break;
+      case 'effort':
+        weights.angry = 0.75;
+        weights.browDown = 0.95;
+        weights.squint = 0.88;
+        weights.sneer = 0.28;
+        weights.frown = 0.42;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.42);
+        exprHeadPitch = 0.08;
+        break;
+      case 'smirk':
+        weights.happy = 0.52;
+        weights.smirk = 1.0;
+        weights.squint = 0.18;
+        exprHeadPitch = -0.04;
+        exprHeadRoll = -0.08;
+        break;
+      case 'focused':
+        weights.angry = 0.45;
+        weights.browDown = 0.82;
+        weights.squint = 0.58;
+        exprHeadPitch = 0.07;
+        break;
+      case 'tired':
+        weights.blink = Math.max(weights.blink, 0.64);
+        weights.sad = 0.38;
+        weights.browSad = 0.42;
+        weights.frown = 0.35;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.12);
+        exprHeadPitch = 0.15;
+        exprHeadRoll = 0.05;
+        break;
+      case 'dead':
+      case 'asleep':
+        weights.blink = 1.0;
+        weights.sad = 0.25;
+        weights.jawOpen = Math.max(weights.jawOpen, expression === 'dead' ? 0.42 : 0.06);
+        exprHeadPitch = expression === 'dead' ? 0.24 : 0.18;
+        exprHeadRoll = expression === 'dead' ? 0.16 : 0.08;
+        break;
+      case 'confused':
+        weights.surprised = 0.42;
+        weights.angry = 0.34;
+        weights.browSad = 0.6;
+        weights.smirk = 0.35;
+        exprHeadRoll = 0.12;
+        break;
+      case 'talking':
+        weights.happy = 0.18;
+        weights.smile = 0.22;
+        weights.jawOpen = Math.max(weights.jawOpen, 0.32);
+        break;
+      default:
+        break;
+    }
+
+    if (morphMeshes.length > 0) {
+      setMorphWeights(weights);
+    }
+    applyFacialHeadAndNeckAttitude();
+  };
+
+  const applyEyeLookAt = (worldTarget: THREE.Vector3) => {
+    _gazeLocalTarget.copy(worldTarget);
+    root.worldToLocal(_gazeLocalTarget);
+    const eyeY = facialMetrics ? facialMetrics.eyeY : (isHeadOnly ? 1.06 : targetH * 0.92);
+    const dx = _gazeLocalTarget.x;
+    const dy = _gazeLocalTarget.y - eyeY;
+    const dz = Math.max(0.45, _gazeLocalTarget.z);
+
+    // Compute natural gaze angles (+X is character's left -> positive yaw turns head/eyes left)
+    const rawYaw = Math.atan2(dx, dz);
+    const rawPitch = -Math.atan2(dy, dz);
+    const eyeYawNorm = THREE.MathUtils.clamp(rawYaw / 0.55, -1, 1);
+    const eyePitchNorm = THREE.MathUtils.clamp(-rawPitch / 0.42, -1, 1);
+
+    if (morphMeshes.length > 0) {
+      setMorphWeights({
+        eyeLookLeft: eyeYawNorm > 0 ? eyeYawNorm : 0,
+        eyeLookRight: eyeYawNorm < 0 ? -eyeYawNorm : 0,
+        eyeLookUp: eyePitchNorm > 0 ? eyePitchNorm : 0,
+        eyeLookDown: eyePitchNorm < 0 ? -eyePitchNorm : 0
+      });
+    }
+
+    // Subtle natural head & neck follow so Eye Gaze X/Y is unmistakably alive at every camera distance
+    lastGazeYaw = THREE.MathUtils.clamp(rawYaw * 0.58, -0.44, 0.44);
+    lastGazePitch = THREE.MathUtils.clamp(rawPitch * 0.45, -0.24, 0.24);
+    applyFacialHeadAndNeckAttitude();
   };
 
   return {
@@ -1953,6 +2134,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     sampleClipAtTime,
     applyProceduralMixamoPose,
     applyFacialExpression,
+    applyEyeLookAt,
     rebuildGear,
     setBonePoseOverrides,
     setWireframe(enabled: boolean) {

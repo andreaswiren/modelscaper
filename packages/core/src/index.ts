@@ -5,6 +5,7 @@ export * from './pbrTextures';
 export * from './gear';
 export * from './mesh2motionRetarget';
 export * from './autoRigger';
+export * from './facialMorphs';
 export * from './externalGlb';
 export * from './humanoid';
 export * from './quadruped';

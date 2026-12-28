@@ -4868,44 +4868,42 @@ registry.register(new MyNewProviderAdapter());`,
                                               type="button"
                                               variant="ghost"
                                               size="xs"
-                                              className="h-5 px-1.5 text-[10px]"
                                               onClick={() => copyToClipboard(reqJson, `req-${ev.id}`)}
                                             >
                                               {copiedKey === `req-${ev.id}` ? (
-                                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                                <Check className="h-3.5 w-3.5 text-emerald-400" />
                                               ) : (
-                                                <Copy className="h-2.5 w-2.5" />
+                                                <Copy className="h-3.5 w-3.5" />
                                               )}
                                               {copiedKey === `req-${ev.id}` ? 'Copied' : 'Copy JSON'}
                                             </Button>
                                           </div>
-                                          <pre className="m-0 max-h-56 overflow-auto p-2.5 font-mono text-[10.5px] leading-relaxed text-sky-300">
+                                          <pre className="m-0 max-h-56 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed text-sky-300">
                                             <code>{reqJson}</code>
                                           </pre>
                                         </div>
 
                                         {/* Response Payload */}
                                         <div className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border/80 bg-zinc-950">
-                                          <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/40 px-2.5 py-1">
-                                            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                          <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/40 px-2.5 py-1.5">
+                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                                               Response Payload (Received)
                                             </span>
                                             <Button
                                               type="button"
                                               variant="ghost"
                                               size="xs"
-                                              className="h-5 px-1.5 text-[10px]"
                                               onClick={() => copyToClipboard(resJson, `res-${ev.id}`)}
                                             >
                                               {copiedKey === `res-${ev.id}` ? (
-                                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                                <Check className="h-3.5 w-3.5 text-emerald-400" />
                                               ) : (
-                                                <Copy className="h-2.5 w-2.5" />
+                                                <Copy className="h-3.5 w-3.5" />
                                               )}
                                               {copiedKey === `res-${ev.id}` ? 'Copied' : 'Copy JSON'}
                                             </Button>
                                           </div>
-                                          <pre className="m-0 max-h-56 overflow-auto p-2.5 font-mono text-[10.5px] leading-relaxed text-emerald-300">
+                                          <pre className="m-0 max-h-56 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed text-emerald-300">
                                             <code>{resJson}</code>
                                           </pre>
                                         </div>
@@ -4930,16 +4928,16 @@ registry.register(new MyNewProviderAdapter());`,
                       <CardHeader>
                         <CardTitle className="flex-wrap gap-2">
                           <span className="inline-flex items-center gap-1.5">
-                            <Terminal className="h-3.5 w-3.5 text-sky-400" /> MCP Server &amp; Agent Discovery
+                            <Terminal className="h-4 w-4 text-sky-400" /> MCP Server &amp; Agent Discovery
                           </span>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-2">
                             <a
                               href="/llms.txt"
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex h-6 items-center gap-1 rounded border border-border bg-secondary/40 px-2 text-[11px] font-medium normal-case tracking-normal text-sky-300 hover:bg-accent"
+                              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-secondary/45 px-3 text-[12.5px] font-medium normal-case tracking-normal text-sky-300 hover:bg-accent"
                             >
-                              <FileText className="h-3 w-3" /> Open /llms.txt <ExternalLink className="h-2.5 w-2.5" />
+                              <FileText className="h-3.5 w-3.5" /> Open /llms.txt <ExternalLink className="h-3 w-3" />
                             </a>
                             <Button
                               type="button"

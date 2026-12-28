@@ -364,11 +364,11 @@ export const GearWardrobePanel: React.FC<GearWardrobePanelProps> = ({
                     type="button"
                     variant={forgeProgress.failed > 0 ? 'active' : 'ghost'}
                     size="xs"
-                    className="h-5 shrink-0 gap-1 px-1.5 text-[9.5px]"
+                    className="shrink-0 gap-1.5"
                     onClick={handleRetryForge}
                     title="Clear local gear GLB cache and re-forge equipped pieces"
                   >
-                    <RefreshCw className="h-2.5 w-2.5" />
+                    <RefreshCw className="h-3.5 w-3.5" />
                     <span>{forgeProgress.failed > 0 ? 'Retry Forge' : 'Re-forge'}</span>
                   </Button>
                 )}
