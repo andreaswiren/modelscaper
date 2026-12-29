@@ -1973,6 +1973,9 @@ export const App: React.FC = () => {
 
   const handleSelectMode = (mode: StudioMode, isMobileTap = false) => {
     if (isMobileTap) {
+      if (mode !== 'ai' && mode !== 'review' && centerCanvasView !== 'studio') {
+        setCenterCanvasView('studio');
+      }
       if (activeMode === mode && mobileSheet !== 'collapsed') {
         setMobileSheet('collapsed');
       } else {
@@ -2942,7 +2945,7 @@ export const App: React.FC = () => {
           <div className="ms-brand-badge">
             <Box size={14} color="#fff" />
           </div>
-          <span className="truncate font-semibold tracking-tight text-foreground">
+          <span className="ms-brand-title truncate font-semibold tracking-tight text-foreground">
             {authState?.studioTitle || 'ModelScaper'}
           </span>
           <span className="ms-asset-pill ms-desktop-only" title={`${spec.name} · v${spec.version}`}>
@@ -3037,34 +3040,48 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT: Compact Utilities (Mobile Canvas/Stage Toggles, Agent, ⌘K, Notification Bell, Settings, Account, Export Pack/GLB) */}
+        {/* RIGHT: Compact Utilities (Mobile 3-Way Canvas Switcher, Stage Pill, Search/⌘K, Notification Bell, Settings, Account, Export) */}
         <div className="ms-topbar-actions">
-          {/* Mobile Canvas View Quick Cycle */}
-          <Button
-            size="xs"
-            variant={centerCanvasView === 'studio' ? 'outline' : 'default'}
-            className="ms-mobile-only gap-1"
-            onClick={() =>
-              setCenterCanvasView((v) => (v === 'studio' ? 'board' : v === 'board' ? 'gallery' : 'studio'))
-            }
-            title="Switch Canvas (3D Studio / Workflow Board / 4-View Mockups)"
-          >
-            {centerCanvasView === 'board' ? (
-              <GitBranch size={11} />
-            ) : centerCanvasView === 'gallery' ? (
-              <Images size={11} />
-            ) : (
-              <Box size={11} />
-            )}
-            <span>{centerCanvasView === 'board' ? 'Board' : centerCanvasView === 'gallery' ? 'Mockups' : '3D'}</span>
-          </Button>
+          {/* Mobile Explicit 3-Way Canvas View Switcher [3D | Board | Gallery] */}
+          <div className="ms-mobile-only ms-mobile-view-seg" role="group" aria-label="Mobile Canvas Switcher">
+            <button
+              type="button"
+              onClick={() => setCenterCanvasView('studio')}
+              className={cn('ms-mobile-view-btn', centerCanvasView === 'studio' && 'active')}
+            >
+              <Box size={11} className="hidden min-[440px]:inline" />
+              <span>3D</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSheet('collapsed');
+                setCenterCanvasView('board');
+              }}
+              className={cn('ms-mobile-view-btn', centerCanvasView === 'board' && 'active')}
+            >
+              <GitBranch size={11} className="hidden min-[440px]:inline" />
+              <span>Board</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSheet('collapsed');
+                setCenterCanvasView('gallery');
+              }}
+              className={cn('ms-mobile-view-btn', centerCanvasView === 'gallery' && 'active')}
+            >
+              <Images size={11} className="hidden min-[440px]:inline" />
+              <span>Gallery</span>
+            </button>
+          </div>
 
           {/* Mobile Stage Quick Cycle Pill */}
           {centerCanvasView === 'studio' && (
             <Button
               size="xs"
               variant={activeStageMode === 'studio' ? 'outline' : activeStageMode === 'quad' ? 'active' : 'success'}
-              className="ms-mobile-only gap-1"
+              className="ms-mobile-only h-[30px] gap-1 px-2 text-[11px]"
               onClick={handleCycleMobileStage}
               title="Cycle Stage Mode (Studio / 4-View / 2D Run / Stride / Dungeon)"
             >
@@ -3073,16 +3090,17 @@ export const App: React.FC = () => {
             </Button>
           )}
 
-          {/* ⌘K Command Palette */}
+          {/* Search / ⌘K Command Palette (no duplicate ⌘ ⌘K on mobile!) */}
           <Button
             size="xs"
             variant="outline"
             onClick={() => setCmdOpen(true)}
             title="Command Palette (Cmd/Ctrl+K)"
-            className="gap-1 border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:text-zinc-50"
+            aria-label="Command Palette"
+            className="h-[30px] gap-1 border-zinc-800 bg-zinc-900/80 px-2 text-zinc-300 hover:text-zinc-50"
           >
-            <Command size={12} />
-            <span className="font-mono text-[11px]">⌘K</span>
+            <Search size={12.5} />
+            <span className="ms-desktop-only font-mono text-[11px]">⌘K</span>
           </Button>
 
           {/* Live Notification Bell + Floating Popover */}
@@ -3090,7 +3108,7 @@ export const App: React.FC = () => {
             <Button
               size="iconXs"
               variant={notifOpen ? 'active' : 'outline'}
-              className="relative border-zinc-800 bg-zinc-900/80"
+              className="relative h-[30px] w-[30px] border-zinc-800 bg-zinc-900/80"
               aria-label="Studio Notifications"
               title="Live Studio Notifications & Alert Feed"
               onClick={() => {
@@ -3213,7 +3231,7 @@ export const App: React.FC = () => {
           <Button
             size="xs"
             variant="outline"
-            className="gap-1.5 border-zinc-800 bg-zinc-900/80"
+            className="h-[30px] gap-1.5 border-zinc-800 bg-zinc-900/80 px-2"
             onClick={() => openSettings('general')}
             title="Unified Settings Center (Providers, AI LLMs, Security, Tokens, Alerts & Audit)"
           >
@@ -3592,13 +3610,14 @@ export const App: React.FC = () => {
                 onAskAgentAboutWorkflow={() => {
                   setActiveMode('ai');
                   setLeftDockOpen(true);
+                  setMobileSheet('half');
                 }}
               />
             </div>
           )}
 
           {centerCanvasView === 'gallery' && (
-            <div className="absolute inset-0 z-30 bg-[#0b0b0e]">
+            <div className="absolute inset-0 z-30 touch-pan-y bg-[#0b0b0e]">
               <PipelineMockupGallery
                 spec={spec}
                 initialPrompt={mockupSeedPrompt}
@@ -3664,7 +3683,7 @@ export const App: React.FC = () => {
                     title="Real-Time Shadowing Options (Model & Environment: Stride, 2D Run, Dungeon)"
                   >
                     <Sun size={12} />
-                    <span>Shadows</span>
+                    <span className="hidden min-[420px]:inline">Shadows</span>
                   </button>
                   <button
                     type="button"
@@ -3739,15 +3758,15 @@ export const App: React.FC = () => {
               </div>
 
               {/* Top-Right Telemetry & Active Stage HUD */}
-              <div className="ms-hud-group">
+              <div className="ms-hud-group shrink-0">
                 {platformerHud && overlays.platformerMode !== 'off' && (
-                  <Badge variant="success" className="h-6 bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md tabular-nums">
+                  <Badge variant="success" className="ms-desktop-only h-6 bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md tabular-nums">
                     <Gamepad2 size={12} /> {platformerHud.zoneLabel} · 🪙 {platformerHud.coins}/{platformerHud.totalCoins} · ⭐{' '}
                     {platformerHud.score}
                   </Badge>
                 )}
                 {courseZone && overlays.obstacleCourseMode === 'auto_run' && (
-                  <Badge variant="success" className="h-6 bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md">
+                  <Badge variant="success" className="ms-desktop-only h-6 bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md">
                     <Footprints size={12} /> {courseZone}
                   </Badge>
                 )}
@@ -3755,16 +3774,17 @@ export const App: React.FC = () => {
                   size="xs"
                   variant={qaReport.overall === 'pass' ? 'success' : qaReport.overall === 'fail' ? 'destructive' : 'outline'}
                   className={cn(
-                    'rounded-full bg-zinc-950/82 backdrop-blur-md tabular-nums',
+                    'h-7 rounded-full bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md tabular-nums',
                     qaReport.overall === 'warn' && 'border-amber-500/45 text-amber-300 hover:bg-amber-500/15'
                   )}
                   onClick={() => {
                     setRightTab('qa');
                     setLeftDockOpen(true);
                     setActiveMode('review');
+                    setMobileSheet('half');
                   }}
                 >
-                  <ShieldCheck size={12} /> {qaReport.overall.toUpperCase()} · {metrics.triangles.toLocaleString()} tris
+                  <ShieldCheck size={11.5} /> {qaReport.overall.toUpperCase()} · {metrics.triangles.toLocaleString()}
                 </Button>
                 <Badge
                   variant="outline"
@@ -3871,16 +3891,27 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            {/* MOBILE THUMB-FRIENDLY CAMERA ANGLE & AUTO-ORBIT BAR */}
+            {/* MOBILE THUMB-FRIENDLY PLAY/PAUSE, CAMERA ANGLE & AUTO-ORBIT BAR */}
             {!overlays.playMode && overlays.obstacleCourseMode !== 'manual' && overlays.platformerMode !== 'manual' && (
-              <div className="ms-mobile-cam-bar" role="toolbar" aria-label="Mobile Camera Angles & Auto-Orbit">
+              <div className="ms-mobile-cam-bar" role="toolbar" aria-label="Mobile Playback, Camera Angles & Auto-Orbit">
+                <button
+                  type="button"
+                  className={cn('ms-mobile-cam-pill', playing && 'active')}
+                  onClick={() => {
+                    setScrubTime(null);
+                    setPlaying((p) => !p);
+                  }}
+                  aria-label={playing ? 'Pause Animation' : 'Play Animation'}
+                >
+                  {playing ? <Pause size={12.5} /> : <Play size={12.5} />}
+                </button>
                 <button
                   type="button"
                   className={cn('ms-mobile-cam-pill', overlays.autoOrbit && 'spin-active')}
                   onClick={toggleAutoOrbit}
                   aria-pressed={overlays.autoOrbit}
                 >
-                  <RotateCw size={13} className={overlays.autoOrbit ? 'animate-spin' : ''} />
+                  <RotateCw size={12.5} className={overlays.autoOrbit ? 'animate-spin' : ''} />
                   <span>{overlays.autoOrbit ? 'Spin' : 'Orbit'}</span>
                 </button>
                 {overlays.autoOrbit && (

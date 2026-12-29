@@ -1455,23 +1455,23 @@ export const PipelineMockupGallery: React.FC<PipelineMockupGalleryProps> = ({
   };
 
   return (
-    <div className="flex flex-col w-full h-full bg-[#0b0b0f] text-zinc-100 rounded-xl border border-[#23232d] overflow-y-auto">
+    <div className="flex flex-col w-full h-full min-h-0 touch-pan-y bg-[#0b0b0f] text-zinc-100 rounded-none sm:rounded-xl border-0 sm:border border-[#23232d] overflow-y-auto">
       {/* Studio Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-[#111118] border-b border-[#22222d]">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-violet-600/20 border border-violet-500/40 text-violet-300">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 sm:px-5 py-3 bg-[#111118] border-b border-[#22222d]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-violet-600/20 border border-violet-500/40 text-violet-300 shrink-0">
             <Layers className="w-4 h-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-[15px] font-bold tracking-tight text-white">
-                charpipe 4-View Mockup-First 3D Character Pipeline
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-[13.5px] sm:text-[15px] font-bold tracking-tight text-white">
+                charpipe 4-View Mockup Pipeline
               </h2>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10.5px] font-semibold text-emerald-300">
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-semibold text-emerald-300">
                 38° A-Pose + &lt;0.5° Sync
               </span>
             </div>
-            <p className="text-[12px] text-zinc-400">
+            <p className="hidden sm:block text-[12px] text-zinc-400">
               Generate 3 calibrated 4-view orthographic turnarounds (FRONT | LEFT | BACK | RIGHT), pick your silhouette, and set the 5-stage 3D character rig &amp; motion pack in motion.
             </p>
           </div>
@@ -1481,20 +1481,20 @@ export const PipelineMockupGallery: React.FC<PipelineMockupGalleryProps> = ({
           <button
             type="button"
             onClick={() => onOpenWorkflowBoard(promptInput)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#242432] border border-[#2f2f3f] text-[12px] font-medium text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#242432] border border-[#2f2f3f] text-[11.5px] font-medium text-zinc-200 transition-colors cursor-pointer"
           >
             <Wand2 className="w-3.5 h-3.5 text-violet-400" />
-            <span>Open Node Workflow Board</span>
+            <span>Workflow Board</span>
           </button>
         )}
       </div>
 
-      <div className="p-5 space-y-5">
+      <div className="p-3 sm:p-5 space-y-4 sm:space-y-5">
         {/* Prompt Composer + 6 Archetype Presets */}
-        <div className="rounded-xl bg-[#14141c] border border-[#262633] p-4 space-y-3.5 shadow-lg">
+        <div className="rounded-xl bg-[#14141c] border border-[#262633] p-3 sm:p-4 space-y-3 shadow-lg">
           <div className="flex flex-col lg:flex-row gap-3">
             <div className="flex-1 space-y-1.5">
-              <label className="text-[11.5px] font-semibold uppercase tracking-wider text-zinc-400">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 Plain-English Character Concept &amp; Outfit Prompt
               </label>
               <textarea
@@ -1502,7 +1502,7 @@ export const PipelineMockupGallery: React.FC<PipelineMockupGalleryProps> = ({
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
                 placeholder="Describe character archetype, armor/clothes, hair, palette, and weapons..."
-                className="w-full rounded-lg bg-[#1c1c26] border border-[#2f2f3e] focus:border-violet-400 focus:outline-none px-3 py-2 text-[13px] text-zinc-100 resize-none"
+                className="w-full touch-auto rounded-lg bg-[#1c1c26] border border-[#2f2f3e] focus:border-violet-400 focus:outline-none px-3 py-2 text-[13px] text-zinc-100 resize-none"
               />
             </div>
 
@@ -1511,7 +1511,7 @@ export const PipelineMockupGallery: React.FC<PipelineMockupGalleryProps> = ({
                 type="button"
                 disabled={isGeneratingMockups}
                 onClick={() => handleGenerateMockups()}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-[13px] font-bold shadow-lg shadow-violet-950/50 border border-violet-400/40 transition-all cursor-pointer"
+                className="w-full lg:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-[12.5px] sm:text-[13px] font-bold shadow-lg shadow-violet-950/50 border border-violet-400/40 transition-all cursor-pointer"
               >
                 {isGeneratingMockups ? (
                   <>

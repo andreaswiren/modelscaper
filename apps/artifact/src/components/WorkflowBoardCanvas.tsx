@@ -196,9 +196,9 @@ function buildTemplates(spec: AssetSpec): WorkflowTemplate[] {
           title: 'Prompt',
           subtitle: 'The instruction for the model.',
           captionIcon: 'prompt',
-          x: 54,
-          y: 86,
-          width: 276,
+          x: 48,
+          y: 52,
+          width: 286,
           inputs: [],
           outputs: [{ id: 'out-prompt', label: 'Prompt', type: 'prompt', offsetY: 54 }],
           promptText:
@@ -213,9 +213,9 @@ function buildTemplates(spec: AssetSpec): WorkflowTemplate[] {
           title: 'First frame / Character Rig',
           subtitle: 'The frame & rigged character the clip starts on.',
           captionIcon: 'image',
-          x: 54,
-          y: 288,
-          width: 276,
+          x: 48,
+          y: 332,
+          width: 286,
           inputs: [],
           outputs: [{ id: 'out-frame', label: 'First Frame', type: 'image', offsetY: 46 }],
           params: {
@@ -234,8 +234,8 @@ function buildTemplates(spec: AssetSpec): WorkflowTemplate[] {
           title: 'Animate A Character · Kimodo-SOMA-RP-v1.2',
           subtitle: 'NVIDIA Kimodo 65-Bone Diffusion',
           captionIcon: 'video',
-          x: 530,
-          y: 56,
+          x: 520,
+          y: 52,
           width: 304,
           inputs: [
             { id: 'in-prompt', label: 'Prompt', type: 'prompt', offsetY: 368 },
@@ -937,6 +937,55 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
     cursorY: number;
   } | null>(null);
 
+  const pinchRef = useRef<{
+    initialDist: number;
+    initialZoom: number;
+    midX: number;
+    midY: number;
+    worldMidX: number;
+    worldMidY: number;
+  } | null>(null);
+
+  const fitNodesListToViewport = useCallback((targetNodes: WorkflowNodeData[]) => {
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (!rect || rect.width < 40 || rect.height < 40 || targetNodes.length === 0) {
+      return false;
+    }
+    const minX = Math.min(...targetNodes.map((n) => n.x));
+    const minY = Math.min(...targetNodes.map((n) => n.y));
+    const maxX = Math.max(...targetNodes.map((n) => n.x + n.width));
+    const maxY = Math.max(
+      ...targetNodes.map((n) => n.y + (n.kind === 'kimodo_animate' ? 560 : 265))
+    );
+    const padX = rect.width < 640 ? 44 : 110;
+    const padY = rect.width < 640 ? 96 : 130;
+    const contentW = Math.max(300, maxX - minX + padX);
+    const contentH = Math.max(260, maxY - minY + padY);
+    const targetZoom = Math.min(
+      1.15,
+      Math.max(0.32, Math.min(rect.width / contentW, (rect.height - 56) / contentH))
+    );
+    const z = Number(targetZoom.toFixed(2));
+    setZoom(z);
+    setPan({
+      x: Math.round((rect.width - (maxX - minX) * z) / 2 - minX * z),
+      y: Math.max(12, Math.round((rect.height - 48 - (maxY - minY) * z) / 2 - minY * z))
+    });
+    return true;
+  }, []);
+
+  // Auto-fit entire node graph automatically on narrow/mobile viewports (< 768px) on initial mount
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      const rect = boardRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 40 && rect.width < 768) {
+        fitNodesListToViewport(nodes);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Sync external activeTemplateId prop when changed by parent
   useEffect(() => {
     if (
@@ -948,12 +997,15 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
       setSelectedTemplateId(tpl.id);
       setNodes(tpl.nodes);
       setEdges(tpl.edges);
-      setZoom(tpl.defaultZoom);
-      setPan(tpl.defaultPan);
       setNodeStatuses({});
       setNodeOutputs({});
+      const rect = boardRef.current?.getBoundingClientRect();
+      if (!rect || rect.width >= 768 || !fitNodesListToViewport(tpl.nodes)) {
+        setZoom(tpl.defaultZoom);
+        setPan(tpl.defaultPan);
+      }
     }
-  }, [activeTemplateId, selectedTemplateId, templates]);
+  }, [activeTemplateId, selectedTemplateId, templates, fitNodesListToViewport]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -969,14 +1021,17 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
       setSelectedTemplateId(tpl.id);
       setNodes(tpl.nodes);
       setEdges(tpl.edges);
-      setZoom(tpl.defaultZoom);
-      setPan(tpl.defaultPan);
       setNodeStatuses({});
       setNodeOutputs({});
       setShowTemplateMenu(false);
+      const rect = boardRef.current?.getBoundingClientRect();
+      if (!rect || rect.width >= 768 || !fitNodesListToViewport(tpl.nodes)) {
+        setZoom(tpl.defaultZoom);
+        setPan(tpl.defaultPan);
+      }
       onTemplateChange?.(tpl.id);
     },
-    [templates, onTemplateChange]
+    [templates, onTemplateChange, fitNodesListToViewport]
   );
 
   // Escape cancels wire connection & menus
@@ -993,9 +1048,10 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Mouse move / up handlers for canvas panning, node dragging & wire drawing
+  // Mouse/touch pointer move / up handlers for canvas panning, node dragging & wire drawing
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
+      if (pinchRef.current) return;
       if (draggingCanvas) {
         setPan({
           x: draggingCanvas.origPanX + (e.clientX - draggingCanvas.startClientX),
@@ -1030,9 +1086,11 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
 
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
   }, [draggingCanvas, draggingNode, connectingFrom, pan, zoom]);
 
@@ -1042,9 +1100,9 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
       const rect = boardRef.current?.getBoundingClientRect();
       if (!rect) return;
 
-      // Support Ctrl+wheel zoom and smooth wheel zoom (45% to 140%)
+      // Support Ctrl+wheel zoom and smooth wheel zoom (32% to 140%)
       const factor = e.deltaY < 0 ? 1.08 : 0.925;
-      const nextZoom = Math.min(1.4, Math.max(0.45, Number((zoom * factor).toFixed(3))));
+      const nextZoom = Math.min(1.4, Math.max(0.32, Number((zoom * factor).toFixed(3))));
       const mouseX = e.clientX - rect.left;
       const mouseY = e.clientY - rect.top;
 
@@ -1061,28 +1119,11 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
   );
 
   const fitCanvasToNodes = useCallback(() => {
-    const rect = boardRef.current?.getBoundingClientRect();
-    if (!rect || nodes.length === 0) {
+    if (!fitNodesListToViewport(nodes)) {
       setZoom(1);
       setPan({ x: 48, y: 48 });
-      return;
     }
-    const minX = Math.min(...nodes.map((n) => n.x));
-    const minY = Math.min(...nodes.map((n) => n.y));
-    const maxX = Math.max(...nodes.map((n) => n.x + n.width));
-    const maxY = Math.max(...nodes.map((n) => n.y + (n.kind === 'kimodo_animate' ? 560 : 250)));
-    const contentW = Math.max(320, maxX - minX + 120);
-    const contentH = Math.max(280, maxY - minY + 140);
-    const targetZoom = Math.min(
-      1.15,
-      Math.max(0.45, Math.min(rect.width / contentW, (rect.height - 90) / contentH))
-    );
-    setZoom(Number(targetZoom.toFixed(2)));
-    setPan({
-      x: Math.round((rect.width - (maxX - minX) * targetZoom) / 2 - minX * targetZoom),
-      y: Math.round((rect.height - (maxY - minY) * targetZoom) / 2 - minY * targetZoom)
-    });
-  }, [nodes]);
+  }, [nodes, fitNodesListToViewport]);
 
   const organizeNodes = useCallback(() => {
     // Compute topological depth of each node and arrange cleanly in columns
@@ -1111,13 +1152,17 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
       const idx = siblings.findIndex((s) => s.id === n.id);
       return {
         ...n,
-        x: 56 + col * 340,
-        y: 80 + idx * 230
+        x: 48 + col * 344,
+        y: 64 + idx * 288
       };
     });
     setNodes(updated);
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (rect && rect.width < 768) {
+      fitNodesListToViewport(updated);
+    }
     showToast('Organized workflow nodes into clean topological columns.');
-  }, [nodes, edges, showToast]);
+  }, [nodes, edges, showToast, fitNodesListToViewport]);
 
   const getPortCanvasCoords = useCallback(
     (nodeId: string, portId: string, side: 'in' | 'out'): { x: number; y: number } | null => {
@@ -1491,29 +1536,29 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
   const bgOffsetY = Math.round(pan.y % dotSpacing);
 
   return (
-    <div className="relative flex flex-col w-full h-full min-h-[620px] bg-[#0b0b0e] text-zinc-100 select-none overflow-hidden rounded-xl border border-[#23232b]">
+    <div className="relative flex flex-col w-full h-full min-h-0 bg-[#0b0b0e] text-zinc-100 select-none overflow-hidden rounded-none sm:rounded-xl border-0 sm:border border-[#23232b]">
       {/* Top Layer.ai Workflow Header Bar */}
-      <div className="relative z-30 flex items-center justify-between gap-3 px-4 py-2.5 bg-[#101015]/95 border-b border-[#22222a] backdrop-blur-md">
+      <div className="relative z-30 flex items-center justify-between gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 bg-[#101015]/95 border-b border-[#22222a] backdrop-blur-md">
         {/* Left: Workflow Title + 5-Template Switcher */}
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-[#1c1c24] border border-[#2d2d38] text-violet-400 shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="hidden min-[380px]:flex items-center justify-center w-7 h-7 rounded-lg bg-[#1c1c24] border border-[#2d2d38] text-violet-400 shrink-0">
             <Share2 className="w-3.5 h-3.5" />
           </div>
 
-          <div className="relative">
+          <div className="relative min-w-0 flex-1 sm:flex-initial">
             <button
               type="button"
               onClick={() => setShowTemplateMenu((v) => !v)}
-              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#17171f] hover:bg-[#1f1f29] border border-[#2a2a35] text-[13px] font-semibold text-zinc-100 transition-colors cursor-pointer"
+              className="w-full sm:w-auto flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#17171f] hover:bg-[#1f1f29] border border-[#2a2a35] text-[12px] sm:text-[13px] font-semibold text-zinc-100 transition-colors cursor-pointer min-w-0"
             >
-              <span className="truncate max-w-[290px] sm:max-w-[390px]">
+              <span className="truncate sm:max-w-[390px]">
                 {activeTemplate.title}
               </span>
               <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             </button>
 
             {showTemplateMenu && (
-              <div className="absolute left-0 mt-1.5 w-[390px] rounded-xl bg-[#15151c] border border-[#2c2c38] shadow-2xl p-1.5 z-50">
+              <div className="fixed sm:absolute left-2.5 right-2.5 top-[92px] sm:top-auto sm:left-0 sm:right-auto sm:mt-1.5 sm:w-[390px] max-h-[70dvh] overflow-y-auto touch-pan-y rounded-xl bg-[#15151c] border border-[#2c2c38] shadow-2xl p-1.5 z-50">
                 <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
                   1-Click Layer.ai &amp; charpipe Workflow Templates
                 </div>
@@ -1532,7 +1577,7 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12.5px] font-semibold">{tpl.title}</span>
+                        <span className="text-[12px] sm:text-[12.5px] font-semibold truncate">{tpl.title}</span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#242430] text-violet-300 font-medium shrink-0">
                           {tpl.shortBadge}
                         </span>
@@ -1548,14 +1593,14 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
           </div>
 
           {/* Published Emerald Pill matching image_2.png */}
-          <div className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#171b1e] border border-[#263238] text-[11.5px] font-medium text-zinc-200">
+          <div className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#171b1e] border border-[#263238] text-[11.5px] font-medium text-zinc-200 shrink-0">
             <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#22c55e]" />
             <span>Published</span>
           </div>
         </div>
 
         {/* Right: Mockup Studio shortcut, Purple Run Button, Open 3D Viewport */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {onOpenMockupGallery && (
             <button
               type="button"
@@ -1566,20 +1611,20 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
                   'Dark Crimson Endboss Warlord like Ganon with glowing runes & cape';
                 onOpenMockupGallery(p);
               }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#191922] hover:bg-[#232330] border border-[#2d2d3b] text-[12px] font-medium text-emerald-300 transition-colors cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#191922] hover:bg-[#232330] border border-[#2d2d3b] text-[12px] font-medium text-emerald-300 transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>4-View Mockups</span>
             </button>
           )}
 
-          {/* Purple Run Button matching Layer.ai */}
+          {/* Purple Run Button matching Layer.ai — always visible on mobile & desktop */}
           <button
             type="button"
             disabled={isRunningWorkflow}
             onClick={() => void runWorkflow()}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12.5px] font-semibold text-white transition-all cursor-pointer shadow-lg',
+              'inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[12px] sm:text-[12.5px] font-semibold text-white transition-all cursor-pointer shadow-lg whitespace-nowrap',
               isRunningWorkflow
                 ? 'bg-violet-700/80 border border-violet-400/50 cursor-wait'
                 : 'bg-[#7c3aed] hover:bg-[#8b5cf6] border border-violet-400/40 shadow-violet-950/50'
@@ -1588,7 +1633,7 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
             {isRunningWorkflow ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Running…</span>
+                <span>Run…</span>
               </>
             ) : (
               <>
@@ -1602,7 +1647,8 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
             <button
               type="button"
               onClick={onOpenIn3DStudio}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181820] hover:bg-[#23232f] border border-[#2e2e3c] text-[12px] font-medium text-zinc-200 transition-colors cursor-pointer"
+              title="Open in 3D Viewport"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#181820] hover:bg-[#23232f] border border-[#2e2e3c] text-[12px] font-medium text-zinc-200 transition-colors cursor-pointer"
             >
               <Box className="w-3.5 h-3.5 text-sky-400" />
               <span className="hidden sm:inline">Open 3D Viewport</span>
@@ -1611,13 +1657,13 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
         </div>
       </div>
 
-      {/* Port Legend Strip */}
-      <div className="relative z-20 flex items-center justify-between px-4 py-1.5 bg-[#0e0e13]/90 border-b border-[#1c1c24] text-[11px] text-zinc-400">
-        <div className="flex items-center gap-3 flex-wrap">
+      {/* Single-Row Scrollable Port Legend Strip */}
+      <div className="relative z-20 flex items-center justify-between px-3 sm:px-4 py-1 sm:py-1.5 bg-[#0e0e13]/90 border-b border-[#1c1c24] text-[10.5px] sm:text-[11px] text-zinc-400 overflow-x-auto touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex items-center gap-3 whitespace-nowrap pr-2">
           {(Object.keys(PORT_META) as WorkflowPortType[]).map((pt) => {
             const m = PORT_META[pt];
             return (
-              <span key={pt} className="inline-flex items-center gap-1.5">
+              <span key={pt} className="inline-flex items-center gap-1.5 shrink-0">
                 <span
                   className="inline-flex items-center justify-center w-4 h-4 rounded-[4px] text-[9.5px] font-bold text-slate-950"
                   style={{ backgroundColor: m.color }}
@@ -1629,16 +1675,64 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
             );
           })}
         </div>
-        <div className="hidden lg:block text-zinc-500">
+        <div className="hidden lg:block text-zinc-500 whitespace-nowrap shrink-0">
           Click any right output port → left input port to wire nodes · Drag canvas to pan
         </div>
       </div>
 
-      {/* Main Obsidian Radial Dot-Grid Board Surface */}
+      {/* Main Obsidian Radial Dot-Grid Board Surface (1-finger pan + 2-finger pinch zoom) */}
       <div
         ref={boardRef}
         onWheel={handleWheel}
+        onTouchStart={(e) => {
+          if (e.touches.length === 2 && boardRef.current) {
+            const t0 = e.touches[0];
+            const t1 = e.touches[1];
+            const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+            if (dist > 8) {
+              const rect = boardRef.current.getBoundingClientRect();
+              const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+              const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+              setDraggingCanvas(null);
+              setDraggingNode(null);
+              pinchRef.current = {
+                initialDist: dist,
+                initialZoom: zoom,
+                midX,
+                midY,
+                worldMidX: (midX - pan.x) / zoom,
+                worldMidY: (midY - pan.y) / zoom
+              };
+            }
+          }
+        }}
+        onTouchMove={(e) => {
+          if (e.touches.length === 2 && pinchRef.current && boardRef.current) {
+            const t0 = e.touches[0];
+            const t1 = e.touches[1];
+            const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+            const p = pinchRef.current;
+            const rect = boardRef.current.getBoundingClientRect();
+            const curMidX = (t0.clientX + t1.clientX) / 2 - rect.left;
+            const curMidY = (t0.clientY + t1.clientY) / 2 - rect.top;
+            const nextZoom = Math.min(
+              1.4,
+              Math.max(0.32, Number((p.initialZoom * (dist / p.initialDist)).toFixed(3)))
+            );
+            setZoom(nextZoom);
+            setPan({
+              x: Math.round(curMidX - p.worldMidX * nextZoom),
+              y: Math.round(curMidY - p.worldMidY * nextZoom)
+            });
+          }
+        }}
+        onTouchEnd={(e) => {
+          if (e.touches.length < 2) {
+            pinchRef.current = null;
+          }
+        }}
         onPointerDown={(e) => {
+          if (pinchRef.current) return;
           if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasBg === 'true') {
             setConnectingFrom(null);
             setShowTemplateMenu(false);
@@ -1660,7 +1754,7 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
           backgroundPosition: `${bgOffsetX}px ${bgOffsetY}px`
         }}
         className={cn(
-          'relative flex-1 w-full h-full overflow-hidden',
+          'relative flex-1 w-full h-full min-h-0 overflow-hidden touch-none',
           draggingCanvas ? 'cursor-grabbing' : 'cursor-grab'
         )}
       >
@@ -1916,8 +2010,8 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
                       <div className="text-[11.5px] text-zinc-400 font-medium">
                         {node.subtitle}
                       </div>
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-16 h-16 rounded-lg overflow-hidden border border-[#32323e] shrink-0 bg-[#111116]">
+                      <div className="flex items-center gap-2">
+                        <div className="w-12 h-12 rounded-lg overflow-hidden border border-[#32323e] shrink-0 bg-[#111116]">
                           <HeroCoverPreview
                             primaryColor={previewPrimary}
                             accentColor={previewAccent}
@@ -1936,12 +2030,12 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
                               BASE_RIG_CHOICES[(idx + 1) % BASE_RIG_CHOICES.length];
                             updateNodeParam(node.id, 'baseRig', nextRig);
                           }}
-                          className="flex flex-col items-center justify-center w-16 h-16 rounded-lg bg-[#22222b] hover:bg-[#2a2a35] border border-dashed border-[#363645] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
+                          className="flex flex-col items-center justify-center w-12 h-12 rounded-lg bg-[#22222b] hover:bg-[#2a2a35] border border-dashed border-[#363645] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
                         >
                           <Plus className="w-3.5 h-3.5 mb-0.5" />
-                          <span className="text-[10px]">Switch</span>
+                          <span className="text-[9.5px]">Switch</span>
                         </button>
-                        <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex-1 min-w-0 space-y-1">
                           <label className="block text-[10px] uppercase tracking-wider text-zinc-500">
                             Base Rig
                           </label>
@@ -1950,7 +2044,7 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
                             onChange={(e) =>
                               updateNodeParam(node.id, 'baseRig', e.target.value)
                             }
-                            className="w-full rounded-md bg-[#22222b] border border-[#333342] px-2 py-1 text-[11.5px] text-zinc-100 focus:outline-none focus:border-emerald-400"
+                            className="w-full touch-auto rounded-md bg-[#22222b] border border-[#333342] px-1.5 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-emerald-400"
                           >
                             {BASE_RIG_CHOICES.map((r) => (
                               <option key={r} value={r}>
@@ -1958,7 +2052,7 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
                               </option>
                             ))}
                           </select>
-                          <div className="text-[10.5px] text-emerald-400/90 font-medium">
+                          <div className="text-[10px] text-emerald-400/90 font-medium truncate">
                             {String(node.params.poseGuard ?? 'A-Pose 38° Lock')}
                           </div>
                         </div>
@@ -2297,63 +2391,205 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
           </div>
         )}
 
-        {/* Bottom-Left: Layer.ai "Runs and outputs" Pill & Execution Log Popover */}
-        <div className="absolute bottom-4 left-4 z-30">
-          {showRunsPopover && (
-            <div className="mb-2 w-[340px] max-h-[290px] overflow-y-auto rounded-xl bg-[#15151c]/98 border border-[#2b2b38] shadow-2xl p-3 space-y-2.5 backdrop-blur-md">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-semibold text-zinc-100">
-                  Workflow Runs &amp; Outputs ({runHistory.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowRunsPopover(false)}
-                  className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              {runHistory.length === 0 ? (
-                <div className="py-6 text-center text-[11.5px] text-zinc-400">
-                  No runs yet. Click <span className="text-violet-300 font-semibold">▶ Run</span> to execute topological pipeline steps.
-                </div>
-              ) : (
-                runHistory.map((run) => (
-                  <div
-                    key={run.id}
-                    className="p-2.5 rounded-lg bg-[#1d1d27] border border-[#2d2d3b] space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-emerald-300">
-                        ● {run.workflowTitle}
-                      </span>
-                      <span className="text-zinc-400">
-                        {run.startedAt} · {(run.durationMs / 1000).toFixed(1)}s
-                      </span>
-                    </div>
-                    <div className="space-y-1">
-                      {run.stepSummaries.map((s) => (
-                        <div
-                          key={s.nodeId}
-                          className="text-[10.5px] text-zinc-300 flex items-start justify-between gap-2"
-                        >
-                          <span className="truncate">
-                            <span className="text-zinc-500">{s.title}:</span> {s.output}
-                          </span>
-                          <span className="text-zinc-500 shrink-0">{s.elapsedMs}ms</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              )}
+        {/* Shared Popovers (Clamped cleanly on mobile, anchored on desktop) */}
+        {showRunsPopover && (
+          <div className="absolute bottom-16 left-2.5 right-2.5 md:right-auto md:left-4 md:w-[340px] max-h-[260px] overflow-y-auto touch-pan-y rounded-xl bg-[#15151c]/98 border border-[#2b2b38] shadow-2xl p-3 space-y-2.5 backdrop-blur-md z-40">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-semibold text-zinc-100">
+                Workflow Runs &amp; Outputs ({runHistory.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRunsPopover(false)}
+                className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
-          )}
+            {runHistory.length === 0 ? (
+              <div className="py-5 text-center text-[11.5px] text-zinc-400">
+                No runs yet. Tap <span className="text-violet-300 font-semibold">▶ Run</span> to execute topological pipeline steps.
+              </div>
+            ) : (
+              runHistory.map((run) => (
+                <div
+                  key={run.id}
+                  className="p-2.5 rounded-lg bg-[#1d1d27] border border-[#2d2d3b] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-[11px] gap-2">
+                    <span className="font-semibold text-emerald-300 truncate">
+                      ● {run.workflowTitle}
+                    </span>
+                    <span className="text-zinc-400 shrink-0">
+                      {run.startedAt} · {(run.durationMs / 1000).toFixed(1)}s
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {run.stepSummaries.map((s) => (
+                      <div
+                        key={s.nodeId}
+                        className="text-[10.5px] text-zinc-300 flex items-start justify-between gap-2"
+                      >
+                        <span className="truncate">
+                          <span className="text-zinc-500">{s.title}:</span> {s.output}
+                        </span>
+                        <span className="text-zinc-500 shrink-0">{s.elapsedMs}ms</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {showAddNodeMenu && (
+          <div className="absolute bottom-16 left-2.5 right-2.5 md:right-auto md:left-1/2 md:-translate-x-1/2 md:w-64 rounded-xl bg-[#15151c] border border-[#2c2c38] shadow-2xl p-1.5 z-50">
+            {(
+              [
+                ['prompt', 'Prompt String [T]', '#38bdf8'],
+                ['mockup_4view', '4-View A-Pose Mockup [▣]', '#22c55e'],
+                ['mesh_reconstruct', '3D Gen (Tripo / Humanoit) [◈]', '#a855f7'],
+                ['autorig_glue', 'AI 65-Bone Auto-Rig [⚩]', '#06b6d4'],
+                ['kimodo_animate', 'NVIDIA Kimodo Motion', '#8b5cf6'],
+                ['humanoit_garment', 'Humanoit Pattern Wardrobe [#]', '#f59e0b'],
+                ['treegen_palette', 'TreeGen Procedural Biome [◈]', '#22c55e'],
+                ['motion_pack_export', 'Engine GLB Pack Export [#]', '#f59e0b']
+              ] as const
+            ).map(([kind, label, dotColor]) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => addNewNode(kind)}
+                className="w-full flex items-center gap-2 px-2.5 py-2 md:py-1.5 rounded-lg hover:bg-[#22222e] text-left text-[12px] text-zinc-200 cursor-pointer"
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-sm shrink-0"
+                  style={{ backgroundColor: dotColor }}
+                />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {showZoomMenu && (
+          <div className="absolute bottom-16 right-2.5 md:right-4 w-40 rounded-xl bg-[#15151c] border border-[#2c2c38] shadow-2xl p-1.5 z-50">
+            {[0.4, 0.55, 0.75, 1.0, 1.25].map((z) => (
+              <button
+                key={z}
+                type="button"
+                onClick={() => {
+                  setZoom(z);
+                  setShowZoomMenu(false);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#22222e] text-[12px] text-zinc-200 cursor-pointer flex items-center justify-between"
+              >
+                <span>{Math.round(z * 100)}%</span>
+                {Math.abs(zoom - z) < 0.03 && (
+                  <span className="text-violet-400 font-bold">✓</span>
+                )}
+              </button>
+            ))}
+            <div className="my-1 h-px bg-[#282833]" />
+            <button
+              type="button"
+              onClick={() => {
+                fitCanvasToNodes();
+                setShowZoomMenu(false);
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#22222e] text-[12px] text-sky-300 font-medium cursor-pointer"
+            >
+              Fit to board
+            </button>
+          </div>
+        )}
+
+        {/* MOBILE UNIFIED NON-OVERLAPPING BOTTOM DOCK (< 768px) */}
+        <div className="flex md:hidden absolute bottom-2.5 left-2 right-2 z-30 items-center justify-between gap-1 px-2 py-1.5 rounded-xl bg-[#17171e]/96 border border-[#2c2c38] shadow-2xl backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => {
+              setShowAddNodeMenu(false);
+              setShowZoomMenu(false);
+              setShowRunsPopover((v) => !v);
+            }}
+            title="Workflow Runs & Outputs"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-[#242430] text-[11.5px] font-medium text-zinc-200 whitespace-nowrap cursor-pointer"
+          >
+            <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            {runHistory.length > 0 && (
+              <span className="px-1.5 rounded-full bg-violet-500/25 text-violet-300 text-[10px] font-semibold">
+                {runHistory.length}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
-            onClick={() => setShowRunsPopover((v) => !v)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#17171e]/95 hover:bg-[#20202a] border border-[#2c2c38] text-[12px] font-medium text-zinc-200 shadow-xl backdrop-blur-md transition-colors cursor-pointer"
+            onClick={() => {
+              setShowRunsPopover(false);
+              setShowZoomMenu(false);
+              setShowAddNodeMenu((v) => !v);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg hover:bg-[#242430] text-[11.5px] font-medium text-zinc-200 whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+            <span>Node</span>
+            <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={organizeNodes}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-[#242430] text-[11.5px] font-medium text-zinc-200 whitespace-nowrap cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+            <span className="hidden min-[380px]:inline">Align</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleAskAgent}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-[#242430] text-[11.5px] font-medium text-violet-300 whitespace-nowrap cursor-pointer"
+          >
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+            <span>Agent</span>
+          </button>
+
+          <div className="inline-flex items-center rounded-lg bg-[#20202a] border border-[#2f2f3d] overflow-hidden shrink-0">
+            <button
+              type="button"
+              title="Fit nodes to screen"
+              onClick={fitCanvasToNodes}
+              className="px-2 py-1.5 hover:bg-[#2a2a36] text-zinc-200 border-r border-[#2f2f3d] cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowRunsPopover(false);
+                setShowAddNodeMenu(false);
+                setShowZoomMenu((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1.5 hover:bg-[#2a2a36] text-[11px] font-semibold text-zinc-200 whitespace-nowrap cursor-pointer"
+            >
+              <span>{Math.round(zoom * 100)}%</span>
+            </button>
+          </div>
+        </div>
+
+        {/* DESKTOP Bottom-Left: Layer.ai "Runs and outputs" Pill (>= 768px) */}
+        <div className="hidden md:block absolute bottom-4 left-4 z-30">
+          <button
+            type="button"
+            onClick={() => {
+              setShowAddNodeMenu(false);
+              setShowZoomMenu(false);
+              setShowRunsPopover((v) => !v);
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#17171e]/95 hover:bg-[#20202a] border border-[#2c2c38] text-[12px] font-medium text-zinc-200 shadow-xl backdrop-blur-md transition-colors cursor-pointer whitespace-nowrap"
           >
             <Clock className="w-3.5 h-3.5 text-zinc-400" />
             <span>Runs and outputs</span>
@@ -2365,54 +2601,26 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
           </button>
         </div>
 
-        {/* Bottom-Center: Floating Layer.ai Toolbar (+ Add, Organize, Ask Agent) */}
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#17171e]/95 border border-[#2c2c38] shadow-2xl backdrop-blur-md">
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowAddNodeMenu((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#242430] text-[12px] font-medium text-zinc-200 transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 text-zinc-300" />
-              <span>Add node</span>
-              <ChevronDown className="w-3 h-3 text-zinc-400" />
-            </button>
-
-            {showAddNodeMenu && (
-              <div className="absolute bottom-full left-0 mb-2 w-60 rounded-xl bg-[#15151c] border border-[#2c2c38] shadow-2xl p-1.5 z-50">
-                {(
-                  [
-                    ['prompt', 'Prompt String [T]', '#38bdf8'],
-                    ['mockup_4view', '4-View A-Pose Mockup [▣]', '#22c55e'],
-                    ['mesh_reconstruct', '3D Gen (Tripo / Humanoit) [◈]', '#a855f7'],
-                    ['autorig_glue', 'AI 65-Bone Auto-Rig [⚩]', '#06b6d4'],
-                    ['kimodo_animate', 'NVIDIA Kimodo Motion', '#8b5cf6'],
-                    ['humanoit_garment', 'Humanoit Pattern Wardrobe [#]', '#f59e0b'],
-                    ['treegen_palette', 'TreeGen Procedural Biome [◈]', '#22c55e'],
-                    ['motion_pack_export', 'Engine GLB Pack Export [#]', '#f59e0b']
-                  ] as const
-                ).map(([kind, label, dotColor]) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    onClick={() => addNewNode(kind)}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#22222e] text-left text-[12px] text-zinc-200 cursor-pointer"
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-sm shrink-0"
-                      style={{ backgroundColor: dotColor }}
-                    />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+        {/* DESKTOP Bottom-Center: Floating Layer.ai Toolbar (+ Add, Organize, Ask Agent) (>= 768px) */}
+        <div className="hidden md:flex absolute bottom-4 left-1/2 -translate-x-1/2 z-30 items-center gap-1 px-2 py-1.5 rounded-xl bg-[#17171e]/95 border border-[#2c2c38] shadow-2xl backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => {
+              setShowRunsPopover(false);
+              setShowZoomMenu(false);
+              setShowAddNodeMenu((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#242430] text-[12px] font-medium text-zinc-200 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5 text-zinc-300" />
+            <span>Add node</span>
+            <ChevronDown className="w-3 h-3 text-zinc-400" />
+          </button>
 
           <button
             type="button"
             onClick={organizeNodes}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#242430] text-[12px] font-medium text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#242430] text-[12px] font-medium text-zinc-200 transition-colors cursor-pointer whitespace-nowrap"
           >
             <LayoutGrid className="w-3.5 h-3.5 text-zinc-300" />
             <span>Organize</span>
@@ -2423,15 +2631,15 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
           <button
             type="button"
             onClick={handleAskAgent}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#242430] text-[12px] font-medium text-violet-300 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#242430] text-[12px] font-medium text-violet-300 transition-colors cursor-pointer whitespace-nowrap"
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Ask Agent</span>
           </button>
         </div>
 
-        {/* Bottom-Right: Dismissible "Mouse or trackpad?" Tip Card (matching image.png) + Zoom Pill */}
-        <div className="absolute bottom-4 right-4 z-30 flex flex-col items-end gap-2.5">
+        {/* DESKTOP Bottom-Right: Dismissible "Mouse or trackpad?" Tip Card + Zoom Pill (>= 768px) */}
+        <div className="hidden md:flex absolute bottom-4 right-4 z-30 flex-col items-end gap-2.5">
           {showNavTip && (
             <div className="hidden xl:block w-[274px] rounded-xl bg-[#141419]/95 border border-[#282833] p-3.5 shadow-2xl backdrop-blur-md space-y-2.5">
               <div className="flex items-center justify-between">
@@ -2459,62 +2667,32 @@ export const WorkflowBoardCanvas: React.FC<WorkflowBoardCanvasProps> = ({
                 <span className="px-1.5 py-0.5 rounded bg-[#23232e] border border-[#323241] text-zinc-200 font-mono text-[10px]">
                   Ctrl
                 </span>{' '}
-                + scroll always zooms (45%–140%).
+                + scroll always zooms (32%–140%).
               </div>
             </div>
           )}
 
-          <div className="relative">
-            {showZoomMenu && (
-              <div className="absolute bottom-full right-0 mb-2 w-36 rounded-xl bg-[#15151c] border border-[#2c2c38] shadow-2xl p-1.5 z-50">
-                {[0.55, 0.75, 1.0, 1.25].map((z) => (
-                  <button
-                    key={z}
-                    type="button"
-                    onClick={() => {
-                      setZoom(z);
-                      setShowZoomMenu(false);
-                    }}
-                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#22222e] text-[12px] text-zinc-200 cursor-pointer flex items-center justify-between"
-                  >
-                    <span>{Math.round(z * 100)}%</span>
-                    {Math.abs(zoom - z) < 0.03 && (
-                      <span className="text-violet-400 font-bold">✓</span>
-                    )}
-                  </button>
-                ))}
-                <div className="my-1 h-px bg-[#282833]" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    fitCanvasToNodes();
-                    setShowZoomMenu(false);
-                  }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#22222e] text-[12px] text-sky-300 font-medium cursor-pointer"
-                >
-                  Fit to board
-                </button>
-              </div>
-            )}
-
-            <div className="inline-flex items-center rounded-xl bg-[#17171e]/95 border border-[#2c2c38] shadow-xl backdrop-blur-md overflow-hidden">
-              <button
-                type="button"
-                title="Fit nodes to viewport"
-                onClick={fitCanvasToNodes}
-                className="px-2.5 py-2 hover:bg-[#242430] text-zinc-300 border-r border-[#282834] cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowZoomMenu((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 hover:bg-[#242430] text-[12px] font-semibold text-zinc-200 cursor-pointer"
-              >
-                <span>{Math.round(zoom * 100)}%</span>
-                <ChevronDown className="w-3 h-3 text-zinc-400" />
-              </button>
-            </div>
+          <div className="inline-flex items-center rounded-xl bg-[#17171e]/95 border border-[#2c2c38] shadow-xl backdrop-blur-md overflow-hidden">
+            <button
+              type="button"
+              title="Fit nodes to viewport"
+              onClick={fitCanvasToNodes}
+              className="px-2.5 py-2 hover:bg-[#242430] text-zinc-300 border-r border-[#282834] cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowRunsPopover(false);
+                setShowAddNodeMenu(false);
+                setShowZoomMenu((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 hover:bg-[#242430] text-[12px] font-semibold text-zinc-200 cursor-pointer whitespace-nowrap"
+            >
+              <span>{Math.round(zoom * 100)}%</span>
+              <ChevronDown className="w-3 h-3 text-zinc-400" />
+            </button>
           </div>
         </div>
       </div>
