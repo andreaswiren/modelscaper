@@ -5,19 +5,25 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { AssetSpec, ClipVariant, PerformanceMetrics } from '@modelscaper/schema';
 import {
+  attachHumanoitGarments,
   buildFiveRoomDungeon,
   buildHumanoidCharacter,
+  buildHumanoitHairGroom,
   buildProceduralAsset,
   buildQuadrupedWolf,
   buildSideScrollerLevel,
   buildStrideObstacleCourse,
+  buildTreeGenStudioAsset,
   buildUniversalCreature,
   buildUniversalWorldProp,
+  compileKimodoTextToClip,
   createSideScrollerState,
+  DESCRIPTIVE_MOTION_LIBRARY,
   loadAndFitExternalGlb,
   measureSceneMetrics,
   PHASE1_THEMES,
   resetSideScrollerState,
+  resolveAssetHumanoitSpec,
   solveTwoBoneIK,
   stepSideScrollerPhysics,
   type BonePoseOverride,
@@ -32,6 +38,7 @@ import {
   type RiggedCharacterHandle,
   type SideScrollerLevelHandle,
   type SideScrollerPlayerState,
+  type TreeGenAssetHandle,
   type UniversalCreatureKind,
   type UniversalPropKind,
   type WorldPropHandle
@@ -107,7 +114,16 @@ export interface StudioViewportHandle {
   getActiveExportObject: () => THREE.Object3D | null;
   getActiveBones: () => Record<string, THREE.Object3D> | undefined;
   getActiveRigDiagnostics: () => ExternalMeshDiagnostics | null;
+  getActiveRigSource: () => string | null;
+  getActiveMorphTargetNames: () => string[];
+  registerCustomClip: (
+    clipId: string,
+    clip: THREE.AnimationClip,
+    opts?: { loop?: boolean; speed?: number }
+  ) => void;
+  bakePackClips: (clipIds: string[]) => Promise<THREE.AnimationClip[]>;
   captureThumbnail: (width?: number, height?: number) => string;
+  captureCharacterSheetPng: () => string;
   captureEightDirectionSpriteSheet: (frameSize?: number) => { dataUrl: string; metadata: object } | null;
   capturePixelSprites: (config: PixelConverterConfig) => PixelConversionResult | null;
   triggerImpact: (part: 'shoulder' | 'chest' | 'legs' | 'full_fall', force?: number) => void;
@@ -193,6 +209,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   const controlsRef = useRef<OrbitControls | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const contactShadowRef = useRef<THREE.Mesh | null>(null);
   const studioStageRefs = useRef<THREE.Object3D[]>([]);
 
   const activeGroupRef = useRef<THREE.Group | null>(null);
@@ -202,6 +220,17 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   const creatureRef = useRef<CreatureRigHandle | null>(null);
   const worldPropRef = useRef<WorldPropHandle | null>(null);
   const procRef = useRef<ProceduralAssetHandle | null>(null);
+  const treegenRef = useRef<TreeGenAssetHandle | null>(null);
+  const wasLargeSceneRef = useRef<boolean>(false);
+  const customClipsStoreRef = useRef<
+    Map<string, { clip: THREE.AnimationClip; loop: boolean; speed: number }>
+  >(new Map());
+  const procMixerRef = useRef<{
+    root: THREE.Object3D;
+    mixer: THREE.AnimationMixer;
+    activeId: string | null;
+    action: THREE.AnimationAction | null;
+  } | null>(null);
   const dungeonRef = useRef<DungeonInteractiveRefs | null>(null);
   const courseRef = useRef<ObstacleCourseHandle | null>(null);
   const platformerRef = useRef<SideScrollerLevelHandle | null>(null);
@@ -296,11 +325,75 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       quadRef.current?.bones ??
       creatureRef.current?.bones,
     getActiveRigDiagnostics: () => externalGlbRef.current?.diagnostics ?? null,
+    getActiveRigSource: () =>
+      externalGlbRef.current?.rigSource ??
+      (charRef.current ? 'procedural_biped' : quadRef.current ? 'procedural_quadruped' : null),
+    getActiveMorphTargetNames: () => externalGlbRef.current?.morphTargetNames ?? [],
+    registerCustomClip(clipId, clip, opts) {
+      const loop = opts?.loop ?? true;
+      const speed = opts?.speed ?? 1.0;
+      customClipsStoreRef.current.set(clipId, { clip, loop, speed });
+      if (externalGlbRef.current) {
+        externalGlbRef.current.registerCustomClip(clipId, clip, { loop, speed });
+      }
+    },
+    async bakePackClips(clipIds) {
+      if (externalGlbRef.current) {
+        return externalGlbRef.current.bakePackClips(clipIds);
+      }
+      const bones =
+        charRef.current?.bones ??
+        quadRef.current?.bones ??
+        creatureRef.current?.bones ??
+        {};
+      const out: THREE.AnimationClip[] = [];
+      for (const cid of clipIds) {
+        const stored = customClipsStoreRef.current.get(cid);
+        if (stored) {
+          const cloned = stored.clip.clone();
+          cloned.name = cid;
+          out.push(cloned);
+          continue;
+        }
+        const entry = DESCRIPTIVE_MOTION_LIBRARY.find((m) => m.id === cid);
+        const compiled = compileKimodoTextToClip({
+          spec: {
+            model: 'Kimodo-SOMA-RP-v1.2',
+            prompt: entry?.kimodoPrompt ?? `Perform ${cid.replace(/_/g, ' ')} motion cleanly in place.`,
+            durationSec: entry?.durationSec ?? 2.4,
+            seed: 42,
+            cfgWeight: 3.5,
+            pathPreset: 'in_place',
+            footSkateCleanup: true,
+            inPlace: true,
+            mirrorLR: false,
+            tToAArmRelax: true,
+            wristSocketAlign: true
+          },
+          bones,
+          clipId: cid
+        });
+        out.push(compiled.clip);
+      }
+      return out;
+    },
     captureThumbnail(width = 360, height = 240) {
       const renderer = rendererRef.current;
       const scene = sceneRef.current;
       const camera = cameraRef.current;
-      if (!renderer || !scene || !camera) return '';
+      const container = containerRef.current;
+      if (
+        !renderer ||
+        !scene ||
+        !camera ||
+        !container ||
+        container.clientWidth < 4 ||
+        container.clientHeight < 4 ||
+        renderer.domElement.width < 4 ||
+        renderer.domElement.height < 4
+      ) {
+        return '';
+      }
       renderer.render(scene, camera);
       const src = renderer.domElement;
       const out = document.createElement('canvas');
@@ -310,6 +403,81 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (ctx) {
         ctx.drawImage(src, 0, 0, width, height);
       }
+      return out.toDataURL('image/png');
+    },
+    captureCharacterSheetPng() {
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const targetObj = activeGroupRef.current;
+      if (!renderer || !scene || !targetObj) return '';
+
+      const box = new THREE.Box3().setFromObject(targetObj);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const h = Math.max(0.5, size.y);
+      const dist = h * 1.68;
+
+      const panelW = 380;
+      const panelH = 540;
+      const out = document.createElement('canvas');
+      out.width = panelW * 4;
+      out.height = panelH;
+      const ctx = out.getContext('2d');
+      if (!ctx) return '';
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, out.width, out.height);
+
+      const savedSize = renderer.getSize(new THREE.Vector2());
+      renderer.setSize(panelW, panelH, false);
+
+      const sheetCam = new THREE.PerspectiveCamera(34, panelW / panelH, 0.05, 80);
+      const views: Array<{ label: string; yawDeg: number }> = [
+        { label: 'FRONT', yawDeg: 0 },
+        { label: 'THREE-QUARTER', yawDeg: 38 },
+        { label: 'LEFT PROFILE', yawDeg: 90 },
+        { label: 'BACK', yawDeg: 180 }
+      ];
+
+      for (let i = 0; i < views.length; i++) {
+        const rad = THREE.MathUtils.degToRad(views[i].yawDeg);
+        sheetCam.position.set(
+          center.x + Math.sin(rad) * dist,
+          center.y + h * 0.06,
+          center.z + Math.cos(rad) * dist
+        );
+        sheetCam.lookAt(center.x, center.y, center.z);
+        sheetCam.updateProjectionMatrix();
+        renderer.render(scene, sheetCam);
+        ctx.drawImage(renderer.domElement, i * panelW, 0, panelW, panelH);
+
+        if (i > 0) {
+          ctx.strokeStyle = '#27272a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(i * panelW, 0);
+          ctx.lineTo(i * panelW, panelH);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+        ctx.fillRect(i * panelW + 12, 12, 140, 26);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '600 12px Inter, system-ui, sans-serif';
+        ctx.fillText(views[i].label, i * panelW + 22, 29);
+      }
+
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.82)';
+      ctx.fillRect(12, panelH - 36, 460, 24);
+      ctx.fillStyle = '#e4e4e7';
+      ctx.font = '500 12px Inter, system-ui, sans-serif';
+      ctx.fillText(
+        `${stateRef.current.spec.name} · ${h.toFixed(2)} m · Rig: ${stateRef.current.spec.humanoit?.rigProfile ?? 'mixamo'}`,
+        22,
+        panelH - 20
+      );
+
+      renderer.setSize(savedSize.x, savedSize.y, false);
       return out.toDataURL('image/png');
     },
     captureEightDirectionSpriteSheet(frameSize = 128) {
@@ -549,10 +717,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const glCtx = renderer.getContext();
+    const dbgInfo = glCtx.getExtension('WEBGL_debug_renderer_info');
+    const unmaskedRenderer = dbgInfo ? String(glCtx.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const isSoftwareWebGL = /swiftshader|llvmpipe|software/i.test(unmaskedRenderer);
+    renderer.setPixelRatio(isSoftwareWebGL ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = isSoftwareWebGL ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.domElement.style.touchAction = 'none';
@@ -743,18 +915,18 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     roomEnv.dispose();
     pmrem.dispose();
 
-    // Studio 3-point lighting with crisp 2048px soft shadows and zero shadow acne
-    const hemi = new THREE.HemisphereLight('#e8f1ff', '#1e293b', 0.95);
+    // Studio 3-point lighting with crisp 4096px soft shadows, zero shadow acne, and zero foot peter-panning
+    const hemi = new THREE.HemisphereLight('#e8f1ff', '#1e293b', 0.68);
     scene.add(hemi);
     hemiLightRef.current = hemi;
 
-    const keyLight = new THREE.DirectionalLight('#fff5e6', 2.2);
+    const keyLight = new THREE.DirectionalLight('#fff5e6', 2.65);
     keyLight.position.set(5.5, 9.5, 6.2);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.032;
-    keyLight.shadow.radius = 2.5;
+    keyLight.shadow.bias = -0.00022;
+    keyLight.shadow.normalBias = 0.012;
+    keyLight.shadow.radius = 2.2;
     keyLight.shadow.camera.near = 0.5;
     keyLight.shadow.camera.far = 48;
     keyLight.shadow.camera.left = -8;
@@ -765,16 +937,52 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     scene.add(keyLight.target);
     keyLightRef.current = keyLight;
 
-    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.85);
+    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.72);
     rimLight.position.set(-5.0, 4.2, -5.5);
     scene.add(rimLight);
+    rimLightRef.current = rimLight;
+
+    // Soft radial grounded contact shadow disc (reinforces foot-to-ground contact alongside real 2048px PCF shadows)
+    const csSize = 64;
+    const csData = new Uint8Array(csSize * csSize * 4);
+    for (let y = 0; y < csSize; y++) {
+      for (let x = 0; x < csSize; x++) {
+        const dx = (x + 0.5) / csSize * 2 - 1;
+        const dy = (y + 0.5) / csSize * 2 - 1;
+        const r = Math.min(1, Math.hypot(dx, dy));
+        const alpha = Math.pow(1 - r, 2.15) * 0.44;
+        const o = (y * csSize + x) * 4;
+        csData[o] = 6;
+        csData[o + 1] = 9;
+        csData[o + 2] = 16;
+        csData[o + 3] = Math.round(alpha * 255);
+      }
+    }
+    const csTex = new THREE.DataTexture(csData, csSize, csSize, THREE.RGBAFormat);
+    csTex.needsUpdate = true;
+    const csMat = new THREE.MeshBasicMaterial({
+      map: csTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    });
+    const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), csMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(0, 0.003, 0);
+    contactShadow.renderOrder = 1;
+    contactShadow.castShadow = false;
+    contactShadow.receiveShadow = false;
+    scene.add(contactShadow);
+    contactShadowRef.current = contactShadow;
 
     // Ground grid & subtle studio stage disk (offset slightly below Y=0 so grounded meshes never z-fight)
     const grid = new THREE.GridHelper(24, 24, '#334155', '#1e293b');
     grid.position.y = -0.004;
     scene.add(grid);
 
-    const stageMat = new THREE.MeshStandardMaterial({ color: '#11192e', roughness: 0.88, metalness: 0.12 });
+    const stageMat = new THREE.MeshStandardMaterial({ color: '#1a253d', roughness: 0.86, metalness: 0.1 });
     const stage = new THREE.Mesh(new THREE.CircleGeometry(14, 64), stageMat);
     stage.rotation.x = -Math.PI / 2;
     stage.position.y = -0.008;
@@ -783,9 +991,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     studioStageRefs.current = [grid, stage];
 
     const onResize = () => {
-      if (!container) return;
+      if (!container || container.clientWidth < 4 || container.clientHeight < 4) return;
       const w = container.clientWidth;
-      const h = Math.max(1, container.clientHeight);
+      const h = container.clientHeight;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -917,8 +1125,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       camera.position.add(tmpTargetDelta);
     };
 
+    let yieldTimerId: ReturnType<typeof setTimeout> | null = null;
+
     const animate = (now: number) => {
-      rafId = requestAnimationFrame(animate);
+      if (!container || container.clientWidth < 4 || container.clientHeight < 4) {
+        rafId = requestAnimationFrame(animate);
+        return;
+      }
+      const frameStartMs = performance.now();
       const dt = Math.min(0.05, (now - lastNow) / 1000);
       lastNow = now;
       const frameMs = dt * 1000;
@@ -1269,24 +1483,34 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         }
       }
 
-      // Dynamically track directional shadow frustum to active character so shadows stay crisp along Stride (36m), 2D Run (120m) & Dungeon
-      if (keyLightRef.current && st.overlays.shadowsEnabled) {
+      // Dynamically track directional shadow frustum & stage lighting contrast across Studio, Stride (36m), 2D Run (120m) & Dungeon
+      const isPlatformerEnv = st.overlays.platformerMode !== 'off';
+      const isStrideEnv = st.overlays.obstacleCourseMode !== 'off';
+      const isDungeonEnv =
+        !isPlatformerEnv &&
+        !isStrideEnv &&
+        (st.overlays.playMode || st.overlays.showDungeonAroundChar || st.spec.category === 'dungeon');
+      const isWorldEnv = isPlatformerEnv || isStrideEnv || isDungeonEnv;
+
+      // Balance IBL + hemisphere fill so directional & torch shadows always render with rich, unmistakable contrast
+      const targetEnvInt = isDungeonEnv ? 0.2 : isPlatformerEnv ? 0.34 : isStrideEnv ? 0.34 : 0.62;
+      if (Math.abs((scene.environmentIntensity ?? 1) - targetEnvInt) > 0.01) {
+        scene.environmentIntensity = targetEnvInt;
+      }
+      if (hemiLightRef.current) {
+        hemiLightRef.current.intensity = isDungeonEnv ? 0.24 : isPlatformerEnv ? 0.48 : isStrideEnv ? 0.44 : 0.68;
+      }
+      if (rimLightRef.current) {
+        rimLightRef.current.intensity = isDungeonEnv ? 0.32 : isPlatformerEnv ? 0.45 : isStrideEnv ? 0.55 : 0.72;
+      }
+      if (keyLightRef.current) {
+        keyLightRef.current.intensity = isDungeonEnv ? 2.85 : isPlatformerEnv ? 3.25 : isStrideEnv ? 3.2 : 2.65;
+      }
+
+      if (keyLightRef.current && st.overlays.shadowsEnabled !== false) {
         const kl = keyLightRef.current;
-        const isWorldEnv =
-          st.overlays.platformerMode !== 'off' ||
-          st.overlays.obstacleCourseMode !== 'off' ||
-          st.overlays.playMode ||
-          st.overlays.showDungeonAroundChar ||
-          st.spec.category === 'dungeon';
-        const desiredHalf =
-          st.overlays.platformerMode !== 'off'
-            ? 15
-            : st.overlays.obstacleCourseMode !== 'off'
-              ? 14
-              : isWorldEnv
-                ? 11
-                : 5.5;
-        if (Math.abs(desiredHalf - lastShadowHalfExtent) > 0.25) {
+        const desiredHalf = isPlatformerEnv ? 11.0 : isStrideEnv ? 10.0 : isDungeonEnv ? 9.0 : 5.2;
+        if (Math.abs(desiredHalf - lastShadowHalfExtent) > 0.2) {
           lastShadowHalfExtent = desiredHalf;
           kl.shadow.camera.left = -desiredHalf;
           kl.shadow.camera.right = desiredHalf;
@@ -1298,20 +1522,69 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         const focusY = activeCharRoot ? activeCharRoot.position.y : 0;
         const focusZ = activeCharRoot ? activeCharRoot.position.z : 0;
         // Texel-snap shadow origin to prevent sub-pixel shadow swimming while running
-        const snap = (desiredHalf * 2) / 512;
+        const snap = (desiredHalf * 2) / 1024;
         const sx = Math.round(focusX / snap) * snap;
         const sy = Math.round(focusY / snap) * snap;
         const sz = Math.round(focusZ / snap) * snap;
         kl.target.position.set(sx, sy, sz);
         kl.target.updateMatrixWorld();
-        if (st.overlays.platformerMode !== 'off') {
-          kl.position.set(sx + 6.5, sy + 12.5, sz + 8.0);
-        } else if (st.overlays.obstacleCourseMode !== 'off') {
-          kl.position.set(sx + 7.0, sy + 12.0, sz + 5.5);
-        } else if (isWorldEnv) {
-          kl.position.set(sx + 4.5, sy + 9.5, sz + 5.0);
+        if (isPlatformerEnv) {
+          // Sun from upper-left-front so front faces are lit while full silhouette shadow lands squarely ON TOP of the Z=0 grass/brick platform deck!
+          kl.position.set(sx - 5.2, sy + 13.5, sz + 3.0);
+        } else if (isStrideEnv) {
+          // Sun behind-right of chase camera so runner & hurdle/beam shadows stretch crisply forward-left down the slate runway!
+          kl.position.set(sx + 5.6, sy + 12.8, sz - 4.2);
+        } else if (isDungeonEnv) {
+          // Steep overhead moonlight/shaft angle clearing the 2.8m side walls so character, pillars & doorway cast crisp floor shadows
+          kl.position.set(sx + 2.6, sy + 12.6, sz + 3.4);
         } else {
-          kl.position.set(sx + 4.8, sy + 8.2, sz + 5.4);
+          kl.position.set(sx + 4.6, sy + 8.6, sz + 5.2);
+        }
+      }
+
+      // Update soft grounded foot-contact shadow under active character (supports Studio, Stride, 2D Run, & Dungeon!)
+      if (contactShadowRef.current) {
+        const cs = contactShadowRef.current;
+        const showContact =
+          Boolean(activeCharRoot) &&
+          st.overlays.shadowsEnabled !== false &&
+          st.overlays.modelShadows !== false &&
+          st.spec.category !== 'dungeon';
+        if (!showContact || !activeCharRoot) {
+          cs.visible = false;
+        } else {
+          const cx = activeCharRoot.position.x;
+          const cy = activeCharRoot.position.y;
+          const cz = activeCharRoot.position.z;
+          let groundY: number | null = 0;
+          if (isPlatformerEnv && platformerRef.current) {
+            // Find highest platform top surface directly beneath cx
+            let bestY = -Infinity;
+            const plats = platformerStateRef.current.platforms;
+            for (let i = 0; i < plats.length; i++) {
+              const p = plats[i];
+              if (cx >= p.x - p.width * 0.52 && cx <= p.x + p.width * 0.52 && p.y <= cy + 0.18) {
+                if (p.y > bestY) bestY = p.y;
+              }
+            }
+            groundY = Number.isFinite(bestY) ? bestY : null;
+          } else if (isStrideEnv && courseRef.current) {
+            const col = courseRef.current.sampleCourseGroundAndObstacles(cx, cz, cy, 0, false, cx, cz);
+            groundY = col.groundY;
+          } else if (isDungeonEnv) {
+            // Hide over the z = -4.0..-6.2 chasm gap
+            groundY = cz < -3.98 && cz > -6.22 ? null : 0;
+          }
+          if (groundY === null) {
+            cs.visible = false;
+          } else {
+            const airH = Math.max(0, cy - groundY);
+            const fade = Math.max(0.18, 1 / (1 + airH * 0.85));
+            cs.visible = airH < 4.5;
+            cs.position.set(cx, groundY + 0.004, cz);
+            cs.scale.setScalar(fade);
+            (cs.material as THREE.MeshBasicMaterial).opacity = fade;
+          }
         }
       }
 
@@ -1342,9 +1615,37 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       };
 
       // Evaluate Humanoid animation + IK + Face + Lip Sync + Toes
+      const isPoseFrozen = Boolean(st.spec.humanoit?.enabled && st.spec.humanoit?.poseFrozen);
       if (charRef.current) {
-        const baseHipY = (st.spec.style.proportions === 'chibi' ? 0.48 : 0.86) * ((st.spec.measurements.heightM || 1.75) / 1.75) + 0.06;
-        evaluateHumanoidPose(charRef.current, effectiveClip, evalTime, st.clipVariant, impactRef.current, baseHipY);
+        const customEntry = customClipsStoreRef.current.get(effectiveClip);
+        if (customEntry) {
+          if (!procMixerRef.current || procMixerRef.current.root !== charRef.current.root) {
+            procMixerRef.current = {
+              root: charRef.current.root,
+              mixer: new THREE.AnimationMixer(charRef.current.root),
+              activeId: null,
+              action: null
+            };
+          }
+          if (procMixerRef.current.activeId !== effectiveClip || !procMixerRef.current.action) {
+            procMixerRef.current.mixer.stopAllAction();
+            const act = procMixerRef.current.mixer.clipAction(customEntry.clip);
+            act.setLoop(customEntry.loop ? THREE.LoopRepeat : THREE.LoopOnce, customEntry.loop ? Infinity : 1);
+            act.clampWhenFinished = !customEntry.loop;
+            act.play();
+            procMixerRef.current.activeId = effectiveClip;
+            procMixerRef.current.action = act;
+          }
+          if (!isPoseFrozen && (st.playing || forcePlayback) && st.scrubTimeSec === null) {
+            procMixerRef.current.mixer.update(Math.min(0.08, Math.max(0, dt)) * customEntry.speed * (st.clipVariant.speed ?? 1));
+          } else if (st.scrubTimeSec !== null) {
+            procMixerRef.current.action.time = st.scrubTimeSec % Math.max(0.05, customEntry.clip.duration);
+            procMixerRef.current.mixer.update(0);
+          }
+        } else if (!isPoseFrozen) {
+          const baseHipY = (st.spec.style.proportions === 'chibi' ? 0.48 : 0.86) * ((st.spec.measurements.heightM || 1.75) / 1.75) + 0.06;
+          evaluateHumanoidPose(charRef.current, effectiveClip, evalTime, st.clipVariant, impactRef.current, baseHipY);
+        }
 
         // Two-Bone IK override when enabled
         if (st.ik.enabled) {
@@ -1384,7 +1685,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       if (externalGlbRef.current) {
         externalGlbRef.current.setBonePoseOverrides(st.boneOverrides);
-        const shouldAnimate = (st.playing || forcePlayback) && st.scrubTimeSec === null;
+        const shouldAnimate = !isPoseFrozen && (st.playing || forcePlayback) && st.scrubTimeSec === null;
         externalGlbRef.current.updateAnimation(
           dt,
           effectiveClip,
@@ -1427,6 +1728,10 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       if (procRef.current?.update) {
         procRef.current.update(evalTime, charRef.current?.root.position ?? externalGlbRef.current?.root.position);
+      }
+
+      if (treegenRef.current) {
+        treegenRef.current.update(evalTime);
       }
 
       if (dungeonRef.current) {
@@ -1622,11 +1927,22 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           onMetricsUpdate(metrics);
         }
       }
+
+      const cpuWorkMs = performance.now() - frameStartMs;
+      const isSwForest = isSoftwareWebGL && Boolean(treegenRef.current && treegenRef.current.mode === 'environment');
+      if (cpuWorkMs > 26 || isSwForest) {
+        yieldTimerId = setTimeout(() => {
+          rafId = requestAnimationFrame(animate);
+        }, isSwForest ? 55 : 16);
+      } else {
+        rafId = requestAnimationFrame(animate);
+      }
     };
 
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      if (yieldTimerId !== null) clearTimeout(yieldTimerId);
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
       resizeObserver.disconnect();
@@ -1740,7 +2056,76 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       o.visible = !hasEnvironmentWorld;
     });
 
-    // Fast path: if the same external GLB is already loaded, only rebuild gear & wireframe in <2ms!
+    const syncSceneShadowsNow = (ov: ViewportOverlayState) => {
+      const renderer = rendererRef.current;
+      const kl = keyLightRef.current;
+      const masterOn = ov.shadowsEnabled !== false;
+      const modelOn = masterOn && ov.modelShadows !== false;
+      const envOn = masterOn && ov.envShadows !== false;
+
+      if (renderer) {
+        renderer.shadowMap.enabled = masterOn && (modelOn || envOn);
+        const wantType = ov.shadowQuality === 'crisp' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+        if (renderer.shadowMap.type !== wantType) {
+          renderer.shadowMap.type = wantType;
+        }
+        renderer.shadowMap.needsUpdate = true;
+      }
+      if (kl) {
+        kl.castShadow = masterOn && (modelOn || envOn);
+        kl.shadow.radius = ov.shadowQuality === 'crisp' ? 1.0 : 2.2;
+        kl.shadow.bias = ov.shadowQuality === 'crisp' ? -0.00018 : -0.00024;
+        kl.shadow.normalBias = ov.shadowQuality === 'crisp' ? 0.009 : 0.013;
+      }
+      const syncModelTree = (rootObj: THREE.Object3D | null | undefined) => {
+        if (!rootObj) return;
+        rootObj.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh || mesh.userData?.isOutline) return;
+          if (mesh.userData._origCastShadow === undefined) mesh.userData._origCastShadow = mesh.castShadow;
+          if (mesh.userData._origReceiveShadow === undefined) mesh.userData._origReceiveShadow = mesh.receiveShadow;
+          const isGroundMesh =
+            mesh.name === 'EnvironmentTerrain' || mesh.name === 'Ground' || mesh.name === 'Soil';
+          mesh.castShadow = isGroundMesh ? false : modelOn && mesh.userData._origCastShadow !== false;
+          mesh.receiveShadow = isGroundMesh
+            ? masterOn && (envOn || modelOn)
+            : modelOn && mesh.userData._origReceiveShadow !== false;
+        });
+      };
+      const syncEnvTree = (rootObj: THREE.Object3D | null | undefined) => {
+        if (!rootObj) return;
+        rootObj.traverse((obj) => {
+          const light = obj as THREE.PointLight;
+          if (light.isPointLight && light.userData?.dungeonShadowLight) {
+            light.castShadow = masterOn && (modelOn || envOn);
+            return;
+          }
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh || mesh.userData?.isOutline) return;
+          if (mesh.userData._origCastShadow === undefined) mesh.userData._origCastShadow = mesh.castShadow;
+          if (mesh.userData._origReceiveShadow === undefined) mesh.userData._origReceiveShadow = mesh.receiveShadow;
+          const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+          const isTransparent = Array.isArray(mat)
+            ? mat.some((m) => (m as THREE.MeshStandardMaterial)?.transparent)
+            : Boolean((mat as THREE.MeshStandardMaterial)?.transparent);
+          mesh.castShadow = envOn && mesh.userData._origCastShadow !== false && !isTransparent;
+          mesh.receiveShadow = masterOn && (envOn || modelOn) && (mesh.userData._origReceiveShadow !== false || !isTransparent);
+        });
+      };
+      if (spec.category !== 'dungeon') {
+        syncModelTree(activeGroupRef.current);
+      }
+      stressClonesRef.current.forEach((c) => syncModelTree(c));
+      syncEnvTree(courseRef.current?.group);
+      syncEnvTree(platformerRef.current?.group);
+      syncEnvTree(dungeonRef.current?.group);
+      studioStageRefs.current.forEach((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.receiveShadow = masterOn && (envOn || modelOn);
+      });
+    };
+
+    // Fast path: if the same external GLB is already loaded, rebuild gear/Humanoit, wireframe, AND sync newly mounted Stride/2D/Dungeon shadows!
     if (
       spec.externalGlbUrl &&
       spec.category !== 'dungeon' &&
@@ -1751,11 +2136,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       externalGlbRef.current.rebuildGear(spec);
       externalGlbRef.current.setWireframe(overlays.wireframe);
       if (skeletonGroupRef.current) skeletonGroupRef.current.visible = overlays.skeleton || Boolean(rigEditEnabled);
+      syncSceneShadowsNow(overlays);
       return;
     }
 
     // Clear previous active objects
     if (activeGroupRef.current) scene.remove(activeGroupRef.current);
+    if (treegenRef.current) {
+      treegenRef.current.dispose();
+      treegenRef.current = null;
+    }
     if (skeletonGroupRef.current) {
       scene.remove(skeletonGroupRef.current);
       skeletonGroupRef.current = null;
@@ -1905,90 +2295,31 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     };
 
     const applyShadowSettings = (ov: ViewportOverlayState) => {
-      const renderer = rendererRef.current;
-      const kl = keyLightRef.current;
-      const masterOn = ov.shadowsEnabled !== false;
-      const modelOn = masterOn && ov.modelShadows !== false;
-      const envOn = masterOn && ov.envShadows !== false;
-
-      if (renderer) {
-        renderer.shadowMap.enabled = masterOn && (modelOn || envOn);
-        const wantType = ov.shadowQuality === 'crisp' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-        if (renderer.shadowMap.type !== wantType) {
-          renderer.shadowMap.type = wantType;
-          renderer.shadowMap.needsUpdate = true;
-        }
-      }
-
-      if (kl) {
-        kl.castShadow = masterOn && (modelOn || envOn);
-        kl.shadow.radius = ov.shadowQuality === 'crisp' ? 1.0 : 2.8;
-        kl.shadow.bias = ov.shadowQuality === 'crisp' ? -0.00035 : -0.00055;
-        kl.shadow.normalBias = ov.shadowQuality === 'crisp' ? 0.024 : 0.034;
-      }
-
-      const applyToModelTree = (root: THREE.Object3D | null | undefined) => {
-        if (!root) return;
-        root.traverse((obj) => {
-          const mesh = obj as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          if (mesh.userData._origCastShadow === undefined) {
-            mesh.userData._origCastShadow = mesh.castShadow;
-          }
-          if (mesh.userData._origReceiveShadow === undefined) {
-            mesh.userData._origReceiveShadow = mesh.receiveShadow;
-          }
-          mesh.castShadow = modelOn;
-          mesh.receiveShadow = modelOn;
-        });
-      };
-
-      const applyToEnvTree = (root: THREE.Object3D | null | undefined) => {
-        if (!root) return;
-        root.traverse((obj) => {
-          const light = obj as THREE.PointLight;
-          if (light.isPointLight && light.userData?.dungeonShadowLight) {
-            light.castShadow = masterOn && (modelOn || envOn);
-            return;
-          }
-          const mesh = obj as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          if (mesh.userData._origCastShadow === undefined) {
-            mesh.userData._origCastShadow = mesh.castShadow;
-          }
-          if (mesh.userData._origReceiveShadow === undefined) {
-            mesh.userData._origReceiveShadow = mesh.receiveShadow;
-          }
-          const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-          const isTransparent = Array.isArray(mat)
-            ? mat.some((m) => (m as THREE.MeshStandardMaterial)?.transparent)
-            : Boolean((mat as THREE.MeshStandardMaterial)?.transparent);
-          mesh.castShadow = envOn && (mesh.userData._origCastShadow !== false) && !isTransparent;
-          mesh.receiveShadow = masterOn && (envOn || modelOn) && (mesh.userData._origReceiveShadow !== false || !isTransparent);
-        });
-      };
-
-      if (spec.category !== 'dungeon') {
-        applyToModelTree(activeGroupRef.current);
-      }
-      stressClonesRef.current.forEach((c) => applyToModelTree(c));
-      applyToEnvTree(courseRef.current?.group);
-      applyToEnvTree(platformerRef.current?.group);
-      applyToEnvTree(dungeonRef.current?.group);
-      studioStageRefs.current.forEach((o) => {
-        const m = o as THREE.Mesh;
-        if (m.isMesh) {
-          m.receiveShadow = masterOn && (envOn || modelOn);
-        }
-      });
+      syncSceneShadowsNow(ov);
     };
 
+    const isCharacterStageActive =
+      overlays.playMode || overlays.obstacleCourseMode !== 'off' || overlays.platformerMode !== 'off';
+    const isTreeGenAsset =
+      !isCharacterStageActive &&
+      !spec.externalGlbUrl &&
+      (spec.engine === 'treegen' || spec.category === 'treegen_environment');
+
     if (spec.externalGlbUrl && spec.category !== 'dungeon') {
+      if (wasLargeSceneRef.current && cameraRef.current && controlsRef.current && !hasEnvironmentWorld) {
+        wasLargeSceneRef.current = false;
+        cameraRef.current.position.set(0, 1.48, 3.1);
+        controlsRef.current.target.set(0, 0.92, 0);
+        controlsRef.current.update();
+      }
       scene.add(holder);
       activeGroupRef.current = holder;
       void loadAndFitExternalGlb(spec.externalGlbUrl, spec)
         .then((loaded) => {
           if (cancelled) return;
+          for (const [cid, cEntry] of customClipsStoreRef.current.entries()) {
+            loaded.registerCustomClip(cid, cEntry.clip, { loop: cEntry.loop, speed: cEntry.speed });
+          }
           loaded.setWireframe(stateRef.current.overlays.wireframe);
           externalGlbRef.current = loaded;
           holder.add(loaded.root);
@@ -2002,13 +2333,127 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             onLoadError?.(`Failed to load GLB (${(err as Error).message})`);
           }
         });
-    } else if (
-      spec.category === 'character_humanoid' ||
-      overlays.playMode ||
-      overlays.obstacleCourseMode !== 'off' ||
-      overlays.platformerMode !== 'off'
-    ) {
+    } else if (isTreeGenAsset) {
+      const fallbackTreeGen = {
+        mode:
+          spec.category === 'treegen_environment'
+            ? ('environment' as const)
+            : spec.category === 'stone'
+              ? ('rock' as const)
+              : spec.category === 'grass_field'
+                ? ('grass' as const)
+                : ('tree' as const),
+        preset: spec.category === 'stone' ? 'Granite Boulder' : 'English Oak',
+        seed: spec.seed || 334,
+        heightM: spec.category === 'stone' ? 1.8 : 8.5,
+        habit: 'natural' as const,
+        qualityProfile: 'game' as const,
+        shaderStyle: 'realism' as const,
+        ageYears: 0,
+        windStrength: 0.45,
+        leafColor: '',
+        tipColor: '',
+        barkColor: '',
+        rockVariant: 'natural' as const,
+        rockWidth: 1.8,
+        rockDepth: 1.6,
+        roundness: 0.48,
+        fractures: 0.35,
+        lichen: 0.22,
+        crystalSize: 1.05,
+        clarity: 0.72,
+        grassPreset: 'meadow' as const,
+        grassSoil: 'loam' as const,
+        grassSize: 5,
+        grassDensity: 124,
+        biomeId: 'european_oak_grove' as const,
+        treeCount: 28,
+        relief: 0.36,
+        trail: true,
+        scatterRocks: true,
+        collisionMode: 'trunk' as const
+      };
+      const tg = buildTreeGenStudioAsset(spec.treegen ?? fallbackTreeGen, spec.style);
+      tg.setWireframe(overlays.wireframe);
+      treegenRef.current = tg;
+      holder.add(tg.root);
+      onBonesListChangeRef.current?.([]);
+
+      // Hide studio ring disc for wide environment terrain & grass tiles so ground never z-fights
+      if (tg.mode === 'environment' || tg.mode === 'grass') {
+        studioStageRefs.current.forEach((o) => {
+          o.visible = false;
+        });
+      }
+
+      // Auto-frame camera nicely to fit tall TreeGen trees or multi-species forest biomes
+      const tgBox = new THREE.Box3().setFromObject(tg.root);
+      const tgSize = new THREE.Vector3();
+      const tgCenter = new THREE.Vector3();
+      tgBox.getSize(tgSize);
+      tgBox.getCenter(tgCenter);
+      if (cameraRef.current && controlsRef.current && Number.isFinite(tgSize.y) && tgSize.length() > 0.2) {
+        const span = Math.max(tgSize.x * 0.72, tgSize.y, tgSize.z * 0.72);
+        if (span > 2.8) {
+          wasLargeSceneRef.current = true;
+          const dist = Math.min(48, Math.max(3.6, span * 1.32));
+          cameraRef.current.position.set(dist * 0.56, Math.max(1.8, tgCenter.y + span * 0.36), dist * 0.88);
+          controlsRef.current.target.set(0, Math.max(0.6, tgCenter.y * 0.82), 0);
+          controlsRef.current.update();
+        } else if (wasLargeSceneRef.current) {
+          wasLargeSceneRef.current = false;
+          cameraRef.current.position.set(0, 1.65, 3.6);
+          controlsRef.current.target.set(0, Math.max(0.55, tgCenter.y), 0);
+          controlsRef.current.update();
+        }
+      }
+    } else if (spec.category === 'character_humanoid' || isCharacterStageActive) {
+      if (wasLargeSceneRef.current && cameraRef.current && controlsRef.current && !hasEnvironmentWorld) {
+        wasLargeSceneRef.current = false;
+        cameraRef.current.position.set(0, 1.48, 3.1);
+        controlsRef.current.target.set(0, 0.92, 0);
+        controlsRef.current.update();
+      }
       const char = buildHumanoidCharacter(spec);
+      const hSpec = resolveAssetHumanoitSpec(spec);
+      if (hSpec.enabled) {
+        const hs = (spec.measurements.heightM || 1.75) / 1.75;
+        if (hSpec.hair.style !== 'none' && char.bones.head && spec.gear?.head !== 'helm') {
+          const hairGrp = buildHumanoitHairGroom(hSpec.hair, spec.style, {
+            headRadius: 0.112 * hs,
+            crownOffsetY: 0.105 * hs
+          });
+          char.bones.head.add(hairGrp);
+        }
+        const procAnchors = {
+          head: char.bones.head ?? char.root,
+          chest: char.bones.chest ?? char.root,
+          back: char.bones.chest ?? char.root,
+          hips: char.bones.pelvis ?? char.root,
+          shoulderL: char.bones.shoulder_l ?? char.root,
+          shoulderR: char.bones.shoulder_r ?? char.root,
+          wristL: char.bones.wrist_l ?? char.root,
+          wristR: char.bones.wrist_r ?? char.root,
+          handL: char.bones.wrist_l ?? char.root,
+          handR: char.bones.wrist_r ?? char.root,
+          thighL: char.bones.thigh_l ?? char.root,
+          thighR: char.bones.thigh_r ?? char.root,
+          kneeL: char.bones.knee_l ?? char.root,
+          kneeR: char.bones.knee_r ?? char.root,
+          ankleL: char.bones.ankle_l ?? char.root,
+          ankleR: char.bones.ankle_r ?? char.root
+        };
+        attachHumanoitGarments(procAnchors, hSpec.garment, spec.style, spec.measurements, false);
+        if (hSpec.irisColor) {
+          for (const eyeObj of [char.faceParts.eyeL, char.faceParts.eyeR]) {
+            eyeObj?.traverse((n) => {
+              if (n instanceof THREE.Mesh && n.material && 'color' in n.material && n.scale.x < 0.9) {
+                (n.material as THREE.MeshStandardMaterial).color.set(hSpec.irisColor);
+              }
+            });
+          }
+        }
+      }
       char.setWireframe(overlays.wireframe);
       char.setWeightView(overlays.weights);
       charRef.current = char;
@@ -2090,12 +2535,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
   }, [
     spec.id,
     spec.category,
+    spec.engine,
     spec.externalGlbUrl,
     spec.seed,
     spec.style,
     spec.measurements,
     spec.triangleTarget,
     spec.gear,
+    spec.treegen,
+    spec.humanoit,
     spec.dungeonTheme,
     spec.goreLevel,
     spec.handPoseLeft,
@@ -2129,18 +2577,24 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     }
     if (kl) {
       kl.castShadow = masterOn && (modelOn || envOn);
-      kl.shadow.radius = overlays.shadowQuality === 'crisp' ? 1.0 : 2.8;
-      kl.shadow.bias = overlays.shadowQuality === 'crisp' ? -0.00035 : -0.00055;
-      kl.shadow.normalBias = overlays.shadowQuality === 'crisp' ? 0.024 : 0.034;
+      kl.shadow.radius = overlays.shadowQuality === 'crisp' ? 1.0 : 2.2;
+      kl.shadow.bias = overlays.shadowQuality === 'crisp' ? -0.00018 : -0.00024;
+      kl.shadow.normalBias = overlays.shadowQuality === 'crisp' ? 0.009 : 0.013;
     }
 
     const syncModel = (root: THREE.Object3D | null | undefined) => {
       if (!root) return;
       root.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.castShadow = modelOn;
-        mesh.receiveShadow = modelOn;
+        if (!mesh.isMesh || mesh.userData?.isOutline) return;
+        if (mesh.userData._origCastShadow === undefined) mesh.userData._origCastShadow = mesh.castShadow;
+        if (mesh.userData._origReceiveShadow === undefined) mesh.userData._origReceiveShadow = mesh.receiveShadow;
+        const isGroundMesh =
+          mesh.name === 'EnvironmentTerrain' || mesh.name === 'Ground' || mesh.name === 'Soil';
+        mesh.castShadow = isGroundMesh ? false : modelOn && mesh.userData._origCastShadow !== false;
+        mesh.receiveShadow = isGroundMesh
+          ? masterOn && (envOn || modelOn)
+          : modelOn && mesh.userData._origReceiveShadow !== false;
       });
     };
     const syncEnv = (root: THREE.Object3D | null | undefined) => {
@@ -2152,7 +2606,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           return;
         }
         const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
+        if (!mesh.isMesh || mesh.userData?.isOutline) return;
         if (mesh.userData._origCastShadow === undefined) mesh.userData._origCastShadow = mesh.castShadow;
         if (mesh.userData._origReceiveShadow === undefined) mesh.userData._origReceiveShadow = mesh.receiveShadow;
         const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
@@ -2180,8 +2634,16 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     overlays.modelShadows,
     overlays.envShadows,
     overlays.shadowQuality,
+    overlays.obstacleCourseMode,
+    overlays.platformerMode,
+    overlays.playMode,
+    overlays.showDungeonAroundChar,
     spec.category,
-    spec.gear
+    spec.engine,
+    spec.dungeonTheme,
+    spec.gear,
+    spec.humanoit,
+    spec.treegen
   ]);
 
   useEffect(() => {

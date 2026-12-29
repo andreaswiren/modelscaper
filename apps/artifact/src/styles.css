@@ -28,26 +28,26 @@
 
 :root {
   color-scheme: dark;
-  --background: #09090b;
+  --background: #0b0b0e;
   --foreground: #fafafa;
-  --card: #111114;
+  --card: #121216;
   --card-foreground: #fafafa;
-  --popover: #111114;
+  --popover: #121216;
   --popover-foreground: #fafafa;
-  --primary: #38bdf8;
-  --primary-foreground: #09090b;
-  --secondary: #18181b;
+  --primary: #7c3aed;
+  --primary-foreground: #ffffff;
+  --secondary: #18181e;
   --secondary-foreground: #e4e4e7;
-  --muted: #18181b;
+  --muted: #18181e;
   --muted-foreground: #a1a1aa;
-  --accent: #27272a;
+  --accent: #24242c;
   --accent-foreground: #fafafa;
   --destructive: #ef4444;
   --destructive-foreground: #fafafa;
-  --border: #27272a;
-  --input: #27272a;
-  --ring: #38bdf8;
-  --radius: 0.4rem;
+  --border: #23232b;
+  --input: #23232b;
+  --ring: #8b5cf6;
+  --radius: 0.45rem;
 }
 
 @layer base {
@@ -96,11 +96,11 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: #27272a;
+    background: #272730;
     border-radius: 99px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #3f3f46;
+    background: #3f3f4e;
   }
 }
 
@@ -121,14 +121,14 @@ select:-webkit-autofill:focus {
   color-scheme: dark !important;
   -webkit-text-fill-color: #fafafa !important;
   color: #fafafa !important;
-  background-color: #09090b !important;
-  -webkit-box-shadow: 0 0 0 1000px #09090b inset !important;
-  box-shadow: 0 0 0 1000px #09090b inset !important;
+  background-color: #0b0b0e !important;
+  -webkit-box-shadow: 0 0 0 1000px #0b0b0e inset !important;
+  box-shadow: 0 0 0 1000px #0b0b0e inset !important;
   caret-color: #fafafa !important;
   transition: background-color 99999s ease-in-out 0s !important;
 }
 
-/* ===== PRO STUDIO SHELL (COMFORTABLE SHADCN ZINC LAYOUT) ===== */
+/* ===== LAYER.AI OBSIDIAN STUDIO SHELL ===== */
 .ms-shell {
   display: flex;
   flex-direction: column;
@@ -138,18 +138,18 @@ select:-webkit-autofill:focus {
   overflow: hidden;
 }
 
-/* High-Craft 56px Studio Topbar */
+/* High-Craft 52px Layer.ai Studio Topbar */
 .ms-topbar {
-  height: 56px;
+  height: 52px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 0 12px;
-  background: rgba(13, 13, 16, 0.96);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid rgba(39, 39, 42, 0.9);
+  background: rgba(13, 13, 17, 0.98);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(36, 36, 46, 0.95);
   z-index: 45;
   position: relative;
 }
@@ -170,8 +170,8 @@ select:-webkit-autofill:focus {
   height: 28px;
   border-radius: 7px;
   flex-shrink: 0;
-  background: linear-gradient(135deg, #38bdf8 0%, #6366f1 100%);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset, 0 2px 8px rgba(56, 189, 248, 0.22);
+  background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16) inset, 0 2px 10px rgba(124, 58, 237, 0.36);
   display: grid;
   place-items: center;
 }
@@ -180,50 +180,52 @@ select:-webkit-autofill:focus {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 180px;
-  height: 30px;
+  max-width: 175px;
+  height: 28px;
   padding: 0 10px;
   border-radius: 999px;
-  background: rgba(24, 24, 27, 0.9);
-  border: 1px solid rgba(63, 63, 70, 0.65);
-  font-size: 12px;
+  background: rgba(22, 22, 28, 0.95);
+  border: 1px solid rgba(63, 63, 74, 0.65);
+  font-size: 11.5px;
   font-weight: 500;
   color: #d4d4d8;
 }
 
-/* Center Quick Subject & Stage Mode Bar */
+/* Center Canvas Switcher, Quick Subject & Stage Mode Bar */
 .ms-topbar-center {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  flex-shrink: 1;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .ms-seg-pill {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  height: 40px;
-  border-radius: 9px;
-  background: rgba(9, 9, 11, 0.88);
-  border: 1px solid rgba(63, 63, 70, 0.68);
+  gap: 1.5px;
+  padding: 2.5px;
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(11, 11, 15, 0.92);
+  border: 1px solid rgba(56, 56, 68, 0.72);
+  flex-shrink: 0;
 }
 
 .ms-seg-pill-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 34px;
-  padding: 0 10px;
+  gap: 4px;
+  height: 27px;
+  padding: 0 7.5px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: #a1a1aa;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -232,14 +234,21 @@ select:-webkit-autofill:focus {
 
 .ms-seg-pill-btn:hover {
   color: #fafafa;
-  background: rgba(39, 39, 42, 0.65);
+  background: rgba(39, 39, 48, 0.65);
 }
 
 .ms-seg-pill-btn.active {
-  background: #1f1f24;
-  border-color: rgba(82, 82, 91, 0.85);
+  background: #202028;
+  border-color: rgba(82, 82, 96, 0.85);
   color: #fafafa;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.ms-seg-pill-btn.active-violet {
+  background: rgba(124, 58, 237, 0.24);
+  border-color: rgba(139, 92, 246, 0.6);
+  color: #ede9fe;
+  box-shadow: 0 0 12px rgba(124, 58, 237, 0.22);
 }
 
 .ms-seg-pill-btn.active-sky {
@@ -257,7 +266,7 @@ select:-webkit-autofill:focus {
 .ms-topbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-shrink: 0;
 }
 
@@ -266,21 +275,21 @@ select:-webkit-autofill:focus {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 12px;
+  height: 32px;
+  padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid rgba(63, 63, 70, 0.75);
-  background: rgba(24, 24, 27, 0.8);
+  border: 1px solid rgba(63, 63, 74, 0.75);
+  background: rgba(24, 24, 30, 0.85);
   color: #e4e4e7;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .ms-account-chip:hover {
-  background: #27272a;
-  border-color: #52525b;
+  background: #272730;
+  border-color: #525260;
 }
 
 .ms-role-dot {
@@ -304,8 +313,8 @@ select:-webkit-autofill:focus {
   width: 6.5px;
   height: 6.5px;
   border-radius: 999px;
-  background: #38bdf8;
-  box-shadow: 0 0 0 1.5px #111114, 0 0 8px rgba(56, 189, 248, 0.75);
+  background: #8b5cf6;
+  box-shadow: 0 0 0 1.5px #111114, 0 0 8px rgba(139, 92, 246, 0.75);
   pointer-events: none;
 }
 
@@ -320,9 +329,9 @@ select:-webkit-autofill:focus {
   right: 0;
   width: 332px;
   max-width: calc(100vw - 16px);
-  background: rgba(17, 17, 20, 0.97);
+  background: rgba(17, 17, 22, 0.98);
   backdrop-filter: blur(18px);
-  border: 1px solid rgba(63, 63, 70, 0.85);
+  border: 1px solid rgba(63, 63, 74, 0.85);
   border-radius: 10px;
   box-shadow: 0 20px 54px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
   overflow: hidden;
@@ -343,7 +352,7 @@ select:-webkit-autofill:focus {
   align-items: flex-start;
   gap: 8px;
   padding: 8px 10px;
-  border-bottom: 1px solid rgba(39, 39, 42, 0.7);
+  border-bottom: 1px solid rgba(39, 39, 46, 0.7);
   transition: background 0.1s ease;
 }
 
@@ -352,14 +361,14 @@ select:-webkit-autofill:focus {
 }
 
 .ms-notif-item:hover {
-  background: rgba(39, 39, 42, 0.45);
+  background: rgba(39, 39, 48, 0.45);
 }
 
 .ms-mobile-only {
   display: none !important;
 }
 
-/* Main Adaptive Workspace */
+/* Main Layer.ai 4-Column Workspace */
 .ms-workspace {
   flex: 1;
   min-height: 0;
@@ -368,36 +377,227 @@ select:-webkit-autofill:focus {
   overflow: hidden;
 }
 
-/* Left Activity Rail with Comfortable 52px Buttons & Left-Edge Accent Indicator Bar */
-.ms-rail {
-  width: 62px;
+/* 1. Layer.ai Left Workspace Sidebar */
+.ms-layer-sidebar {
+  width: 218px;
   flex-shrink: 0;
-  background: #0b0b0e;
+  background: #0d0d11;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  transition: width 0.16s ease;
+  z-index: 22;
+}
+
+.ms-layer-sidebar.collapsed {
+  width: 54px;
+}
+
+.ms-layer-ws-header {
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid rgba(36, 36, 46, 0.75);
+}
+
+.ms-layer-ws-pill {
+  width: 100%;
+  display: flex;
   align-items: center;
-  padding: 8px 4px;
-  gap: 5px;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(48, 48, 60, 0.7);
+  background: #14141a;
+  color: #f4f4f5;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.ms-layer-ws-pill:hover {
+  background: #1a1a22;
+  border-color: rgba(139, 92, 246, 0.45);
+}
+
+.ms-layer-ws-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  background: rgba(124, 58, 237, 0.22);
+  color: #c4b5fd;
+  display: grid;
+  place-items: center;
+}
+
+.ms-layer-nav-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ms-layer-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ms-layer-section-label {
+  padding: 2px 8px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #71717a;
+}
+
+.ms-layer-nav-item {
+  width: 100%;
+  min-height: 33px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ms-layer-sidebar.collapsed .ms-layer-nav-item {
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.ms-layer-nav-item:hover {
+  background: rgba(39, 39, 48, 0.55);
+  color: #f4f4f5;
+}
+
+.ms-layer-nav-item.active {
+  background: rgba(124, 58, 237, 0.16);
+  border-color: rgba(139, 92, 246, 0.35);
+  color: #f5f3ff;
+}
+
+.ms-layer-nav-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: rgba(39, 39, 48, 0.9);
+  color: #a1a1aa;
+  border: 1px solid rgba(63, 63, 74, 0.7);
+}
+
+.ms-layer-nav-badge.violet {
+  background: rgba(124, 58, 237, 0.22);
+  color: #ddd6fe;
+  border-color: rgba(139, 92, 246, 0.45);
+}
+
+.ms-layer-nav-badge.emerald {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.38);
+}
+
+.ms-layer-session-new {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px dashed rgba(139, 92, 246, 0.42);
+  background: rgba(124, 58, 237, 0.08);
+  color: #ddd6fe;
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.ms-layer-session-new:hover {
+  background: rgba(124, 58, 237, 0.18);
+  border-color: rgba(139, 92, 246, 0.7);
+}
+
+.ms-layer-session-row {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ms-layer-session-row:hover {
+  background: rgba(39, 39, 48, 0.5);
+  color: #f4f4f5;
+}
+
+.ms-layer-footer {
+  padding: 8px;
+  border-top: 1px solid rgba(36, 36, 46, 0.85);
+  background: #0b0b0f;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 3. Slim Vertical Tool Rail (Between Center Canvas & Right Contextual Panel) */
+.ms-rail {
+  width: 58px;
+  flex-shrink: 0;
+  background: #0d0d11;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 4px;
+  gap: 3px;
+  overflow-y: auto;
+  scrollbar-width: none;
   z-index: 20;
+}
+
+.ms-rail::-webkit-scrollbar {
+  display: none;
 }
 
 .ms-rail-btn {
   position: relative;
-  width: 52px;
-  min-height: 48px;
-  padding: 6px 2px;
+  width: 48px;
+  min-height: 44px;
+  padding: 5px 2px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: #8b8b96;
+  color: #8b8b98;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  font-size: 10.5px;
+  gap: 2.5px;
+  font-size: 10px;
   font-weight: 500;
   letter-spacing: -0.01em;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
@@ -405,34 +605,34 @@ select:-webkit-autofill:focus {
 
 .ms-rail-btn:hover {
   color: #fafafa;
-  background: rgba(39, 39, 42, 0.65);
+  background: rgba(39, 39, 48, 0.65);
 }
 
 .ms-rail-btn.active {
-  color: #e0f2fe;
-  background: rgba(56, 189, 248, 0.12);
-  border-color: rgba(56, 189, 248, 0.28);
+  color: #f5f3ff;
+  background: rgba(124, 58, 237, 0.2);
+  border-color: rgba(139, 92, 246, 0.42);
 }
 
 .ms-rail-btn.active::before {
   content: '';
   position: absolute;
-  left: -4px;
+  right: -4px;
   top: 50%;
   transform: translateY(-50%);
   width: 3px;
-  height: 24px;
-  border-radius: 0 3px 3px 0;
-  background: #38bdf8;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
+  height: 22px;
+  border-radius: 3px 0 0 3px;
+  background: #8b5cf6;
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.75);
 }
 
-/* Spacious Left Inspector (344px standard, 384px for AI Assistant) & Right Dock */
+/* 4. Spacious Right Layer.ai Contextual Panel (388px standard, 396px for Agent) */
 .ms-inspector {
-  width: 344px;
+  width: 388px;
   flex-shrink: 0;
-  background: #0d0d10;
-  border-right: 1px solid var(--border);
+  background: #0f0f14;
+  border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -441,18 +641,7 @@ select:-webkit-autofill:focus {
 }
 
 .ms-inspector.mode-ai {
-  width: 384px;
-}
-
-.ms-right-dock {
-  width: 292px;
-  flex-shrink: 0;
-  background: #0d0d10;
-  border-left: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
+  width: 396px;
 }
 
 .ms-inspector-header {
@@ -467,7 +656,7 @@ select:-webkit-autofill:focus {
   letter-spacing: 0.06em;
   color: var(--muted-foreground);
   flex-shrink: 0;
-  background: #111114;
+  background: #121217;
 }
 
 .ms-panel-body {
@@ -1218,22 +1407,47 @@ select:-webkit-autofill:focus {
 }
 
 /* ===== RESPONSIVE ADAPTATIONS ===== */
-@media (max-width: 1260px) {
+@media (max-width: 1640px) {
   .ms-asset-pill {
-    display: none;
+    display: none !important;
   }
 }
 
-@media (max-width: 1180px) {
-  .ms-right-dock {
-    display: none;
-  }
-  .ms-inspector {
-    width: 300px;
+@media (max-width: 1580px) {
+  .ms-account-chip {
+    display: none !important;
   }
 }
 
-@media (max-width: 1040px) {
+@media (max-width: 1360px) {
+  .ms-layer-sidebar {
+    width: 186px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .ms-layer-sidebar {
+    width: 54px;
+  }
+  .ms-layer-sidebar .ms-layer-nav-item span,
+  .ms-layer-sidebar .ms-layer-section-label,
+  .ms-layer-sidebar .ms-layer-session-new,
+  .ms-layer-sidebar .ms-layer-session-row,
+  .ms-layer-sidebar .ms-layer-ws-pill > span:not(.ms-layer-ws-avatar),
+  .ms-layer-sidebar .ms-layer-ws-pill > svg {
+    display: none;
+  }
+  .ms-layer-sidebar .ms-layer-nav-item {
+    justify-content: center;
+    padding: 6px 0;
+  }
+  .ms-inspector,
+  .ms-inspector.mode-ai {
+    width: 336px;
+  }
+}
+
+@media (max-width: 1080px) {
   .ms-topbar-center .ms-subject-pill {
     display: none;
   }
@@ -1246,14 +1460,14 @@ select:-webkit-autofill:focus {
     gap: 6px;
   }
   .ms-desktop-only,
-  .ms-topbar-center {
+  .ms-topbar-center,
+  .ms-layer-sidebar {
     display: none !important;
   }
   .ms-mobile-only {
     display: inline-flex !important;
   }
   .ms-rail,
-  .ms-right-dock,
   .ms-timeline {
     display: none !important;
   }
@@ -1325,9 +1539,9 @@ select:-webkit-autofill:focus {
   }
 
   .ms-mobile-cam-pill.active {
-    color: #e0f2fe;
-    border-color: rgba(56, 189, 248, 0.85);
-    background: rgba(14, 165, 233, 0.28);
+    color: #f5f3ff;
+    border-color: rgba(139, 92, 246, 0.85);
+    background: rgba(124, 58, 237, 0.28);
   }
 
   .ms-mobile-cam-pill.spin-active {
@@ -1360,6 +1574,7 @@ select:-webkit-autofill:focus {
   .ms-inspector,
   .ms-inspector.mode-ai {
     width: 100%;
+    border-left: none;
     border-right: none;
     border-top: 1px solid rgba(63, 63, 70, 0.8);
     border-radius: 14px 14px 0 0;
@@ -1393,7 +1608,7 @@ select:-webkit-autofill:focus {
     justify-content: space-between;
     padding: 12px 14px 8px;
     border-bottom: 1px solid var(--border);
-    background: #111114;
+    background: #121217;
     font-size: 12px;
     font-weight: 600;
     text-transform: uppercase;
@@ -1411,22 +1626,30 @@ select:-webkit-autofill:focus {
     width: 36px;
     height: 4px;
     border-radius: 999px;
-    background: #3f3f46;
+    background: #3f3f4e;
   }
 
   .ms-mobile-nav {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    display: flex;
+    align-items: stretch;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     height: calc(60px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
-    background: #0e0e11;
+    background: #0e0e12;
     border-top: 1px solid var(--border);
     flex-shrink: 0;
     z-index: 40;
   }
 
+  .ms-mobile-nav::-webkit-scrollbar {
+    display: none;
+  }
+
   .ms-mobile-nav-btn {
     position: relative;
+    flex: 1 0 58px;
     border: none;
     background: transparent;
     color: #8b8b96;
@@ -1435,16 +1658,16 @@ select:-webkit-autofill:focus {
     align-items: center;
     justify-content: center;
     gap: 3px;
-    font-size: 10.5px;
+    font-size: 10px;
     font-weight: 500;
     cursor: pointer;
-    padding: 6px 2px;
+    padding: 6px 4px;
     transition: color 0.12s ease, background 0.12s ease;
   }
 
   .ms-mobile-nav-btn.active {
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.08);
+    color: #c4b5fd;
+    background: rgba(124, 58, 237, 0.14);
   }
 
   .ms-mobile-nav-btn.active::before {
@@ -1455,7 +1678,7 @@ select:-webkit-autofill:focus {
     right: 18%;
     height: 2.5px;
     border-radius: 0 0 3px 3px;
-    background: #38bdf8;
+    background: #8b5cf6;
   }
 
   .ms-provider-grid {

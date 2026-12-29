@@ -65,7 +65,8 @@ export const AssetCategorySchema = z.enum([
   'planet',
   'furniture',
   'chest',
-  'dungeon'
+  'dungeon',
+  'treegen_environment'
 ]);
 export type AssetCategory = z.infer<typeof AssetCategorySchema>;
 
@@ -206,6 +207,203 @@ export const ClipVariantSchema = z.object({
 });
 export type ClipVariant = z.infer<typeof ClipVariantSchema>;
 
+export const TreeGenModeSchema = z.enum(['tree', 'rock', 'mineral', 'grass', 'environment']);
+export type TreeGenMode = z.infer<typeof TreeGenModeSchema>;
+
+export const TreeGenSpecSchema = z.object({
+  mode: TreeGenModeSchema.default('tree'),
+  preset: z.string().default('English Oak'),
+  seed: z.number().int().min(0).max(999999).default(334),
+  heightM: z.number().min(0.2).max(45).default(8.5),
+  habit: z
+    .enum([
+      'natural',
+      'sapling',
+      'old',
+      'windswept',
+      'winter',
+      'dead',
+      'charred',
+      'lightning',
+      'storm',
+      'snow',
+      'moss',
+      'pollarded',
+      'pruned',
+      'uprooted'
+    ])
+    .default('natural'),
+  qualityProfile: z.enum(['mobile', 'game', 'full']).default('game'),
+  shaderStyle: z
+    .enum(['realism', 'anime', 'sakura', 'woodcut', 'aurora', 'ember', 'copper', 'porcelain', 'gale'])
+    .default('realism'),
+  ageYears: z.number().min(0).max(180).default(0),
+  windStrength: z.number().min(0).max(2.0).default(0.45),
+  leafColor: z.string().default(''),
+  tipColor: z.string().default(''),
+  barkColor: z.string().default(''),
+  rockVariant: z.enum(['natural', 'fractured', 'worn', 'polished']).default('natural'),
+  rockWidth: z.number().min(0.3).max(6).default(1.8),
+  rockDepth: z.number().min(0.3).max(6).default(1.6),
+  roundness: z.number().min(0).max(1).default(0.48),
+  fractures: z.number().min(0).max(1).default(0.35),
+  lichen: z.number().min(0).max(1).default(0.22),
+  crystalSize: z.number().min(0.4).max(2).default(1.05),
+  clarity: z.number().min(0).max(1).default(0.72),
+  grassPreset: z
+    .enum(['meadow', 'lawn', 'pasture', 'tussock', 'prairie', 'sedge', 'woodland', 'alpine', 'dirt'])
+    .default('meadow'),
+  grassSoil: z.enum(['loam', 'sand', 'clay', 'gravel', 'litter', 'mud']).default('loam'),
+  grassSize: z.number().int().min(2).max(8).default(5),
+  grassDensity: z.number().int().min(0).max(300).default(124),
+  biomeId: z
+    .enum([
+      'european_oak_grove',
+      'alpine_conifer_trail',
+      'japanese_sakura_garden',
+      'mediterranean_olive_hill',
+      'tropical_palm_clearing',
+      'rocky_riverbank',
+      'autumn_maple_woodland',
+      'wildflower_meadow'
+    ])
+    .default('european_oak_grove'),
+  treeCount: z.number().int().min(4).max(160).default(28),
+  relief: z.number().min(0).max(1).default(0.36),
+  trail: z.boolean().default(true),
+  scatterRocks: z.boolean().default(true),
+  collisionMode: z.enum(['none', 'trunk', 'limbs']).default('trunk')
+});
+export type TreeGenSpec = z.infer<typeof TreeGenSpecSchema>;
+
+export const HumanoitRigProfileSchema = z.enum(['mixamo', 'mixamoColon', 'godot', 'ue5', 'unity']);
+export type HumanoitRigProfile = z.infer<typeof HumanoitRigProfileSchema>;
+
+export const HumanoitHairStyleSchema = z.enum([
+  'none',
+  'layered_waves',
+  'anime_locks',
+  'textured_bob',
+  'side_part',
+  'crew_cut',
+  'buzz_cut',
+  'high_ponytail',
+  'hollywood_curls',
+  'ringlets'
+]);
+export type HumanoitHairStyle = z.infer<typeof HumanoitHairStyleSchema>;
+
+export const HumanoitSpecSchema = z.object({
+  enabled: z.boolean().default(false),
+  faceSculpt: z
+    .object({
+      noseLength: z.number().min(-1).max(1).default(0),
+      noseBridge: z.number().min(-1).max(1).default(0),
+      jawWidth: z.number().min(-1).max(1).default(0),
+      chinLength: z.number().min(-1).max(1).default(0),
+      cheekbones: z.number().min(-1).max(1).default(0),
+      browRidge: z.number().min(-1).max(1).default(0),
+      lipFullness: z.number().min(-1).max(1).default(0)
+    })
+    .default({
+      noseLength: 0,
+      noseBridge: 0,
+      jawWidth: 0,
+      chinLength: 0,
+      cheekbones: 0,
+      browRidge: 0,
+      lipFullness: 0
+    }),
+  hair: z
+    .object({
+      style: HumanoitHairStyleSchema.default('none'),
+      curlPreset: z.enum(['blowout', 'hollywood', 'beach', 'ringlets', 'coils']).default('hollywood'),
+      length: z.number().min(0.4).max(1.8).default(1.0),
+      volume: z.number().min(0.5).max(1.6).default(1.0),
+      baseColor: z.string().default('#3b271c'),
+      tipColor: z.string().default('#6b442a'),
+      streakColor: z.string().default('#8b5cf6'),
+      streakRatio: z.number().min(0).max(0.6).default(0.0)
+    })
+    .default({
+      style: 'none',
+      curlPreset: 'hollywood',
+      length: 1.0,
+      volume: 1.0,
+      baseColor: '#3b271c',
+      tipColor: '#6b442a',
+      streakColor: '#8b5cf6',
+      streakRatio: 0.0
+    }),
+  garment: z
+    .object({
+      top: z
+        .enum(['none', 'foldover_sweater', 'tailored_jacket', 'fitted_crop', 'draped_tunic'])
+        .default('none'),
+      bottom: z
+        .enum(['none', 'knife_pleated_skirt', 'tailored_trousers', 'athletic_shorts'])
+        .default('none'),
+      accessory: z.enum(['none', 'knee_ribbon_bow', 'silver_choker']).default('none'),
+      pleatCount: z.number().int().min(8).max(32).default(16),
+      pleatDepth: z.number().min(0.1).max(1.0).default(0.45),
+      skirtLength: z.number().min(0.24).max(0.72).default(0.42),
+      skirtFlare: z.number().min(0.05).max(0.65).default(0.28),
+      topColor: z.string().default('#1e293b'),
+      bottomColor: z.string().default('#334155'),
+      accentColor: z.string().default('#38bdf8'),
+      fabricWeave: z.enum(['wool_knit', 'twill', 'silk_satin', 'cotton', 'denim']).default('wool_knit')
+    })
+    .default({
+      top: 'none',
+      bottom: 'none',
+      accessory: 'none',
+      pleatCount: 16,
+      pleatDepth: 0.45,
+      skirtLength: 0.42,
+      skirtFlare: 0.28,
+      topColor: '#1e293b',
+      bottomColor: '#334155',
+      accentColor: '#38bdf8',
+      fabricWeave: 'wool_knit'
+    }),
+  bodyTemplate: z.enum(['petite', 'athletic', 'stylized', 'anime', 'heroic']).default('athletic'),
+  heightPinned: z.boolean().default(true),
+  ageYears: z.number().min(18).max(85).default(28),
+  variationSeed: z.number().int().min(0).max(999999).default(101),
+  irisColor: z.string().default('#5b7c99'),
+  nailLength: z.number().min(0).max(1).default(0.15),
+  showMeasureGuide: z.boolean().default(false),
+  poseFrozen: z.boolean().default(false),
+  rigProfile: HumanoitRigProfileSchema.default('mixamo'),
+  showLandmarks: z.boolean().default(false),
+  companionUrl: z.string().default('http://localhost:5848')
+});
+export type HumanoitSpec = z.infer<typeof HumanoitSpecSchema>;
+
+export const KimodoModelIdSchema = z.enum([
+  'Kimodo-SOMA-RP-v1.2',
+  'Kimodo-SOMA-RP-ArdyRep-v1.2',
+  'Kimodo-SOMA-SEED-v1.1',
+  'Kimodo-G1-RP-v1',
+  'Kimodo-SMPLX-RP-v1'
+]);
+export type KimodoModelId = z.infer<typeof KimodoModelIdSchema>;
+
+export const KimodoMotionSpecSchema = z.object({
+  model: KimodoModelIdSchema.default('Kimodo-SOMA-RP-v1.2'),
+  prompt: z.string().default('Character stands ready, jogs forward smoothly, slides low, and recovers into a balanced combat stance.'),
+  durationSec: z.number().min(1).max(12).default(4.5),
+  seed: z.number().int().min(0).max(999999).default(42),
+  cfgWeight: z.number().min(1).max(8).default(3.5),
+  pathPreset: z.enum(['in_place', 'forward_line', 'circle_patrol', 'zigzag_dodge']).default('in_place'),
+  footSkateCleanup: z.boolean().default(true),
+  inPlace: z.boolean().default(true),
+  mirrorLR: z.boolean().default(false),
+  tToAArmRelax: z.boolean().default(true),
+  wristSocketAlign: z.boolean().default(true)
+});
+export type KimodoMotionSpec = z.infer<typeof KimodoMotionSpecSchema>;
+
 export const AssetSpecSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -213,7 +411,9 @@ export const AssetSpecSchema = z.object({
   parentVersionId: z.string().nullable().default(null),
   category: AssetCategorySchema,
   seed: z.number().int().default(42),
-  engine: z.enum(['local_procedural', 'sculta', 'blender', 'humanoit', 'provider']).default('local_procedural'),
+  engine: z
+    .enum(['local_procedural', 'sculta', 'blender', 'humanoit', 'treegen', 'provider'])
+    .default('local_procedural'),
   providerId: z.string().nullable().default(null),
   externalGlbUrl: z.string().nullable().default(null),
   externalTaskId: z.string().nullable().default(null),
@@ -225,6 +425,10 @@ export const AssetSpecSchema = z.object({
   triangleTarget: z.number().int().min(300).max(120000).default(12000),
   engineProfile: EngineProfileIdSchema.default('web_threejs'),
   gear: GearSlotsSchema,
+  treegen: TreeGenSpecSchema.optional(),
+  humanoit: HumanoitSpecSchema.optional(),
+  kimodo: KimodoMotionSpecSchema.optional(),
+  selectedPackClipIds: z.array(z.string()).optional(),
   activeClipId: z.string().default('idle'),
   expression: ExpressionIdSchema.default('neutral'),
   handPoseLeft: HandPoseIdSchema.default('relaxed'),
@@ -488,6 +692,8 @@ export function createDefaultAssetSpec(overrides: Partial<AssetSpec> = {}): Asse
     triangleTarget: overrides.triangleTarget ?? 28000,
     engineProfile: overrides.engineProfile ?? 'web_threejs',
     gear: defaultGear,
+    treegen: overrides.treegen,
+    humanoit: overrides.humanoit,
     activeClipId: overrides.activeClipId ?? 'idle',
     expression: overrides.expression ?? 'neutral',
     handPoseLeft: overrides.handPoseLeft ?? 'relaxed',

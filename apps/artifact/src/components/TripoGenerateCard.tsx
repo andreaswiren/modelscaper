@@ -71,7 +71,7 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
   const [cachedHuman, setCachedHuman] = useState<CachedTripoMeta | null>(null);
   const [cachedBases, setCachedBases] = useState<CachedBaseHumansMeta | null>(null);
   const [prompt, setPrompt] = useState(
-    'Realistic athletic human explorer standing in neutral A-pose facing forward, wearing simple base tunic and pants so armor and gear can be equipped, game-ready PBR textures, clean topology'
+    'Athletic adult human character standing bare in a strict symmetrical T-pose facing straight forward, arms stretched out horizontally at 90 degrees, empty open hands with five separated fingers, bare feet, wearing only plain neutral briefs base underwear, no weapons, no backpack, no cape, no armor'
   );
   const [model, setModel] = useState(providerModel || 'v3.1-20260211');
   const [autoRig, setAutoRig] = useState(true);
@@ -176,23 +176,38 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
     setError(null);
     setRunning(true);
     setProgress(5);
-    setStageText('Submitting Tripo3D v3 generation (approved)...');
+    setStageText('Submitting bare T-pose Tripo3D v3 character (no weapons/capes/gear)...');
 
     try {
+      const targetFaceLimit = model === 'P2-20260801' ? 12000 : 28000;
       const genRes = await fetch('/api/providers/tripo3d/generate', {
         method: 'POST',
         headers: buildTripoHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'same-origin',
-        body: JSON.stringify({ prompt, model, texture: true, pbr: true, approved: true })
+        body: JSON.stringify({
+          prompt,
+          model,
+          texture: true,
+          pbr: true,
+          face_limit: targetFaceLimit,
+          bareTPose: true,
+          approved: true
+        })
       });
-      const genJson = (await genRes.json()) as { data?: { task_id?: string }; error?: string; message?: string };
+      const genJson = (await genRes.json()) as {
+        data?: { task_id?: string };
+        sanitizedPrompt?: string;
+        error?: string;
+        message?: string;
+      };
       if (!genRes.ok || !genJson.data?.task_id) {
         throw new Error(genJson.error || genJson.message || `Tripo3D submit failed (${genRes.status})`);
       }
 
       const genTaskId = genJson.data.task_id;
-      onStatusMessage(`Tripo3D job ${genTaskId} queued...`);
-      const finishedGen = await pollTask(genTaskId, '3D Mesh Generation');
+      const appliedPrompt = genJson.sanitizedPrompt || prompt;
+      onStatusMessage(`Tripo3D bare T-pose job ${genTaskId} queued (${targetFaceLimit.toLocaleString()} face cap)...`);
+      const finishedGen = await pollTask(genTaskId, 'Bare T-Pose Mesh');
       let finalTaskId = genTaskId;
       let finalGlbUrl = finishedGen.localGlbUrl || null;
       let totalCredits = finishedGen.data?.credits_consumed ?? 25;
@@ -219,9 +234,9 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
             method: 'POST',
             headers: buildTripoHeaders({ 'Content-Type': 'application/json' }),
             credentials: 'same-origin',
-            body: JSON.stringify({ taskId: genTaskId, rigType: 'biped', model: 'v3.0-20260909', spec: 'mixamo', approved: true })
+            body: JSON.stringify({ taskId: genTaskId, rigType: 'biped', spec: 'mixamo', approved: true })
           });
-          const rigJson = (await rigRes.json()) as { data?: { task_id?: string } };
+          const rigJson = (await rigRes.json()) as { data?: { task_id?: string }; error?: string; message?: string };
           if (rigRes.ok && rigJson.data?.task_id) {
             const rigDone = await pollTask(rigJson.data.task_id, 'Biped Auto-Rig');
             if (rigDone.localGlbUrl) {
@@ -230,6 +245,10 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
               totalCredits += rigDone.data?.credits_consumed ?? 20;
               rigged = true;
             }
+          } else {
+            onStatusMessage(
+              `Tripo cloud rig skipped (${rigJson.error || rigJson.message || rigRes.status}) — binding local 22-bone Mixamo T-pose rigger.`
+            );
           }
         }
       }
@@ -241,11 +260,12 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
       onModelReady({
         glbUrl: finalGlbUrl,
         taskId: finalTaskId,
-        prompt,
+        prompt: appliedPrompt,
         creditsConsumed: totalCredits,
-        rigged
+        rigged,
+        clearGear: true
       });
-      setStageText(`Loaded Tripo3D GLB (${totalCredits} credits) — ready to equip gear!`);
+      setStageText(`Loaded bare T-pose Tripo3D GLB (${totalCredits} credits) — clean & ready for gear!`);
       void checkStatus();
     } catch (err) {
       const msg = (err as Error).message;
@@ -357,7 +377,8 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
                 prompt: cachedHuman.prompt,
                 creditsConsumed: (cachedHuman.creditsConsumedGen ?? 0) + (cachedHuman.creditsConsumedRig ?? 0),
                 rigged: Boolean(cachedHuman.riggedGlbUrl),
-                label: 'Tripo3D Adventurer'
+                label: 'Tripo3D Adventurer',
+                clearGear: true
               });
             }}
           >
@@ -370,11 +391,15 @@ export const TripoGenerateCard: React.FC<TripoGenerateCardProps> = ({
 
         <Separator />
 
+        <div className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-1.5 text-[10.5px] leading-snug text-emerald-300">
+          <span className="font-semibold">Bare T-Pose Lock:</span> Always generates an unarmored bare character in a strict symmetrical T-pose (no weapons, backpacks, capes, or armor · &le;28k faces) for clean 5-finger Mixamo rigging.
+        </div>
+
         <Textarea
           rows={3}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Describe your human character in A-pose..."
+          placeholder="Describe bare character physique/species in T-pose (weapons/gear auto-stripped)..."
           aria-label="Tripo3D character prompt"
         />
 

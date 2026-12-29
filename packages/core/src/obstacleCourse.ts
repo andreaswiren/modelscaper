@@ -256,12 +256,12 @@ export function buildStrideObstacleCourse(style: StyleConfig): ObstacleCourseHan
   };
 
   // Continuous well-lit 38.5m runway deck (z: -1.8 to +36.7, top surface flush at Y=0.000)
-  const deck = mk(new THREE.BoxGeometry(5.6, 0.24, 38.5), '#1e293b', { roughness: 0.82, metalness: 0.08 });
+  const deck = mk(new THREE.BoxGeometry(5.6, 0.24, 38.5), '#3b4d63', { roughness: 0.8, metalness: 0.08 });
   deck.position.set(0, -0.124, 17.45);
   group.add(deck);
 
   // Subtle center sprint lane inlay (top flush at Y=0.000 so boot soles rest cleanly on top)
-  const laneInlay = mk(new THREE.BoxGeometry(2.6, 0.01, 37.6), '#273549', { roughness: 0.78 });
+  const laneInlay = mk(new THREE.BoxGeometry(2.6, 0.01, 37.6), '#4a607a', { roughness: 0.76, metalness: 0.06 });
   laneInlay.position.set(0, -0.005, 17.4);
   group.add(laneInlay);
 
@@ -282,7 +282,7 @@ export function buildStrideObstacleCourse(style: StyleConfig): ObstacleCourseHan
   // Metre ticks every 2m along the runway (flush at Y=+0.001)
   for (let z = 0; z <= 36; z += 2) {
     const major = z % 6 === 0;
-    const stripe = mk(new THREE.BoxGeometry(4.8, 0.006, major ? 0.12 : 0.07), major ? '#38bdf8' : '#475569', {
+    const stripe = mk(new THREE.BoxGeometry(4.8, 0.006, major ? 0.12 : 0.07), major ? '#38bdf8' : '#64748b', {
       emissive: major ? '#0284c7' : undefined,
       emissiveIntensity: major ? 0.65 : 0
     });
@@ -290,10 +290,10 @@ export function buildStrideObstacleCourse(style: StyleConfig): ObstacleCourseHan
     group.add(stripe);
   }
 
-  // Course fill lighting so obstacles & runner stay crisp all the way down the 36m track
-  const courseLightMid = new THREE.PointLight('#bae6fd', 16, 26, 1.4);
+  // Subtle accent fill lights (kept low so keyLight directional shadows stay deep and high-contrast all 36m)
+  const courseLightMid = new THREE.PointLight('#bae6fd', 2.0, 26, 1.6);
   courseLightMid.position.set(0, 5.2, 16.0);
-  const courseLightEnd = new THREE.PointLight('#fde68a', 16, 24, 1.4);
+  const courseLightEnd = new THREE.PointLight('#fde68a', 2.0, 24, 1.6);
   courseLightEnd.position.set(0, 5.2, 33.5);
   group.add(courseLightMid, courseLightEnd);
 

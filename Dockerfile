@@ -10,6 +10,7 @@ WORKDIR /app
 FROM base AS builder
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/schema/package.json packages/schema/
+COPY packages/treegen/package.json packages/treegen/
 COPY packages/providers/package.json packages/providers/
 COPY packages/core/package.json packages/core/
 COPY packages/motion/package.json packages/motion/

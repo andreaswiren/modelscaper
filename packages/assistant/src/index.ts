@@ -65,7 +65,13 @@ export const MCP_TOOL_CATALOG = [
   'get_token_usage',
   'get_llms_guide',
   'list_skills',
-  'get_skill'
+  'get_skill',
+  'treegen_generate_asset',
+  'humanoit_customize_character',
+  'kimodo_generate_motion',
+  'ai_autorig_and_adapt_clothes',
+  'charpipe_generate_mockups',
+  'export_character_pack'
 ] as const;
 
 export type McpToolName = (typeof MCP_TOOL_CATALOG)[number];
@@ -118,8 +124,106 @@ export async function executeStudioCommand(
     applyCategory('character_quadruped', 'Timber Wolf');
   } else if (lower.includes('dungeon')) {
     applyCategory('dungeon', '5-Room Dungeon Course');
-  } else if (lower.includes('tree')) {
-    applyCategory('tree', 'Seeded Oak Tree');
+  } else if (lower.includes('forest') || lower.includes('grove') || lower.includes('biome')) {
+    ctx.updateSpec(
+      {
+        category: 'treegen_environment',
+        engine: 'treegen',
+        externalGlbUrl: null,
+        name: 'TreeGen Oak & Pine Grove',
+        treegen: {
+          ...(ctx.getSpec().treegen ?? ({} as NonNullable<AssetSpec['treegen']>)),
+          mode: 'environment',
+          biomeId: 'european_oak_grove',
+          preset: 'English Oak',
+          seed: ctx.getSpec().seed || 334,
+          heightM: 8.5,
+          habit: 'natural',
+          qualityProfile: 'game',
+          shaderStyle: 'realism',
+          ageYears: 0,
+          windStrength: 0.45,
+          leafColor: '',
+          tipColor: '',
+          barkColor: '',
+          rockVariant: 'natural',
+          rockWidth: 1.8,
+          rockDepth: 1.6,
+          roundness: 0.48,
+          fractures: 0.35,
+          lichen: 0.22,
+          crystalSize: 1.05,
+          clarity: 0.72,
+          grassPreset: 'meadow',
+          grassSoil: 'loam',
+          grassSize: 5,
+          grassDensity: 124,
+          treeCount: 28,
+          relief: 0.36,
+          trail: true,
+          scatterRocks: true,
+          collisionMode: 'trunk'
+        }
+      },
+      'Generate TreeGen Studio forest environment'
+    );
+    toolCalls.push({
+      tool: 'treegen_generate_asset',
+      args: { mode: 'environment', biomeId: 'european_oak_grove' },
+      result: 'Generated TreeGen Studio Oak & Pine Grove environment'
+    });
+  } else if (lower.includes('tree') || lower.includes('oak') || lower.includes('pine') || lower.includes('sakura')) {
+    const preset = lower.includes('pine')
+      ? 'Scots Pine'
+      : lower.includes('sakura') || lower.includes('cherry')
+        ? 'Yoshino Cherry'
+        : 'English Oak';
+    ctx.updateSpec(
+      {
+        category: 'tree',
+        engine: 'treegen',
+        externalGlbUrl: null,
+        name: `TreeGen ${preset}`,
+        treegen: {
+          mode: 'tree',
+          preset,
+          seed: ctx.getSpec().seed || 334,
+          heightM: 8.5,
+          habit: 'natural',
+          qualityProfile: 'game',
+          shaderStyle: ctx.getSpec().style.look === 'anime' ? 'anime' : 'realism',
+          ageYears: 0,
+          windStrength: 0.45,
+          leafColor: '',
+          tipColor: '',
+          barkColor: '',
+          rockVariant: 'natural',
+          rockWidth: 1.8,
+          rockDepth: 1.6,
+          roundness: 0.48,
+          fractures: 0.35,
+          lichen: 0.22,
+          crystalSize: 1.05,
+          clarity: 0.72,
+          grassPreset: 'meadow',
+          grassSoil: 'loam',
+          grassSize: 5,
+          grassDensity: 124,
+          biomeId: 'european_oak_grove',
+          treeCount: 28,
+          relief: 0.36,
+          trail: true,
+          scatterRocks: true,
+          collisionMode: 'trunk'
+        }
+      },
+      `Generate TreeGen Studio ${preset}`
+    );
+    toolCalls.push({
+      tool: 'treegen_generate_asset',
+      args: { mode: 'tree', preset },
+      result: `Generated TreeGen Studio ${preset}`
+    });
   } else if (lower.includes('grass')) {
     applyCategory('grass_field', 'Reactive Meadow Grass');
   } else if (lower.includes('house')) {
@@ -128,8 +232,153 @@ export async function executeStudioCommand(
     applyCategory('cart', 'Rolling Wooden Cart');
   } else if (lower.includes('door')) {
     applyCategory('door', 'Hinged Oak Door');
-  } else if (lower.includes('stone') || lower.includes('rock')) {
-    applyCategory('stone', 'Mossy Boulder');
+  } else if (lower.includes('stone') || lower.includes('rock') || lower.includes('boulder')) {
+    ctx.updateSpec(
+      {
+        category: 'stone',
+        engine: 'treegen',
+        externalGlbUrl: null,
+        name: 'TreeGen Granite Boulder',
+        treegen: {
+          mode: 'rock',
+          preset: 'Granite Boulder',
+          seed: ctx.getSpec().seed || 42,
+          heightM: 1.6,
+          habit: 'natural',
+          qualityProfile: 'game',
+          shaderStyle: 'realism',
+          ageYears: 0,
+          windStrength: 0,
+          leafColor: '',
+          tipColor: '',
+          barkColor: '',
+          rockVariant: 'natural',
+          rockWidth: 1.9,
+          rockDepth: 1.7,
+          roundness: 0.5,
+          fractures: 0.35,
+          lichen: 0.28,
+          crystalSize: 1.05,
+          clarity: 0.72,
+          grassPreset: 'meadow',
+          grassSoil: 'loam',
+          grassSize: 5,
+          grassDensity: 124,
+          biomeId: 'european_oak_grove',
+          treeCount: 28,
+          relief: 0.36,
+          trail: true,
+          scatterRocks: true,
+          collisionMode: 'none'
+        }
+      },
+      'Generate TreeGen Studio Granite Boulder'
+    );
+    toolCalls.push({
+      tool: 'treegen_generate_asset',
+      args: { mode: 'rock', preset: 'Granite Boulder' },
+      result: 'Generated TreeGen Studio Granite Boulder'
+    });
+  } else if (lower.includes('humanoit') || lower.includes('pleated skirt') || lower.includes('hair')) {
+    const prevH = ctx.getSpec().humanoit;
+    ctx.updateSpec(
+      {
+        category: 'character_humanoid',
+        engine: 'humanoit',
+        humanoit: {
+          enabled: true,
+          faceSculpt: prevH?.faceSculpt ?? {
+            noseLength: 0,
+            noseBridge: 0,
+            jawWidth: 0,
+            chinLength: 0,
+            cheekbones: 0,
+            browRidge: 0,
+            lipFullness: 0
+          },
+          hair: {
+            style: lower.includes('anime') ? 'anime_locks' : 'layered_waves',
+            curlPreset: 'hollywood',
+            length: 1.05,
+            volume: 1.05,
+            baseColor: '#3b271c',
+            tipColor: '#85583a',
+            streakColor: '#8b5cf6',
+            streakRatio: lower.includes('streak') ? 0.25 : 0.12
+          },
+          garment: {
+            top: lower.includes('jacket') ? 'tailored_jacket' : 'foldover_sweater',
+            bottom: lower.includes('skirt') ? 'knife_pleated_skirt' : prevH?.garment?.bottom ?? 'knife_pleated_skirt',
+            accessory: 'knee_ribbon_bow',
+            pleatCount: 16,
+            pleatDepth: 0.45,
+            skirtLength: 0.42,
+            skirtFlare: 0.28,
+            topColor: '#1e293b',
+            bottomColor: '#334155',
+            accentColor: '#38bdf8',
+            fabricWeave: 'wool_knit'
+          },
+          bodyTemplate: prevH?.bodyTemplate ?? 'athletic',
+          heightPinned: prevH?.heightPinned ?? true,
+          ageYears: prevH?.ageYears ?? 28,
+          variationSeed: prevH?.variationSeed ?? 101,
+          irisColor: prevH?.irisColor ?? '#5b7c99',
+          nailLength: prevH?.nailLength ?? 0.15,
+          showMeasureGuide: prevH?.showMeasureGuide ?? false,
+          poseFrozen: prevH?.poseFrozen ?? false,
+          rigProfile: prevH?.rigProfile ?? 'mixamo',
+          showLandmarks: false,
+          companionUrl: prevH?.companionUrl ?? 'http://localhost:5848'
+        }
+      },
+      'Applied Humanoit Studio hair groom & pattern garment'
+    );
+    toolCalls.push({
+      tool: 'humanoit_customize_character',
+      args: { hairStyle: 'layered_waves', top: 'foldover_sweater', bottom: 'knife_pleated_skirt' },
+      result: 'Applied Humanoit strand hair groom & knife-pleated garment outfit'
+    });
+  } else if (lower.includes('kimodo') || lower.includes('auto-rig') || lower.includes('autorig') || lower.includes('character pack')) {
+    const basicPack = [
+      'idle',
+      'walk',
+      'jog',
+      'run',
+      'sprint',
+      'jump_running',
+      'crouch_idle',
+      'slide',
+      'sword_slash_r',
+      'rifle_aim_fire',
+      'hit_chest',
+      'celebrate'
+    ];
+    ctx.updateSpec(
+      {
+        selectedPackClipIds: basicPack,
+        activeClipId: lower.includes('slide') ? 'slide' : lower.includes('run') ? 'run' : 'idle',
+        kimodo: {
+          model: 'Kimodo-SOMA-RP-v1.2',
+          prompt: input.trim(),
+          durationSec: 4.5,
+          seed: 42,
+          cfgWeight: 3.5,
+          pathPreset: 'in_place',
+          footSkateCleanup: true,
+          inPlace: true,
+          mirrorLR: false,
+          tToAArmRelax: true,
+          wristSocketAlign: true
+        }
+      },
+      'AI Auto-Rig, Clothes Adaptation & NVIDIA Kimodo Basic Motion Pack applied'
+    );
+    toolCalls.push({
+      tool: lower.includes('kimodo') ? 'kimodo_generate_motion' : 'ai_autorig_and_adapt_clothes',
+      args: { model: 'Kimodo-SOMA-RP-v1.2', packClips: basicPack.length, prompt: input.trim() },
+      result: 'Auto-rigged 65-bone skeleton (<0.35° bind alignment), adapted clothes & bound 12-clip basic animation pack'
+    });
   } else if (lower.includes('human') || lower.includes('hero') || lower.includes('smith')) {
     applyCategory('character_humanoid', lower.includes('smith') ? 'Dwarf Smith' : 'Hero Ranger');
   }

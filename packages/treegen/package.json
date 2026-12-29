@@ -1,0 +1,14 @@
+{
+  "name": "threejs-tree-gen",
+  "version": "2.31.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "TreeGen Studio (SamG-Coder/ProcThreeTree v2.31.0) procedural trees, shrubs, flowers, ferns, rocks, minerals, grass tiles and forest environments for Three.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./webgpu": "./src/webgpu.js"
+  },
+  "peerDependencies": {
+    "three": ">=0.175.0"
+  }
+}

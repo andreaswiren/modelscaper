@@ -19,6 +19,14 @@ import {
   type ExternalRigSource
 } from './autoRigger';
 import { synthesizeFacialMorphTargets } from './facialMorphs';
+import {
+  applyHumanoitFaceSculpt,
+  attachHumanoitGarments,
+  buildHumanoitHairGroom,
+  buildHumanoitLandmarkMarkers,
+  ensureHumanoitFaceSculptMorphs,
+  resolveAssetHumanoitSpec
+} from './humanoitStudio';
 
 export interface BonePoseOverride {
   rotDeg: [number, number, number];
@@ -40,6 +48,12 @@ export interface ExternalGlbCharacterHandle {
   rigSnapshot: TargetRigRestSnapshot | null;
   syncAnchorsToBones: () => void;
   setActiveClip: (clipId: string, fadeDuration?: number) => void;
+  registerCustomClip: (
+    clipId: string,
+    clip: THREE.AnimationClip,
+    opts?: { loop?: boolean; speed?: number }
+  ) => void;
+  bakePackClips: (clipIds: string[]) => Promise<THREE.AnimationClip[]>;
   updateAnimation: (dt: number, clipId: string, timeSec: number, speed: number, playing: boolean) => void;
   sampleClipAtTime: (clipId: string, timeSec: number) => void;
   applyProceduralMixamoPose: (clipId: string, timeSec: number) => void;
@@ -291,6 +305,20 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       morphMeshes.push(...synth.morphMeshes);
       for (const mn of synth.morphTargetNames) morphNameSet.add(mn);
       facialMetrics = synth.metrics;
+    }
+  }
+
+  // Synthesize Humanoit 7-landmark bidirectional face-sculpt morphs (works on both Tripo3D & GNM v4!)
+  if (isHeadOnly || Boolean(mBones.head) || foundBones.length >= 10) {
+    const hSculpt = ensureHumanoitFaceSculptMorphs(root, modelRoot, facialMetrics);
+    if (hSculpt.metrics && !facialMetrics) {
+      facialMetrics = hSculpt.metrics;
+    }
+    for (const hm of hSculpt.morphMeshes) {
+      if (!morphMeshes.includes(hm)) morphMeshes.push(hm);
+      if (hm.morphTargetDictionary) {
+        for (const k of Object.keys(hm.morphTargetDictionary)) morphNameSet.add(k);
+      }
     }
   }
 
@@ -882,8 +910,14 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const loadedActionsByKey = new Map<string, { action: THREE.AnimationAction; clip: THREE.AnimationClip; meta: Mesh2MotionClipMeta }>();
   const pendingByKey = new Map<string, Promise<void>>();
 
+  const customClipKeys = new Set<string>();
+  const resolveEffectiveKey = (clipId: string): string => {
+    if (customClipKeys.has(clipId) && loadedActionsByKey.has(clipId)) return clipId;
+    return getMesh2MotionClipKey(resolveMesh2MotionClipMeta(clipId));
+  };
+
   let requestedClipId = spec.activeClipId || 'idle';
-  let requestedKey = getMesh2MotionClipKey(resolveMesh2MotionClipMeta(requestedClipId));
+  let requestedKey = resolveEffectiveKey(requestedClipId);
   let activeKey: string | null = null;
   let activeAction: THREE.AnimationAction | null = null;
   let activeMeta: Mesh2MotionClipMeta | null = null;
@@ -955,8 +989,49 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     activeClip = entry.clip;
   };
 
+  const registerCustomClip = (
+    clipId: string,
+    clip: THREE.AnimationClip,
+    opts?: { loop?: boolean; speed?: number }
+  ) => {
+    if (!mixer) return;
+    const prev = loadedActionsByKey.get(clipId);
+    if (prev) {
+      prev.action.stop();
+      mixer.uncacheClip(prev.clip);
+      if (activeKey === clipId) {
+        activeKey = null;
+        activeAction = null;
+        activeMeta = null;
+        activeClip = null;
+      }
+    }
+    const named = clip.clone();
+    named.name = clipId;
+    const meta: Mesh2MotionClipMeta = {
+      key: clipId,
+      file: `${clipId}.kimodo`,
+      url: '',
+      loop: opts?.loop ?? true,
+      speed: opts?.speed ?? 1.0,
+      stripHorizontalRootMotion: true
+    };
+    const action = mixer.clipAction(named);
+    customClipKeys.add(clipId);
+    loadedActionsByKey.set(clipId, { action, clip: named, meta });
+    const existingIdx = retargetedClips.findIndex((c) => c.name === clipId);
+    if (existingIdx >= 0) retargetedClips[existingIdx] = named;
+    else retargetedClips.push(named);
+    if (requestedClipId === clipId) {
+      requestedKey = clipId;
+      activateLoadedKey(clipId, 0.14);
+    }
+  };
+
   const ensureClipLoaded = (clipId: string): Promise<void> => {
-    if (!rigSnapshot || !mixer) return Promise.resolve();
+    if (!mixer) return Promise.resolve();
+    if (customClipKeys.has(clipId) && loadedActionsByKey.has(clipId)) return Promise.resolve();
+    if (!rigSnapshot) return Promise.resolve();
     const meta = resolveMesh2MotionClipMeta(clipId);
     const clipKey = getMesh2MotionClipKey(meta);
     if (loadedActionsByKey.has(clipKey)) return Promise.resolve();
@@ -985,10 +1060,31 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     return inflight;
   };
 
+  const bakePackClips = async (clipIds: string[]): Promise<THREE.AnimationClip[]> => {
+    const uniqueIds = Array.from(new Set(clipIds.filter(Boolean)));
+    const baked: THREE.AnimationClip[] = [];
+    for (const cid of uniqueIds) {
+      if (customClipKeys.has(cid) && loadedActionsByKey.has(cid)) {
+        const cloned = loadedActionsByKey.get(cid)!.clip.clone();
+        cloned.name = cid;
+        baked.push(cloned);
+        continue;
+      }
+      await ensureClipLoaded(cid);
+      const key = resolveEffectiveKey(cid);
+      const entry = loadedActionsByKey.get(key);
+      if (entry) {
+        const cloned = entry.clip.clone();
+        cloned.name = cid;
+        baked.push(cloned);
+      }
+    }
+    return baked;
+  };
+
   const setActiveClip = (clipId: string, fadeDuration = 0.16) => {
     const nextId = clipId || 'idle';
-    const meta = resolveMesh2MotionClipMeta(nextId);
-    const clipKey = getMesh2MotionClipKey(meta);
+    const clipKey = resolveEffectiveKey(nextId);
     requestedClipId = nextId;
     requestedKey = clipKey;
     pendingFadeDuration = fadeDuration;
@@ -1131,8 +1227,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const updateAnimation = (dt: number, clipId: string, timeSec: number, speed: number, playing: boolean) => {
     const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
     const targetId = clipId || 'idle';
-    const targetMeta = resolveMesh2MotionClipMeta(targetId);
-    const targetKey = getMesh2MotionClipKey(targetMeta);
+    const targetKey = resolveEffectiveKey(targetId);
 
     if (targetKey !== requestedKey || targetId !== requestedClipId) {
       setActiveClip(targetId, 0.16);
@@ -1163,8 +1258,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
 
   const sampleClipAtTime = (clipId: string, timeSec: number) => {
     const targetId = clipId || 'idle';
-    const meta = resolveMesh2MotionClipMeta(targetId);
-    const clipKey = getMesh2MotionClipKey(meta);
+    const clipKey = resolveEffectiveKey(targetId);
     const entry = loadedActionsByKey.get(clipKey);
     if (mixer && entry) {
       activateLoadedKey(clipKey, 0);
@@ -1757,10 +1851,13 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   const maskUpLegLY = pUpLegL ? pUpLegL.y : h * 0.52;
   const maskUpLegRY = pUpLegR ? pUpLegR.y : h * 0.52;
 
-  const applyBodyGearMask = (gear: GearSlots | undefined) => {
+  const applyBodyGearMask = (gear: GearSlots | undefined, hSpec?: ReturnType<typeof resolveAssetHumanoitSpec>) => {
     if (isHeadOnly || skinnedMaskEntries.length === 0) return;
 
-    const isCompletelyUnarmored =
+    const hActive = Boolean(hSpec?.enabled);
+    const hasHumanoitFullLegs = Boolean(hActive && hSpec?.garment.bottom === 'tailored_trousers');
+
+    const isGearUnarmored =
       !gear ||
       (gear.head === 'none' &&
         gear.shoulders === 'none' &&
@@ -1784,12 +1881,13 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
           gear.gloves === 'cyber_gloves')
     );
     const maskLegs = Boolean(
-      gear &&
-        !isCompletelyUnarmored &&
-        (gear.legs === 'plate_greaves' ||
-          gear.legs === 'leather_leggings' ||
-          gear.legs === 'cargo_pants' ||
-          gear.legs === 'trousers')
+      hasHumanoitFullLegs ||
+        (gear &&
+          !isGearUnarmored &&
+          (gear.legs === 'plate_greaves' ||
+            gear.legs === 'leather_leggings' ||
+            gear.legs === 'cargo_pants' ||
+            gear.legs === 'trousers'))
     );
     const maskHead = Boolean(gear && gear.head === 'helm');
 
@@ -1864,6 +1962,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   };
 
   let mountedGearGroups: THREE.Group[] = [];
+  let mountedHumanoitGroups: THREE.Group[] = [];
   const rebuildGear = (currentSpec: AssetSpec) => {
     currentMainHand = currentSpec.gear?.mainHand ?? 'none';
     currentOffHand = currentSpec.gear?.offHand ?? 'none';
@@ -1874,10 +1973,77 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       grp.parent?.remove(grp);
     }
     mountedGearGroups = [];
-    if (isHeadOnly) return;
-    applyBodyGearMask(currentSpec.gear);
+    for (const grp of mountedHumanoitGroups) {
+      grp.parent?.remove(grp);
+    }
+    mountedHumanoitGroups = [];
+
+    const hSpec = resolveAssetHumanoitSpec(currentSpec);
+    const ageFactor = hSpec.enabled ? THREE.MathUtils.clamp((hSpec.ageYears - 28) / 57, -0.25, 1.0) : 0;
+    const effectiveSculpt = hSpec.enabled
+      ? {
+          noseLength: THREE.MathUtils.clamp(hSpec.faceSculpt.noseLength + ageFactor * 0.16, -1, 1),
+          noseBridge: THREE.MathUtils.clamp(hSpec.faceSculpt.noseBridge + ageFactor * 0.12, -1, 1),
+          jawWidth: THREE.MathUtils.clamp(hSpec.faceSculpt.jawWidth + ageFactor * 0.14, -1, 1),
+          chinLength: THREE.MathUtils.clamp(hSpec.faceSculpt.chinLength + ageFactor * 0.1, -1, 1),
+          cheekbones: THREE.MathUtils.clamp(hSpec.faceSculpt.cheekbones - ageFactor * 0.18, -1, 1),
+          browRidge: THREE.MathUtils.clamp(hSpec.faceSculpt.browRidge + ageFactor * 0.22, -1, 1),
+          lipFullness: THREE.MathUtils.clamp(hSpec.faceSculpt.lipFullness - ageFactor * 0.2, -1, 1)
+        }
+      : {
+          noseLength: 0,
+          noseBridge: 0,
+          jawWidth: 0,
+          chinLength: 0,
+          cheekbones: 0,
+          browRidge: 0,
+          lipFullness: 0
+        };
+    if (morphMeshes.length > 0) {
+      applyHumanoitFaceSculpt(morphMeshes, effectiveSculpt);
+    }
+
+    if (hSpec.enabled && hSpec.showLandmarks && facialMetrics) {
+      const markers = buildHumanoitLandmarkMarkers(facialMetrics);
+      root.add(markers);
+      mountedHumanoitGroups.push(markers);
+    }
+
+    if (isHeadOnly) {
+      if (hSpec.enabled && hSpec.hair.style !== 'none') {
+        const hairGrp = buildHumanoitHairGroom(hSpec.hair, currentSpec.style, {
+          headRadius: 0.115,
+          crownOffsetY: 1.08
+        });
+        root.add(hairGrp);
+        mountedHumanoitGroups.push(hairGrp);
+      }
+      return;
+    }
+
+    applyBodyGearMask(currentSpec.gear, hSpec);
     const built = attachFullGearLoadout(anchors, currentSpec.gear, currentSpec.style, s, true);
     mountedGearGroups = built.groups;
+
+    if (hSpec.enabled) {
+      if (hSpec.hair.style !== 'none' && currentSpec.gear?.head !== 'helm') {
+        const hairGrp = buildHumanoitHairGroom(hSpec.hair, currentSpec.style, {
+          headRadius: bodyProfile.headRadius,
+          crownOffsetY: bodyProfile.headHeight * 0.52
+        });
+        (anchors.head ?? root).add(hairGrp);
+        mountedHumanoitGroups.push(hairGrp);
+      }
+      const garments = attachHumanoitGarments(
+        anchors,
+        hSpec.garment,
+        currentSpec.style,
+        currentSpec.measurements,
+        true
+      );
+      mountedHumanoitGroups.push(...garments);
+    }
+
     syncAnchorsToBones();
   };
   rebuildGear(spec);
@@ -2130,6 +2296,8 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     rigSnapshot,
     syncAnchorsToBones,
     setActiveClip,
+    registerCustomClip,
+    bakePackClips,
     updateAnimation,
     sampleClipAtTime,
     applyProceduralMixamoPose,

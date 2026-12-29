@@ -99,7 +99,7 @@ Mounted under `http://localhost:5173/api/providers/tripo3d`:
   - `video2dsprite` — Video/turntable-to-sprite-sheet extraction, keying, and frame packing
 - **Supply-Chain Security Policy**: Auto-updating from GitHub is **permanently disabled** (`autoUpdate: false`) to protect against upstream prompt-injection attacks. All 239 vendored files passed static prompt-injection & exfiltration audit (`0` findings; see `.agents/skills/SECURITY_AUDIT.md` & `.agents/skills/PROVENANCE.json`).
 
-## MCP Tool Catalog (36 Tools)
+## MCP Tool Catalog (38 Tools)
 
 ### Multi-Agent Critique, External 3D Generators, Auto-Rigging, Skills & Governance (Start Here)
 - `get_llms_guide` — Returns this `llms.txt` specification for instant agent onboarding.
@@ -152,7 +152,13 @@ Mounted under `http://localhost:5173/api/providers/tripo3d`:
 - `create_speech` — Generate viseme lip-sync metadata for English (`en`) or Swedish (`sv`) dialogue.
 - `simulate_impact` — Trigger physics impulse test (`shoulder`, `chest`, `legs`, `full_fall`, `force`).
 
-### Worlds, QA, Providers & Export
+### Worlds, Vegetation (TreeGen Studio), Humanoit v1.4, NVIDIA Kimodo, AI 3D Character Pipeline & Export
+- `treegen_generate_asset` — Generate procedural trees/plants (`2,058` species), boulders & cliff formations (`25` rock presets), crystal minerals (`100` presets), grass tiles (`9` presets), or 8 multi-species walkable biome environments (`european_oak_grove`, `alpine_conifer_trail`, `japanese_sakura_garden`, `rocky_riverbank`, etc.) via built-in **TreeGen Studio (`SamG-Coder/ProcThreeTree` v2.31.0, MIT)** with `mobile`/`game`/`full` LODs, `realism`/`anime`/`sakura` shaders, and live wind.
+- `humanoit_customize_character` — Customize humanoid characters via built-in **Humanoit Studio v1.4 (`azakhary/humanoit`, MIT)**: body templates (`petite`, `athletic`, `stylized`, `anime`, `heroic`), reversible adult age (`18..85`), seeded body/face variations, 7-slider facial landmark sculpting + iris color, GroomLab strand & lock hair grooming (`10` hairstyles with accent streaks), pattern-based draped garments (`knife_pleated_skirt`, `foldover_sweater`, `tailored_jacket`, `knee_ribbon_bow` + 2D sewing pattern SVG), and Mixamo / Godot 4 / UE5 Mannequin / Unity game-skeleton bone remapping + `.humanoit`, `.obj`, `.glb`, `.csv`, and 4-View Character Sheet PNG exports.
+- `kimodo_generate_motion` — Generate 3D skeletal character/robot animations from natural-language text prompts or auto-apply the 12-clip basic game animation pack via **NVIDIA Kimodo (`nv-tlabs/kimodo` SOMA-RP v1.2 `somaskel77` / SOMA-SEED v1.1 / G1-RP v1 / SMPLX-RP v1)** with multi-segment timeline prompts, 2D root waypoints, and deterministic `0.0mm` foot-skate cleanup.
+- `ai_autorig_and_adapt_clothes` — **AI Auto-Rigger & Clothes Adaptation Glue (`charpipe` Stages 2–5)**: converts imported T-pose/A-pose GLBs (e.g. from Tripo3D) into fully rigged, clothed, animated heroes (`<0.5°` 65-bone sync, `face_rig` head/neck weight isolation, `align_feet` grounding, hollow-fist weapon bore socket calibration, body-occlusion garment masking, and 12-clip basic motion pack).
+- `charpipe_generate_mockups` — **`bakboem/ai-3d-character-pipeline` Stage 1**: generates 3 selectable 4-View Orthographic Turnaround Mockup Candidates (`Front | Left | Back | Right` in locked A-pose with back-view thumb-hallucination guard) from one description to launch the full 5-stage character pipeline.
+- `export_character_pack` — Bundles the rigged & clothed character together with all selected clips from the 88-clip Descriptive Motion Library + NVIDIA Kimodo custom motions into a single multi-animation game-ready `.glb` Character Pack.
 - `create_dungeon` — Generate a 5-room walkable dungeon course with selected `DungeonTheme`.
 - `create_vegetation` — Generate seeded oak trees (`tree`) or reactive meadow grass (`grass_field`).
 - `apply_theme` — Apply one of 19 `DungeonTheme` palettes and lighting setups.

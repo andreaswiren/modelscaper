@@ -16,3 +16,8 @@ export * from './obstacleCourse';
 export * from './platformerLevel';
 export * from './generators';
 export * from './qa';
+export * from './treegenStudio';
+export * from './humanoitStudio';
+export * from './kimodoAndPipelineGlue';
+
+

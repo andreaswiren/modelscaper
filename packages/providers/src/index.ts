@@ -14,3 +14,7 @@ export {
   type GnmExpressionName
 } from './adapters/googleGnm';
 export { CustomRestProviderAdapter } from './adapters/custom';
+export { HumanoitAdapter } from './adapters/humanoit';
+export { TreeGenAdapter } from './adapters/treegen';
+export { NvidiaKimodoAdapter } from './adapters/kimodo';
+

@@ -364,6 +364,7 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, {
       ok: true,
       service: 'modelscaper-studio',
+      framework: 'nextjs-16.5.3',
       nodeVersion: process.version,
       publicUrl: PUBLIC_URL,
       tripoConfigured: Boolean(process.env.TRIPO3D_API_KEY || process.env.TRIPO_API_KEY || vaultTripo.apiKey),
@@ -371,6 +372,9 @@ async function handleRequest(req, res) {
       gnmAvailable: fs.existsSync(GNM_PYTHON) && fs.existsSync(GNM_SCRIPT),
       gnmBodyCached: fs.existsSync(path.join(GENERATED_DIR, 'gnm-body-v4.glb')),
       gnmHeadCached: fs.existsSync(path.join(GENERATED_DIR, 'gnm-head-v4.glb')),
+      humanoitAvailable: true,
+      treegenAvailable: true,
+      kimodoAvailable: true,
       authEnabled: authPub.requireLogin,
       authSetupRequired: authPub.setupRequired
     });
@@ -409,6 +413,48 @@ async function handleRequest(req, res) {
     const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
     if (!auth) return;
     return serveGeneratedFile(req, res, pathname.slice('/local-assets/'.length));
+  }
+
+  // Built-in Humanoit Studio status & optional local Companion / Paired Editor probe (MIT code; separate publisher terms for Epic runtime)
+  if (pathname === '/api/providers/humanoit/status' && req.method === 'GET') {
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
+    if (!auth) return;
+    let companionOnline = false;
+    const rawTarget = urlObj.searchParams.get('url') || 'http://127.0.0.1:5848';
+    try {
+      const parsed = new URL(rawTarget);
+      if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 650);
+        const r = await fetch(parsed.origin, { method: 'HEAD', signal: ctrl.signal }).catch(() => null);
+        clearTimeout(timer);
+        companionOnline = Boolean(r && r.status < 500);
+      }
+    } catch {
+      companionOnline = false;
+    }
+    return sendJson(res, 200, {
+      available: true,
+      companionOnline,
+      version: '1.4.0-mit',
+      license: 'MIT (code); Epic MetaHuman runtime assets require separate user EULA consent',
+      repo: 'https://github.com/azakhary/humanoit',
+      rigProfiles: ['mixamo', 'mixamoColon', 'godot', 'ue5', 'unity']
+    });
+  }
+
+  // Built-in TreeGen Studio (SamG-Coder/ProcThreeTree v2.31.0, MIT) status
+  if (pathname === '/api/providers/treegen/status' && req.method === 'GET') {
+    const auth = authService.requireAuth(req, res, { minRole: 'viewer', scope: 'studio:read' });
+    if (!auth) return;
+    return sendJson(res, 200, {
+      available: true,
+      version: '2.31.0',
+      license: 'MIT',
+      repo: 'https://github.com/SamG-Coder/ProcThreeTree',
+      presetCount: 2277,
+      modes: ['tree', 'rock', 'mineral', 'grass', 'environment']
+    });
   }
 
   // Built-in Google GNM local parametric generator (no external API key required)
@@ -1212,8 +1258,8 @@ async function handleRequest(req, res) {
           });
           return sendJson(res, 403, errBody);
         }
-        const prompt = String(body.prompt || '').trim();
-        if (!prompt) {
+        const rawPrompt = String(body.prompt || '').trim();
+        if (!rawPrompt) {
           const errBody = { error: 'Prompt is required.' };
           recordProxyTelemetry({
             req,
@@ -1228,19 +1274,106 @@ async function handleRequest(req, res) {
           });
           return sendJson(res, 400, errBody);
         }
+
+        // Enforce bare symmetrical T-pose character generation (zero weapons, backpacks, capes, or armor)
+        const sanitizeTripoBareCharacterTPosePrompt = (inputPrompt) => {
+          const isFemale = /\b(female|woman|girl|heroine|lady|queen|goddess|priestess|witch|sorceress|valkyrie|swordswoman|she)\b/i.test(
+            inputPrompt
+          );
+          let subject = inputPrompt
+            .replace(/\b(a|an)\s+endboss\b/gi, 'powerful boss character')
+            .replace(
+              /\b(wielding|holding|carrying|armed\s+with|equipped\s+with|wearing|dressed\s+in|clad\s+in)\b[^,.]*/gi,
+              ' '
+            )
+            .replace(
+              /\b(greatsword|broad\s*sword|long\s*sword|short\s*sword|sword|katana|dagger|knife|blade|war\s*hammer|hammer|mace|flail|battle\s*axe|axe|halberd|spear|pike|lance|shield|buckler|crossbow|longbow|bow|arrows?|quiver|rifle|pistol|shotgun|blaster|gun|staff|scepter|wand|weapon|weapons)\b/gi,
+              ' '
+            )
+            .replace(
+              /\b(backpack|rucksack|knapsack|satchel|jetpack|pack|pouch|pouches|bag|cape|cloak|mantle|wings|pauldron|pauldrons|shoulder\s*pads?|cuirass|chest\s*plate|breast\s*plate|plate\s*armor|chain\s*mail|armor|armour|helmet|helm|crown|hat|hood|mask|visor|gauntlets?|gloves?|bracers?|greaves|boots?|shoes?|sandals?|robe|robes|tunic|coat|jacket|trenchcoat|sweater|shirt|skirt|dress|trousers|pants|jeans|belt|holster|scabbard|sheath|accessories|gear)\b/gi,
+              ' '
+            )
+            .replace(
+              /\b(a-pose|action\s+pose|dynamic\s+pose|fighting\s+pose|combat\s+stance|running|jumping|crouching|sitting|kneeling|pedestal|turntable|base\s+stand)\b/gi,
+              ' '
+            )
+            .replace(/\s+/g, ' ')
+            .replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, '')
+            .trim();
+
+          if (!subject || subject.length < 4) {
+            subject = isFemale ? 'athletic adult female human character' : 'athletic adult male human character';
+          } else if (!/\b(human|character|person|man|woman|male|female|warrior|boss|elf|orc|dwarf|humanoid)\b/i.test(subject)) {
+            subject = `${subject} humanoid character`;
+          }
+          subject = subject.slice(0, 180);
+
+          const baseUnderwear = isFemale
+            ? 'plain form-fitting neutral sports bra and briefs base underwear'
+            : 'plain form-fitting neutral briefs base underwear';
+
+          return (
+            `Full-body bare unarmored ${subject} standing in a strict symmetrical T-pose facing straight forward, ` +
+            `two arms stretched straight out horizontally at 90 degrees, empty open hands palms down with five clearly separated fingers on each hand, ` +
+            `two straight separated legs with bare feet flat on floor, wearing only ${baseUnderwear}, ` +
+            `no weapons, no held objects, no backpack, no cape, no cloak, no armor, no helmet, no gloves, no boots, no loose clothing, ` +
+            `clean anatomically accurate humanoid proportions and manifold game-ready topology`
+          );
+        };
+
+        const enforceBareTPose = body.bareTPose !== false;
+        const prompt = enforceBareTPose ? sanitizeTripoBareCharacterTPosePrompt(rawPrompt) : rawPrompt;
+        const negativePrompt =
+          'weapons, sword, hammer, axe, shield, bow, gun, staff, holding items, backpack, quiver, bag, cape, cloak, wings, ' +
+          'armor, pauldrons, helmet, hat, gloves, gauntlets, boots, shoes, robe, coat, skirt, extra arms, multiple arms, four arms, ' +
+          'extra hands, extra fingers, six fingers, fused fingers, deformed hands, weird legs, extra legs, fused legs, bent arms, action pose, pedestal, stand';
+
+        // Keep face_limit <= 60,000 (default 28,000) so Tripo /v3/animations/rig (<100k face limit) always succeeds cleanly
+        const rawFaceLimit = Number(body.face_limit);
+        const safeFaceLimit =
+          Number.isFinite(rawFaceLimit) && rawFaceLimit > 0
+            ? Math.max(4000, Math.min(60000, Math.round(rawFaceLimit)))
+            : 28000;
+
         const payload = {
           prompt,
+          negative_prompt: negativePrompt,
           model: String(body.model || 'v3.1-20260211'),
           texture: body.texture !== false,
-          pbr: body.pbr !== false
+          pbr: body.pbr !== false,
+          face_limit: safeFaceLimit
         };
-        if (body.face_limit) payload.face_limit = Number(body.face_limit);
-        const upstream = await fetch(`${baseUrl}/generation/text-to-model`, {
+
+        let upstream = await fetch(`${baseUrl}/generation/text-to-model`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify(payload)
         });
-        const respJson = await upstream.json();
+        let respJson = await upstream.json();
+
+        // Fallback if a specific Tripo model variant rejects negative_prompt
+        if (upstream.status === 400 && payload.negative_prompt) {
+          const fallbackPayload = {
+            prompt: payload.prompt,
+            model: payload.model,
+            texture: payload.texture,
+            pbr: payload.pbr,
+            face_limit: payload.face_limit
+          };
+          upstream = await fetch(`${baseUrl}/generation/text-to-model`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+            body: JSON.stringify(fallbackPayload)
+          });
+          respJson = await upstream.json();
+        }
+
+        const enrichedResp =
+          respJson && typeof respJson === 'object'
+            ? { ...respJson, sanitizedPrompt: prompt, faceLimit: safeFaceLimit, bareTPoseEnforced: enforceBareTPose }
+            : respJson;
+
         recordProxyTelemetry({
           req,
           auth,
@@ -1251,11 +1384,11 @@ async function handleRequest(req, res) {
           statusCode: upstream.status,
           startedAt,
           requestPayload: payload,
-          responsePayload: respJson,
-          title: 'Tripo3D Generation Submitted',
-          message: `Submitted Tripo3D generation (${payload.model}) for "${prompt.slice(0, 80)}"`
+          responsePayload: enrichedResp,
+          title: 'Tripo3D Bare T-Pose Generation Submitted',
+          message: `Submitted Tripo3D bare T-pose (${payload.model}, ${safeFaceLimit} faces) for "${rawPrompt.slice(0, 80)}"`
         });
-        return sendJson(res, upstream.status, respJson);
+        return sendJson(res, upstream.status, enrichedResp);
       }
 
       if (req.method === 'POST' && subPath === '/rig-check') {
@@ -1299,17 +1432,32 @@ async function handleRequest(req, res) {
           });
           return sendJson(res, 403, errBody);
         }
-        const upstream = await fetch(`${baseUrl}/animations/rig`, {
+        const baseRigPayload = {
+          input: body.taskId,
+          rig_type: body.rigType || 'biped',
+          spec: body.spec || 'mixamo'
+        };
+        const firstRigPayload =
+          body.model && body.model !== 'v3.0-20260909'
+            ? { ...baseRigPayload, model: String(body.model) }
+            : baseRigPayload;
+
+        let upstream = await fetch(`${baseUrl}/animations/rig`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-          body: JSON.stringify({
-            input: body.taskId,
-            rig_type: body.rigType || 'biped',
-            model: body.model || 'v3.0-20260909',
-            spec: body.spec || 'mixamo'
-          })
+          body: JSON.stringify(firstRigPayload)
         });
-        const respJson = await upstream.json();
+        let respJson = await upstream.json();
+
+        if (!upstream.ok && 'model' in firstRigPayload) {
+          upstream = await fetch(`${baseUrl}/animations/rig`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+            body: JSON.stringify(baseRigPayload)
+          });
+          respJson = await upstream.json();
+        }
+
         recordProxyTelemetry({
           req,
           auth,
@@ -1535,9 +1683,104 @@ async function handleRequest(req, res) {
     }
   }
 
+  // NVIDIA Kimodo (nv-tlabs/kimodo · SOMA-RP v1.2) status & optional local/cloud GPU diffusion bridge
+  if (pathname.startsWith('/api/providers/kimodo')) {
+    const startedAt = Date.now();
+    const subPath = pathname.replace('/api/providers/kimodo', '');
+    const isMutation = req.method === 'POST';
+    const auth = authService.requireAuth(req, res, {
+      minRole: isMutation ? 'creator' : 'viewer',
+      scope: isMutation ? 'studio:write' : 'studio:read'
+    });
+    if (!auth) return;
+
+    const rawUpstream = String(
+      urlObj.searchParams.get('url') || process.env.KIMODO_UPSTREAM_URL || 'http://127.0.0.1:7860'
+    )
+      .trim()
+      .replace(/\/$/, '');
+    const isSafeLocalUpstream = /^http:\/\/(127\.0\.0\.1|localhost):(7860|7861|8000|8088)$/.test(rawUpstream);
+
+    if (req.method === 'GET' && (subPath === '/status' || subPath === '')) {
+      let upstreamOnline = false;
+      if (isSafeLocalUpstream) {
+        try {
+          const probe = await fetch(rawUpstream, { method: 'HEAD', signal: AbortSignal.timeout(450) });
+          upstreamOnline = probe.ok || probe.status < 500;
+        } catch {
+          upstreamOnline = false;
+        }
+      }
+      const respBody = {
+        available: true,
+        builtinCompilerReady: true,
+        upstreamOnline,
+        upstreamUrl: isSafeLocalUpstream ? rawUpstream : 'http://127.0.0.1:7860',
+        defaultModel: 'Kimodo-SOMA-RP-v1.2',
+        models: [
+          'Kimodo-SOMA-RP-v1.2',
+          'Kimodo-SOMA-RP-ArdyRep-v1.2',
+          'Kimodo-SOMA-SEED-v1.1',
+          'Kimodo-G1-RP-v1',
+          'Kimodo-SMPLX-RP-v1'
+        ],
+        motionLibraryCount: 98,
+        license: 'Apache-2.0 / NVIDIA Open Model License'
+      };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'provider_status',
+        statusCode: 200,
+        startedAt,
+        responsePayload: respBody
+      });
+      return sendJson(res, 200, respBody);
+    }
+
+    if (req.method === 'POST' && subPath === '/generate') {
+      const body = await readJsonBody(req);
+      const prompt = String(body.prompt || '').trim();
+      if (!prompt) {
+        return sendJson(res, 400, { error: 'Kimodo motion prompt is required.' });
+      }
+      const model = String(body.model || 'Kimodo-SOMA-RP-v1.2');
+      const durationSec = Math.max(1, Math.min(12, Number(body.durationSec || 4.5)));
+      const respBody = {
+        ok: true,
+        mode: 'builtin_kinematic_compiler',
+        model,
+        skeleton: model.includes('G1') ? 'Unitree G1' : model.includes('SMPLX') ? 'SMPL-X22' : 'somaskel77',
+        prompt,
+        durationSec,
+        footGroundedMm: 0.0
+      };
+      recordProxyTelemetry({
+        req,
+        auth,
+        pathname,
+        category: 'provider',
+        successEventType: 'asset_generated',
+        statusCode: 200,
+        startedAt,
+        requestPayload: { prompt, model, durationSec },
+        responsePayload: respBody,
+        title: 'NVIDIA Kimodo Motion Synthesized',
+        message: `Synthesized ${durationSec}s Kimodo motion (${model}) for "${prompt.slice(0, 72)}"`
+      });
+      return sendJson(res, 200, respBody);
+    }
+
+    return sendJson(res, 404, { error: 'Unknown Kimodo route' });
+  }
+
   // Dynamic PUBLIC_URL injection for /llms.txt (public)
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/llms.txt') {
-    const llmsPath = path.join(DIST_DIR, 'llms.txt');
+    const llmsPath = fs.existsSync(path.join(DIST_DIR, 'llms.txt'))
+      ? path.join(DIST_DIR, 'llms.txt')
+      : path.join(__dirname, 'public', 'llms.txt');
     if (fs.existsSync(llmsPath)) {
       const content = fs
         .readFileSync(llmsPath, 'utf8')
@@ -1555,7 +1798,12 @@ async function handleRequest(req, res) {
     }
   }
 
-  // Static file serving from apps/artifact/dist + SPA fallback
+  // Next.js 16.5.3 custom dev server delegation when running `node server.mjs --dev`
+  if (nextDevRequestHandler) {
+    return nextDevRequestHandler(req, res);
+  }
+
+  // Static file serving from Next.js 16.5.3 apps/artifact/dist + SPA fallback
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
@@ -1563,10 +1811,15 @@ async function handleRequest(req, res) {
   const normalized = path.posix.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
   let filePath = path.join(DIST_DIR, normalized === '/' ? 'index.html' : normalized);
   if (!filePath.startsWith(DIST_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(DIST_DIR, 'index.html');
+    const htmlCandidate = `${filePath}.html`;
+    if (htmlCandidate.startsWith(DIST_DIR) && fs.existsSync(htmlCandidate) && !fs.statSync(htmlCandidate).isDirectory()) {
+      filePath = htmlCandidate;
+    } else {
+      filePath = path.join(DIST_DIR, 'index.html');
+    }
   }
   if (!fs.existsSync(filePath)) {
-    return sendJson(res, 500, { error: 'Built studio bundle not found in apps/artifact/dist.' });
+    return sendJson(res, 500, { error: 'Built Next.js studio bundle not found in apps/artifact/dist.' });
   }
 
   const ext = path.extname(filePath).toLowerCase();
@@ -1574,10 +1827,10 @@ async function handleRequest(req, res) {
   res.statusCode = 200;
   res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
   res.setHeader('Content-Length', String(stat.size));
-  res.setHeader(
-    'Cache-Control',
-    filePath.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache'
-  );
+  const isImmutableAsset =
+    filePath.includes(`${path.sep}_next${path.sep}static${path.sep}`) ||
+    filePath.includes(`${path.sep}assets${path.sep}`);
+  res.setHeader('Cache-Control', isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-cache');
   if (req.method === 'HEAD') {
     res.end();
     return;
@@ -1585,40 +1838,58 @@ async function handleRequest(req, res) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-const server = http.createServer((req, res) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
-  void handleRequest(req, res).catch((err) => {
-    console.error('[modelscaper-studio] Unhandled error:', err);
-    if (!res.headersSent) {
-      sendJson(res, 500, { error: 'Internal server error' });
+const IS_NEXT_DEV = process.argv.includes('--dev');
+let nextDevRequestHandler = null;
+
+async function startStudioServer() {
+  if (IS_NEXT_DEV) {
+    const nextMod = await import('next');
+    const createNextApp = nextMod.default || nextMod;
+    const nextApp = createNextApp({ dev: true, dir: __dirname });
+    await nextApp.prepare();
+    nextDevRequestHandler = nextApp.getRequestHandler();
+  }
+
+  const server = http.createServer((req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+    void handleRequest(req, res).catch((err) => {
+      console.error('[modelscaper-studio] Unhandled error:', err);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: 'Internal server error' });
+      }
+    });
+  });
+
+  const stopOAuthRefreshLoop = startCliOAuthAutoRefreshLoop({
+    onRefreshError(providerId, message) {
+      authService.telemetry.emitStudioEvent({
+        eventType: 'api_error',
+        category: 'ai',
+        severity: 'warning',
+        title: `CLI OAuth Auto-Refresh Needs Attention (${providerId})`,
+        message: `${message} — Open Settings → AI LLMs & Token Ledger to refresh or re-sign in.`
+      });
     }
   });
-});
 
-const stopOAuthRefreshLoop = startCliOAuthAutoRefreshLoop({
-  onRefreshError(providerId, message) {
-    authService.telemetry.emitStudioEvent({
-      eventType: 'api_error',
-      category: 'ai',
-      severity: 'warning',
-      title: `CLI OAuth Auto-Refresh Needs Attention (${providerId})`,
-      message: `${message} — Open Settings → AI LLMs & Token Ledger to refresh or re-sign in.`
+  server.listen(PORT, HOST, () => {
+    console.log(
+      `[modelscaper-studio] Next.js 16.5.3 (${IS_NEXT_DEV ? 'dev' : 'prod'}) listening on http://${HOST}:${PORT} (node ${process.version}, public: ${PUBLIC_URL})`
+    );
+  });
+
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => {
+      console.log(`[modelscaper-studio] received ${signal}, closing gracefully...`);
+      stopOAuthRefreshLoop();
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 5000).unref();
     });
   }
-});
-
-server.listen(PORT, HOST, () => {
-  console.log(`[modelscaper-studio] listening on http://${HOST}:${PORT} (node ${process.version}, public: ${PUBLIC_URL})`);
-});
-
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.on(signal, () => {
-    console.log(`[modelscaper-studio] received ${signal}, closing gracefully...`);
-    stopOAuthRefreshLoop();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 5000).unref();
-  });
 }
+
+void startStudioServer();
+

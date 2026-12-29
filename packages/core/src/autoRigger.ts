@@ -824,14 +824,8 @@ export function autoRigStaticHumanoidGlb(
     };
   }
 
-  modelRoot.updateMatrixWorld(true);
-  const invModelRootMat = modelRoot.matrixWorld.clone().invert();
-  const meshToRootMats: THREE.Matrix4[] = [];
   let totalVerts = 0;
-
   for (const mesh of staticMeshes) {
-    const m2r = new THREE.Matrix4().multiplyMatrices(invModelRootMat, mesh.matrixWorld);
-    meshToRootMats.push(m2r);
     totalVerts += mesh.geometry.attributes.position.count;
   }
 
@@ -848,23 +842,101 @@ export function autoRigStaticHumanoidGlb(
     };
   }
 
-  // Transform all static vertices once into modelRoot local space (reused for landmarking AND skinning!)
+  // Transform all static vertices into modelRoot local space (and auto-correct +-90° / 180° yaw if wingspan is along Z or character faces -Z!)
   const allCoords = new Float32Array(totalVerts * 3);
   const meshVertOffsets = new Int32Array(staticMeshes.length);
   const tmpV = new THREE.Vector3();
-  let cursor = 0;
 
-  for (let m = 0; m < staticMeshes.length; m++) {
-    meshVertOffsets[m] = cursor;
-    const posAttr = staticMeshes[m].geometry.attributes.position;
-    const mat = meshToRootMats[m];
-    const count = posAttr.count;
-    for (let i = 0; i < count; i++, cursor++) {
-      tmpV.fromBufferAttribute(posAttr, i).applyMatrix4(mat);
-      const o = cursor * 3;
-      allCoords[o] = tmpV.x;
-      allCoords[o + 1] = tmpV.y;
-      allCoords[o + 2] = tmpV.z;
+  const populateAllCoords = () => {
+    modelRoot.updateMatrixWorld(true);
+    const invRoot = modelRoot.matrixWorld.clone().invert();
+    let cursor = 0;
+    for (let m = 0; m < staticMeshes.length; m++) {
+      meshVertOffsets[m] = cursor;
+      const m2r = new THREE.Matrix4().multiplyMatrices(invRoot, staticMeshes[m].matrixWorld);
+      const posAttr = staticMeshes[m].geometry.attributes.position;
+      const count = posAttr.count;
+      for (let i = 0; i < count; i++, cursor++) {
+        tmpV.fromBufferAttribute(posAttr, i).applyMatrix4(m2r);
+        const o = cursor * 3;
+        allCoords[o] = tmpV.x;
+        allCoords[o + 1] = tmpV.y;
+        allCoords[o + 2] = tmpV.z;
+      }
+    }
+  };
+
+  populateAllCoords();
+
+  // Check if static T-pose / A-pose mesh arrived facing +X, -X, or -Z (common in raw Tripo3D / Meshy unrigged GLBs)
+  {
+    let bMinY = Infinity;
+    let bMaxY = -Infinity;
+    for (let i = 0; i < totalVerts; i++) {
+      const y = allCoords[i * 3 + 1];
+      if (y < bMinY) bMinY = y;
+      if (y > bMaxY) bMaxY = y;
+    }
+    const rawH = bMaxY - bMinY;
+    if (rawH > 1e-5) {
+      let uMinX = Infinity;
+      let uMaxX = -Infinity;
+      let uMinZ = Infinity;
+      let uMaxZ = -Infinity;
+      let footSumX = 0;
+      let footSumZ = 0;
+      let footN = 0;
+      let shinSumX = 0;
+      let shinSumZ = 0;
+      let shinN = 0;
+
+      for (let i = 0; i < totalVerts; i++) {
+        const o = i * 3;
+        const x = allCoords[o];
+        const yn = (allCoords[o + 1] - bMinY) / rawH;
+        const z = allCoords[o + 2];
+        if (yn >= 0.36 && yn <= 0.88) {
+          if (x < uMinX) uMinX = x;
+          if (x > uMaxX) uMaxX = x;
+          if (z < uMinZ) uMinZ = z;
+          if (z > uMaxZ) uMaxZ = z;
+        }
+        if (yn <= 0.085) {
+          footSumX += x;
+          footSumZ += z;
+          footN++;
+        } else if (yn >= 0.12 && yn <= 0.24) {
+          shinSumX += x;
+          shinSumZ += z;
+          shinN++;
+        }
+      }
+
+      const upperSpanX = uMaxX - uMinX;
+      const upperSpanZ = uMaxZ - uMinZ;
+      let yawAlign = 0;
+
+      if (Number.isFinite(upperSpanX) && Number.isFinite(upperSpanZ) && upperSpanZ > upperSpanX * 1.18) {
+        // Arms/shoulders extend along Z instead of X -> character faces +X or -X
+        const toeDeltaX =
+          footN > 4 && shinN > 4 ? footSumX / footN - shinSumX / shinN : 0;
+        // Facing +X (toes protrude toward +X) -> rotate -90° around Y so +X maps to +Z and anatomical left (-Z) maps to +X
+        yawAlign = toeDeltaX >= -0.002 * rawH ? -Math.PI / 2 : Math.PI / 2;
+      } else if (footN > 4 && shinN > 4) {
+        const toeDeltaZ = footSumZ / footN - shinSumZ / shinN;
+        if (toeDeltaZ < -0.014 * rawH) {
+          // Arms along X, but toes clearly point -Z -> rotate 180° around Y so character faces +Z
+          yawAlign = Math.PI;
+        }
+      }
+
+      if (Math.abs(yawAlign) > 0.01) {
+        const rotMat = new THREE.Matrix4().makeRotationY(yawAlign);
+        for (const child of modelRoot.children) {
+          child.applyMatrix4(rotMat);
+        }
+        populateAllCoords();
+      }
     }
   }
 

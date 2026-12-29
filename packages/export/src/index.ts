@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import type { AssetSpec, EngineProfileId, PerformanceMetrics, QAReport } from '@modelscaper/schema';
 
-export async function exportObjectToGLB(object: THREE.Object3D): Promise<Blob> {
+export async function exportObjectToGLB(
+  object: THREE.Object3D,
+  animations?: THREE.AnimationClip[]
+): Promise<Blob> {
   const exporter = new GLTFExporter();
   return new Promise((resolve, reject) => {
     exporter.parse(
@@ -16,9 +20,19 @@ export async function exportObjectToGLB(object: THREE.Object3D): Promise<Blob> {
         }
       },
       (err) => reject(err),
-      { binary: true, onlyVisible: true }
+      {
+        binary: true,
+        onlyVisible: true,
+        ...(animations && animations.length > 0 ? { animations } : {})
+      }
     );
   });
+}
+
+export function exportObjectToOBJ(object: THREE.Object3D): Blob {
+  const exporter = new OBJExporter();
+  const objText = exporter.parse(object);
+  return new Blob([objText], { type: 'text/plain;charset=utf-8' });
 }
 
 export function exportObjectToSTL(object: THREE.Object3D): Blob {

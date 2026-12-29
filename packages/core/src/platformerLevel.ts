@@ -2714,7 +2714,7 @@ export function buildSideScrollerLevel(style: StyleConfig): SideScrollerLevelHan
     group,
     totalLengthM: GOAL_X,
     bounds: { minX: -2, maxX: 32, minY: 0, maxY: 6 },
-    recommendedCameraOffset: [1.5, 2.2, 10.6],
+    recommendedCameraOffset: [1.5, 2.65, 10.6],
     createInitialState: createSideScrollerState,
     resetState: resetSideScrollerState,
     syncVisuals,
