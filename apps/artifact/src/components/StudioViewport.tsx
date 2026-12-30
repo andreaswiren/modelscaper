@@ -783,6 +783,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       startProxyPos: new THREE.Vector3(),
       startProxyQuat: new THREE.Quaternion(),
       startProxyInvQuat: new THREE.Quaternion(),
+      startPrefixInvQuat: new THREE.Quaternion(),
       startParentInvQuat: new THREE.Quaternion(),
       startOverride: { rotDeg: [0, 0, 0] as [number, number, number], posOffset: [0, 0, 0] as [number, number, number] },
       startOverrideQ: new THREE.Quaternion()
@@ -791,6 +792,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const _gizmoNextQ = new THREE.Quaternion();
     const _gizmoEuler = new THREE.Euler(0, 0, 0, 'XYZ');
     const _gizmoDeltaP = new THREE.Vector3();
+    const procPreOverridePoses = new WeakMap<THREE.Object3D, { q: THREE.Quaternion; p: THREE.Vector3 }>();
+    const procOverriddenBones = new Set<THREE.Object3D>();
 
     const getActiveBonesMap = (): Record<string, THREE.Object3D> | undefined =>
       externalGlbRef.current?.bones ??
@@ -809,8 +812,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         const bone = bName && bonesMap ? bonesMap[bName] : undefined;
         gizmoDrag.boneName = bone ? bName : null;
         gizmoDrag.startProxyPos.copy(boneGizmoProxy.position);
-        gizmoDrag.startProxyQuat.copy(boneGizmoProxy.quaternion);
-        gizmoDrag.startProxyInvQuat.copy(boneGizmoProxy.quaternion).invert();
+        gizmoDrag.startProxyQuat.copy(boneGizmoProxy.quaternion).normalize();
+        gizmoDrag.startProxyInvQuat.copy(gizmoDrag.startProxyQuat).invert();
         if (bone?.parent) {
           bone.parent.getWorldQuaternion(gizmoDrag.startParentInvQuat).invert();
         } else {
@@ -828,6 +831,12 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           'XYZ'
         );
         gizmoDrag.startOverrideQ.setFromEuler(_gizmoEuler);
+        // Exact prefix inverse: Q_prefix = Q_proxy_start * inv(Q_ov_start) => inv(Q_prefix) = Q_ov_start * inv(Q_proxy_start)
+        // Maps BOTH local-axis (X/Y/Z) AND view/trackball (E/XYZE) world rotations 1:1 into local bone override space!
+        gizmoDrag.startPrefixInvQuat
+          .copy(gizmoDrag.startOverrideQ)
+          .multiply(gizmoDrag.startProxyInvQuat)
+          .normalize();
       } else {
         gizmoDrag.boneName = null;
       }
@@ -837,12 +846,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (!boneGizmoDraggingRef.current || !gizmoDrag.boneName) return;
       const mode = transformControls.getMode();
       if (mode === 'rotate') {
-        _gizmoDeltaQ.copy(gizmoDrag.startProxyInvQuat).multiply(boneGizmoProxy.quaternion).normalize();
-        _gizmoNextQ.copy(gizmoDrag.startOverrideQ).multiply(_gizmoDeltaQ).normalize();
+        _gizmoNextQ
+          .copy(gizmoDrag.startPrefixInvQuat)
+          .multiply(boneGizmoProxy.quaternion)
+          .normalize();
         _gizmoEuler.setFromQuaternion(_gizmoNextQ, 'XYZ');
-        const rx = Math.round(THREE.MathUtils.radToDeg(_gizmoEuler.x) * 2) / 2;
-        const ry = Math.round(THREE.MathUtils.radToDeg(_gizmoEuler.y) * 2) / 2;
-        const rz = Math.round(THREE.MathUtils.radToDeg(_gizmoEuler.z) * 2) / 2;
+        const roundDeg = (rad: number) => Math.round(THREE.MathUtils.radToDeg(rad) * 10) / 10;
+        const rx = roundDeg(_gizmoEuler.x);
+        const ry = roundDeg(_gizmoEuler.y);
+        const rz = roundDeg(_gizmoEuler.z);
         onChangeBoneOverrideRef.current?.(gizmoDrag.boneName, {
           rotDeg: [rx, ry, rz],
           posOffset: gizmoDrag.startOverride.posOffset
@@ -1588,15 +1600,51 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         }
       }
 
-      const applyProceduralBoneOverrides = (bonesMap: Record<string, THREE.Object3D> | undefined) => {
+      // Restore any procedural/Humanoit bones overridden on the previous frame before re-evaluating poses
+      if (procOverriddenBones.size > 0) {
+        for (const bone of procOverriddenBones) {
+          const saved = procPreOverridePoses.get(bone);
+          if (saved) {
+            bone.quaternion.copy(saved.q);
+            bone.position.copy(saved.p);
+          }
+        }
+        procOverriddenBones.clear();
+      }
+
+      const applyProceduralBoneOverrides = (
+        bonesMap: Record<string, THREE.Object3D> | undefined,
+        rigRoot?: THREE.Object3D
+      ) => {
         if (!bonesMap) return;
         const entries = Object.entries(st.boneOverrides);
         if (entries.length === 0) return;
+        let appliedAny = false;
         for (const [bName, ov] of entries) {
           const bone = bonesMap[bName];
           if (!bone || !ov) continue;
           const [rx, ry, rz] = ov.rotDeg;
-          if (Math.abs(rx) > 0.01 || Math.abs(ry) > 0.01 || Math.abs(rz) > 0.01) {
+          const hasRot = Math.abs(rx) > 0.01 || Math.abs(ry) > 0.01 || Math.abs(rz) > 0.01;
+          const hasPos = Boolean(
+            ov.posOffset &&
+              (Math.abs(ov.posOffset[0]) > 1e-4 ||
+                Math.abs(ov.posOffset[1]) > 1e-4 ||
+                Math.abs(ov.posOffset[2]) > 1e-4)
+          );
+          if (!hasRot && !hasPos) continue;
+
+          if (!procOverriddenBones.has(bone)) {
+            let saved = procPreOverridePoses.get(bone);
+            if (!saved) {
+              saved = { q: new THREE.Quaternion(), p: new THREE.Vector3() };
+              procPreOverridePoses.set(bone, saved);
+            }
+            saved.q.copy(bone.quaternion);
+            saved.p.copy(bone.position);
+            procOverriddenBones.add(bone);
+          }
+
+          if (hasRot) {
             _gizmoEuler.set(
               THREE.MathUtils.degToRad(rx),
               THREE.MathUtils.degToRad(ry),
@@ -1606,11 +1654,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             _gizmoDeltaQ.setFromEuler(_gizmoEuler);
             bone.quaternion.multiply(_gizmoDeltaQ);
           }
-          if (ov.posOffset) {
+          if (hasPos && ov.posOffset) {
             bone.position.x += ov.posOffset[0];
             bone.position.y += ov.posOffset[1];
             bone.position.z += ov.posOffset[2];
           }
+          appliedAny = true;
+        }
+        if (appliedAny && rigRoot) {
+          rigRoot.updateMatrixWorld(true);
         }
       };
 
@@ -1665,8 +1717,6 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           charRef.current.applyJointRotation('elbow_l', solvedL.lowerBendX, 0, 0);
         }
 
-        applyProceduralBoneOverrides(charRef.current.bones);
-
         // Auto blink + Eye look-at + Lip sync
         const autoBlink = Math.sin(timeRef.current * 0.9) > 0.985 ? 1 : 0;
         const blink = Math.max(st.overlays.blinkAmount, autoBlink);
@@ -1681,6 +1731,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         charRef.current.applyExpression(st.spec.expression, blink, jawOpen, mouthWidth);
         charRef.current.applyEyeLookAt(new THREE.Vector3(...st.overlays.eyeTarget));
         charRef.current.applyToeFlex(st.overlays.toeLeftDeg, st.overlays.toeRightDeg);
+
+        applyProceduralBoneOverrides(charRef.current.bones, charRef.current.root);
       }
 
       if (externalGlbRef.current) {
@@ -1707,7 +1759,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       if (quadRef.current) {
         evaluateQuadrupedPose(quadRef.current, st.spec.activeClipId, evalTime, st.clipVariant.speed ?? 1);
-        applyProceduralBoneOverrides(quadRef.current.bones);
+        applyProceduralBoneOverrides(quadRef.current.bones, quadRef.current.root);
       }
 
       if (creatureRef.current) {
@@ -1719,7 +1771,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
               ? 'idle'
               : 'move';
         creatureRef.current.update(evalTime * (st.clipVariant.speed ?? 1), mode);
-        applyProceduralBoneOverrides(creatureRef.current.bones);
+        applyProceduralBoneOverrides(creatureRef.current.bones, creatureRef.current.root);
       }
 
       if (worldPropRef.current?.update) {

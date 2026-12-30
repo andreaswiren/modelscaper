@@ -767,8 +767,8 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   };
 
   const applyProceduralMixamoPose = (clipId: string, timeSec: number) => {
-    if (!mBones.armL && !mBones.armR) return;
     restoreRestPose();
+    if (!mBones.armL && !mBones.armR) return;
 
     const breath = Math.sin(timeSec * 2.2) * 0.022;
 
@@ -1224,6 +1224,15 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   };
   snapshotRightArmBasePose();
 
+  const resetBonesToRestWithoutMatrixUpdate = () => {
+    for (const b of foundBones) {
+      const q = restQuats.get(b);
+      if (q) b.quaternion.copy(q);
+      const p = restPositions.get(b);
+      if (p) b.position.copy(p);
+    }
+  };
+
   const updateAnimation = (dt: number, clipId: string, timeSec: number, speed: number, playing: boolean) => {
     const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
     const targetId = clipId || 'idle';
@@ -1234,6 +1243,9 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
 
     if (mixer && activeAction && activeMeta && activeClip) {
+      // Reset un-keyed bones (fingers, shoulders, leaf/end/twist bones) to clean bind rest pose first
+      // so snapshotBaseAnimBones() NEVER captures a previous frame's manual override!
+      resetBonesToRestWithoutMatrixUpdate();
       const rate = activeMeta.speed * safeSpeed;
       activeAction.setEffectiveTimeScale(rate);
       if (playing) {
@@ -1261,6 +1273,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     const clipKey = resolveEffectiveKey(targetId);
     const entry = loadedActionsByKey.get(clipKey);
     if (mixer && entry) {
+      resetBonesToRestWithoutMatrixUpdate();
       activateLoadedKey(clipKey, 0);
       const dur = Math.max(0.01, entry.clip.duration);
       const scaledT = Math.max(0, timeSec * entry.meta.speed);
@@ -1569,6 +1582,20 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
         const angle = preset[j.finger][j.phalanx];
         _fingerCurlQ.setFromAxisAngle(j.localCurlAxis, angle);
         j.bone.quaternion.copy(j.restLocalQuat).multiply(_fingerCurlQ);
+        const ov = manualBoneOverrides[j.bone.name];
+        if (ov) {
+          const [rx, ry, rz] = ov.rotDeg;
+          if (Math.abs(rx) > 0.01 || Math.abs(ry) > 0.01 || Math.abs(rz) > 0.01) {
+            _overrideEuler.set(
+              THREE.MathUtils.degToRad(rx),
+              THREE.MathUtils.degToRad(ry),
+              THREE.MathUtils.degToRad(rz),
+              'XYZ'
+            );
+            _overrideQuat.setFromEuler(_overrideEuler);
+            j.bone.quaternion.multiply(_overrideQuat);
+          }
+        }
       }
     };
     applyRig(fingerRigL, resolveEffectiveHandPose('left'));
