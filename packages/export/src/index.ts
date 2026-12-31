@@ -4,29 +4,58 @@ import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import type { AssetSpec, EngineProfileId, PerformanceMetrics, QAReport } from '@modelscaper/schema';
 
+function sanitizeUserDataForGltf(raw: Record<string, unknown>): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === 'originalMaterial' || k.startsWith('_')) continue;
+    if (
+      v === null ||
+      typeof v === 'string' ||
+      typeof v === 'number' ||
+      typeof v === 'boolean'
+    ) {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
 export async function exportObjectToGLB(
   object: THREE.Object3D,
   animations?: THREE.AnimationClip[]
 ): Promise<Blob> {
   const exporter = new GLTFExporter();
-  return new Promise((resolve, reject) => {
-    exporter.parse(
-      object,
-      (result) => {
-        if (result instanceof ArrayBuffer) {
-          resolve(new Blob([result], { type: 'model/gltf-binary' }));
-        } else {
-          resolve(new Blob([JSON.stringify(result)], { type: 'model/gltf+json' }));
-        }
-      },
-      (err) => reject(err),
-      {
-        binary: true,
-        onlyVisible: true,
-        ...(animations && animations.length > 0 ? { animations } : {})
-      }
-    );
+  const savedUserData = new Map<THREE.Object3D, Record<string, unknown>>();
+  object.traverse((node) => {
+    if (node.userData && Object.keys(node.userData).length > 0) {
+      savedUserData.set(node, node.userData);
+      node.userData = sanitizeUserDataForGltf(node.userData);
+    }
   });
+  try {
+    return await new Promise<Blob>((resolve, reject) => {
+      exporter.parse(
+        object,
+        (result) => {
+          if (result instanceof ArrayBuffer) {
+            resolve(new Blob([result], { type: 'model/gltf-binary' }));
+          } else {
+            resolve(new Blob([JSON.stringify(result)], { type: 'model/gltf+json' }));
+          }
+        },
+        (err) => reject(err),
+        {
+          binary: true,
+          onlyVisible: true,
+          ...(animations && animations.length > 0 ? { animations } : {})
+        }
+      );
+    });
+  } finally {
+    for (const [node, prev] of savedUserData) {
+      node.userData = prev;
+    }
+  }
 }
 
 export function exportObjectToOBJ(object: THREE.Object3D): Blob {

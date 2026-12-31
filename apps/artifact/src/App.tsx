@@ -193,7 +193,7 @@ type CenterCanvasView = 'studio' | 'board' | 'gallery';
 type ReviewSubTab = 'qa' | 'library' | 'approval' | 'assistant';
 type SheetDetent = 'collapsed' | 'half' | 'expanded';
 type StageMode = 'studio' | 'quad' | 'platformer' | 'stride' | 'dungeon';
-type QuickSubjectId = 'male' | 'female' | 'gnm';
+type QuickSubjectId = 'male' | 'female' | 'nordic' | 'gnm';
 type StudioEventSeverity = 'info' | 'warning' | 'error';
 
 interface NotificationFeedItem {
@@ -1072,6 +1072,7 @@ export const App: React.FC = () => {
   const activeQuickSubject: QuickSubjectId | null = useMemo(() => {
     if (spec.externalGlbUrl === BUNDLED_BASE_HUMANS.male.glbUrl) return 'male';
     if (spec.externalGlbUrl === BUNDLED_BASE_HUMANS.female.glbUrl) return 'female';
+    if (spec.externalGlbUrl === BUNDLED_BASE_HUMANS.nordic.glbUrl) return 'nordic';
     if (spec.externalGlbUrl === GNM_BODY_GLB_URL || spec.providerId === 'google_gnm') return 'gnm';
     return null;
   }, [spec.externalGlbUrl, spec.providerId]);
@@ -1130,6 +1131,30 @@ export const App: React.FC = () => {
         'Bundled Tripo3D Female Base loaded.',
         'info',
         { subject: 'female', providerId: 'tripo3d' }
+      );
+      return;
+    }
+
+    if (subject === 'nordic') {
+      commitSpecChange(
+        {
+          category: 'character_humanoid',
+          name: BUNDLED_BASE_HUMANS.nordic.label,
+          engine: 'provider',
+          providerId: 'tripo3d',
+          externalGlbUrl: BUNDLED_BASE_HUMANS.nordic.glbUrl,
+          externalTaskId: 'e87a5474-9e03-46c5-b47b-422113d03872',
+          externalPrompt: BUNDLED_BASE_HUMANS.nordic.prompt
+        },
+        'Switch to Nordic Vanguard Warrior'
+      );
+      setStatusBanner('Loaded Tripo3D Nordic Vanguard (65-bone Mixamo rig + 40 finger joints · current gear preserved).');
+      void emitClientEvent(
+        'character_done',
+        'Loaded Nordic Vanguard Warrior',
+        'Newly generated Tripo v3.1 65-bone Mixamo Nordic Vanguard loaded.',
+        'info',
+        { subject: 'nordic', providerId: 'tripo3d' }
       );
       return;
     }
@@ -2995,6 +3020,7 @@ export const App: React.FC = () => {
               [
                 { id: 'male', label: 'Male', title: 'Bundled Tripo3D Male Base (Clean Unarmored · 66 Bones)' },
                 { id: 'female', label: 'Female', title: 'Bundled Tripo3D Female Base (Clean Unarmored · 66 Bones)' },
+                { id: 'nordic', label: 'Nordic', title: 'Newly Generated Tripo v3.1 Nordic Vanguard Warrior (65-Bone Mixamo Rig + 40 Finger Joints)' },
                 { id: 'gnm', label: 'GNM', title: 'Built-in Google GNM Body V4 (Clean Unarmored · Apache 2.0)' }
               ] as const
             ).map((subj) => (

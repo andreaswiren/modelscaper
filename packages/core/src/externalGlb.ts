@@ -1938,6 +1938,8 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       return;
     }
 
+    const maskHipsY = pHips ? pHips.y : h * 0.53;
+    const torsoMinY = maskHipsY + 0.045 * s;
     const torsoMaxY = maskNeckY - 0.045 * s;
     const headMinY = maskNeckY + 0.04 * s;
     const shinLMinY = maskFootLY + 0.04 * s;
@@ -1965,9 +1967,9 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
           hide = true;
         } else if (maskHands && /hand|thumb|index|middle|ring|pinky/i.test(bName)) {
           hide = true;
-        } else if (maskForearms && faT >= 0.0 && faT <= 0.76) {
+        } else if (maskForearms && faT >= -0.22 && faT <= 0.84) {
           hide = true;
-        } else if (maskTorso && /spine1$|spine2$|chest/i.test(bName) && cy <= torsoMaxY) {
+        } else if (maskTorso && /spine$|spine1$|spine2$|chest/i.test(bName) && cy >= torsoMinY && cy <= torsoMaxY) {
           hide = true;
         } else if (maskHead && /head$|headtop/i.test(bName) && cy >= headMinY) {
           hide = true;

@@ -1437,10 +1437,11 @@ async function handleRequest(req, res) {
           rig_type: body.rigType || 'biped',
           spec: body.spec || 'mixamo'
         };
-        const firstRigPayload =
-          body.model && body.model !== 'v3.0-20260909'
-            ? { ...baseRigPayload, model: String(body.model) }
-            : baseRigPayload;
+        const requestedRigModel = String(body.model || 'v3.0-20260909');
+        const firstRigPayload = {
+          ...baseRigPayload,
+          model: requestedRigModel
+        };
 
         let upstream = await fetch(`${baseUrl}/animations/rig`, {
           method: 'POST',
@@ -1449,11 +1450,11 @@ async function handleRequest(req, res) {
         });
         let respJson = await upstream.json();
 
-        if (!upstream.ok && 'model' in firstRigPayload) {
+        if (!upstream.ok && requestedRigModel !== 'v2.5-20260210') {
           upstream = await fetch(`${baseUrl}/animations/rig`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-            body: JSON.stringify(baseRigPayload)
+            body: JSON.stringify({ ...baseRigPayload, model: 'v2.5-20260210' })
           });
           respJson = await upstream.json();
         }

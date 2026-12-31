@@ -644,6 +644,11 @@ export const BUNDLED_BASE_HUMANS = {
     label: 'Tripo3D Female Base',
     glbUrl: '/models/tripo-base-female-rigged.glb',
     prompt: 'Realistic athletic bald adult female human base mesh in charcoal sports bra and briefs, neutral A-pose, Mixamo 66-bone rig'
+  },
+  nordic: {
+    label: 'Tripo3D Nordic Vanguard',
+    glbUrl: '/models/tripo-nordic-vanguard-rigged.glb',
+    prompt: 'Athletic bearded Nordic vanguard warrior man with braided dark hair, weathered facial features, and strong physique, symmetrical bare T-pose, Mixamo 65-bone rig'
   }
 } as const;
 
