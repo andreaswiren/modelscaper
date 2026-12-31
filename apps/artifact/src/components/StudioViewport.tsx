@@ -610,7 +610,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         return;
       }
       const ps = playStateRef.current;
-      if (action === 'jump' && (ps.grounded || ps.y <= 0.02)) {
+      if (action === 'jump' && ps.grounded) {
         ps.vy = st.overlays.obstacleCourseMode === 'manual' ? 6.5 : 5.6;
         ps.grounded = false;
       }
@@ -630,11 +630,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         ps.x = 0;
         ps.y = 0;
         ps.z = isCourseManual ? 0.4 : 1.5;
+        ps.vx = 0;
+        ps.vz = 0;
         ps.yaw = isCourseManual ? 0 : Math.PI;
         ps.vy = 0;
         ps.grounded = true;
         ps.crouching = false;
         ps.wasSliding = false;
+        ps.slideMomentum = 0;
         ps.slideEnterTimer = 0;
         ps.slideExitTimer = 0;
         ps.slashTimer = 0;
@@ -721,6 +724,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const dbgInfo = glCtx.getExtension('WEBGL_debug_renderer_info');
     const unmaskedRenderer = dbgInfo ? String(glCtx.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL) || '') : '';
     const isSoftwareWebGL = /swiftshader|llvmpipe|software/i.test(unmaskedRenderer);
+    renderer.domElement.dataset.swWebgl = isSoftwareWebGL ? '1' : '0';
     renderer.setPixelRatio(isSoftwareWebGL ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = true;
@@ -1041,7 +1045,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         }
         return;
       }
-      if (k === ' ' && (playStateRef.current.grounded || playStateRef.current.y <= 0.02)) {
+      if (k === ' ' && playStateRef.current.grounded) {
         // Jumping interrupts a slide smoothly while preserving forward slide momentum into a long-jump!
         playStateRef.current.vy = ov.obstacleCourseMode === 'manual' ? 6.5 : 5.6;
         playStateRef.current.grounded = false;
@@ -1066,13 +1070,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (k === 'e') {
         onPlayInteract?.('Triggered interact (door / lever / chest).');
       }
-      if (k === 'r' && ov.obstacleCourseMode === 'manual') {
+      if (k === 'r' && (ov.obstacleCourseMode === 'manual' || ov.playMode)) {
+        const isCourseManual = ov.obstacleCourseMode === 'manual';
         playStateRef.current.x = 0;
         playStateRef.current.y = 0;
-        playStateRef.current.z = 0.4;
+        playStateRef.current.z = isCourseManual ? 0.4 : 1.5;
         playStateRef.current.vx = 0;
         playStateRef.current.vz = 0;
-        playStateRef.current.yaw = 0;
+        playStateRef.current.yaw = isCourseManual ? 0 : Math.PI;
         playStateRef.current.vy = 0;
         playStateRef.current.grounded = true;
         playStateRef.current.crouching = false;
@@ -1104,9 +1109,17 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     let lastMetricEmit = 0;
     let lastCamTrackMode = 'studio';
     let lastShadowHalfExtent = 8;
+    let lastAutoDoorPushAt = -10;
     const tmpPrevTarget = new THREE.Vector3();
     const tmpTargetDelta = new THREE.Vector3();
     const tmpDesiredTarget = new THREE.Vector3();
+    const _camFwdVec = new THREE.Vector3();
+    const _camUpVec = new THREE.Vector3();
+    const _shFwd = new THREE.Vector3();
+    const _shRight = new THREE.Vector3();
+    const _shUp = new THREE.Vector3();
+    const _shFocus = new THREE.Vector3();
+    const _worldUp = new THREE.Vector3(0, 1, 0);
 
     const followTargetSmoothly = (
       modeKey: string,
@@ -1135,6 +1148,224 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
       tmpTargetDelta.subVectors(controls.target, tmpPrevTarget);
       camera.position.add(tmpTargetDelta);
+    };
+
+    // Real-time Dungeon Depth-Reconstructed SSAO + Indirect Color-Bleeding Global Illumination (SSGI) + Torch Halation
+    const canHalfFloatRT = Boolean(
+      glCtx.getExtension('EXT_color_buffer_float') || glCtx.getExtension('EXT_color_buffer_half_float')
+    );
+    const dungeonRtType = canHalfFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    let dungeonGiRT: THREE.WebGLRenderTarget | null = null;
+    const ensureDungeonGiRT = (pixelW: number, pixelH: number): THREE.WebGLRenderTarget => {
+      const w = Math.max(4, Math.floor(pixelW));
+      const h = Math.max(4, Math.floor(pixelH));
+      if (!dungeonGiRT) {
+        const depthTex = new THREE.DepthTexture(w, h);
+        depthTex.type = THREE.UnsignedIntType;
+        depthTex.minFilter = THREE.NearestFilter;
+        depthTex.magFilter = THREE.NearestFilter;
+        dungeonGiRT = new THREE.WebGLRenderTarget(w, h, {
+          type: dungeonRtType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          depthBuffer: true,
+          stencilBuffer: false,
+          depthTexture: depthTex
+        });
+      } else if (dungeonGiRT.width !== w || dungeonGiRT.height !== h) {
+        dungeonGiRT.setSize(w, h);
+      }
+      return dungeonGiRT;
+    };
+
+    const giSampleCount = isSoftwareWebGL ? 8 : 14;
+    const dungeonGiMat = new THREE.ShaderMaterial({
+      toneMapped: true,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        tDiffuse: { value: null as THREE.Texture | null },
+        tDepth: { value: null as THREE.DepthTexture | null },
+        uProjInv: { value: new THREE.Matrix4() },
+        uProjScale: { value: new THREE.Vector2(1, 1) },
+        uTexelSize: { value: new THREE.Vector2(1 / 1024, 1 / 768) },
+        uAoIntensity: { value: 1.38 },
+        uGiIntensity: { value: 0.72 },
+        uBloomIntensity: { value: 0.16 }
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tDepth;
+        uniform mat4 uProjInv;
+        uniform vec2 uProjScale;
+        uniform vec2 uTexelSize;
+        uniform float uAoIntensity;
+        uniform float uGiIntensity;
+        uniform float uBloomIntensity;
+        varying vec2 vUv;
+
+        #define NUM_SAMPLES ${giSampleCount}
+
+        vec3 reconstructViewPos(vec2 uv, float depth) {
+          vec4 clip = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+          vec4 viewP = uProjInv * clip;
+          return viewP.xyz / max(1e-5, viewP.w);
+        }
+
+        void main() {
+          vec4 baseSample = texture2D(tDiffuse, vUv);
+          vec3 baseCol = baseSample.rgb;
+          float depthC = texture2D(tDepth, vUv).x;
+
+          if (depthC >= 0.9998) {
+            gl_FragColor = vec4(baseCol, baseSample.a);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+            return;
+          }
+
+          vec3 pC = reconstructViewPos(vUv, depthC);
+
+          // 4-tap min-derivative view-space normal reconstruction (crisp corners, zero 2x2 silhouette artifacts)
+          vec2 dx = vec2(uTexelSize.x, 0.0);
+          vec2 dy = vec2(0.0, uTexelSize.y);
+          vec3 pL = reconstructViewPos(vUv - dx, texture2D(tDepth, vUv - dx).x);
+          vec3 pR = reconstructViewPos(vUv + dx, texture2D(tDepth, vUv + dx).x);
+          vec3 pB = reconstructViewPos(vUv - dy, texture2D(tDepth, vUv - dy).x);
+          vec3 pT = reconstructViewPos(vUv + dy, texture2D(tDepth, vUv + dy).x);
+
+          vec3 dPdx = (abs(pR.z - pC.z) < abs(pC.z - pL.z)) ? (pR - pC) : (pC - pL);
+          vec3 dPdy = (abs(pT.z - pC.z) < abs(pC.z - pB.z)) ? (pT - pC) : (pC - pB);
+          vec3 nCross = cross(dPdx, dPdy);
+          float nLen = length(nCross);
+          vec3 N = nLen > 1e-6 ? (nCross / nLen) : vec3(0.0, 0.0, 1.0);
+
+          // Jimenez Interleaved Gradient Noise rotates Vogel golden-angle spiral per pixel
+          float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          float baseAngle = ign * 6.2831853;
+          float viewDist = max(0.55, -pC.z);
+
+          float aoAcc = 0.0;
+          vec3 giAcc = vec3(0.0);
+          vec3 bloomAcc = vec3(0.0);
+
+          for (int i = 0; i < NUM_SAMPLES; i++) {
+            float fi = (float(i) + 0.5) / float(NUM_SAMPLES);
+            float theta = baseAngle + float(i) * 2.39996323;
+            vec2 dir2 = vec2(cos(theta), sin(theta));
+
+            // Multi-scale world sampling radius (0.12m micro crevices up to 1.65m indirect GI bounce reach)
+            float worldR = mix(0.13, 1.55, fi * fi);
+            vec2 uvOff = dir2 * (worldR / viewDist) * uProjScale;
+            vec2 sUv = clamp(vUv + uvOff, vec2(0.001), vec2(0.999));
+
+            float sDepth = texture2D(tDepth, sUv).x;
+            vec3 sCol = texture2D(tDiffuse, sUv).rgb;
+
+            if (sDepth < 0.9998) {
+              vec3 pS = reconstructViewPos(sUv, sDepth);
+              vec3 diff = pS - pC;
+              float dist = length(diff);
+              vec3 vDir = diff / max(dist, 1e-4);
+
+              // 1. Horizon-cosine Ambient Occlusion with smooth depth-discontinuity rejection
+              float ndotl = max(0.0, dot(N, vDir) - 0.045);
+              float aoRange = smoothstep(1.08, 0.10, dist);
+              aoAcc += ndotl * aoRange;
+
+              // 2. Indirect Screen-Space Global Illumination (color-bleeding diffuse bounce from lit neighbors)
+              float giCos = max(0.0, dot(N, vDir) + 0.06);
+              float giRange = smoothstep(2.45, 0.14, dist);
+              vec3 clampedEmitter = min(sCol, vec3(3.4));
+              giAcc += clampedEmitter * (giCos * giRange);
+            }
+
+            // 3. Soft atmospheric halation around HDR torch flames, gold gems, magma & sci-fi tubes
+            vec3 bright = max(vec3(0.0), sCol - vec3(0.82));
+            bloomAcc += bright * exp(-fi * 2.4);
+          }
+
+          float invN = 1.0 / float(NUM_SAMPLES);
+          float rawOcc = clamp((aoAcc * invN) * uAoIntensity * 1.65, 0.0, 0.82);
+          float ao = 1.0 - rawOcc;
+
+          // Multi-bounce colored AO (preserves warm/theme bounce saturation in crevices instead of dead grey)
+          vec3 albedoTint = clamp(baseCol / max(0.18, max(baseCol.r, max(baseCol.g, baseCol.b))), 0.22, 1.0);
+          vec3 multiBounceAo = vec3(ao) + albedoTint * (ao * (1.0 - ao) * 0.42);
+
+          vec3 giRadiance = (giAcc * invN) * uGiIntensity;
+          vec3 receiverAlbedo = mix(vec3(0.36), clamp(baseCol * 1.55, 0.16, 1.0), 0.72);
+          vec3 indirectBounce = giRadiance * receiverAlbedo * mix(0.45, 1.0, ao);
+
+          vec3 torchGlow = (bloomAcc * invN) * uBloomIntensity;
+          vec3 hdrOut = baseCol * multiBounceAo + indirectBounce + torchGlow;
+
+          gl_FragColor = vec4(max(vec3(0.0), hdrOut), baseSample.a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `
+    });
+    const dungeonPostScene = new THREE.Scene();
+    const dungeonPostCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const dungeonPostQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), dungeonGiMat);
+    dungeonPostQuad.frustumCulled = false;
+    dungeonPostScene.add(dungeonPostQuad);
+
+    const renderScenePane = (
+      activeCam: THREE.PerspectiveCamera,
+      vpX: number,
+      vpY: number,
+      vpW: number,
+      vpH: number,
+      useDungeonGi: boolean,
+      keepScissor: boolean
+    ) => {
+      if (!useDungeonGi) {
+        renderer.setScissorTest(keepScissor);
+        renderer.setViewport(vpX, vpY, vpW, vpH);
+        if (keepScissor) renderer.setScissor(vpX, vpY, vpW, vpH);
+        renderer.render(scene, activeCam);
+        return;
+      }
+
+      const pr = renderer.getPixelRatio();
+      const rt = ensureDungeonGiRT(vpW * pr, vpH * pr);
+      const prevAutoClear = renderer.autoClear;
+
+      // Pass 1: Render linear HDR scene + hardware depth into offscreen target
+      renderer.setScissorTest(false);
+      renderer.setRenderTarget(rt);
+      renderer.autoClear = true;
+      renderer.clear(true, true, false);
+      renderer.render(scene, activeCam);
+
+      // Pass 2: Composite multi-scale SSAO + SSGI bounce + torch halation + ACES tone-mapping to screen pane
+      renderer.setRenderTarget(null);
+      renderer.setScissorTest(keepScissor);
+      renderer.setViewport(vpX, vpY, vpW, vpH);
+      if (keepScissor) renderer.setScissor(vpX, vpY, vpW, vpH);
+
+      dungeonGiMat.uniforms.tDiffuse.value = rt.texture;
+      dungeonGiMat.uniforms.tDepth.value = rt.depthTexture;
+      dungeonGiMat.uniforms.uProjInv.value.copy(activeCam.projectionMatrixInverse);
+      dungeonGiMat.uniforms.uProjScale.value.set(
+        activeCam.projectionMatrix.elements[0] * 0.5,
+        activeCam.projectionMatrix.elements[5] * 0.5
+      );
+      dungeonGiMat.uniforms.uTexelSize.value.set(1 / rt.width, 1 / rt.height);
+
+      renderer.autoClear = !keepScissor;
+      renderer.render(dungeonPostScene, dungeonPostCam);
+      renderer.autoClear = prevAutoClear;
     };
 
     let yieldTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -1212,11 +1443,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           const keys = playStateRef.current.keys;
           const jumpHeld = keys.has(' ') || keys.has('w') || keys.has('arrowup');
           const shootHeld = keys.has('f') || keys.has('j') || platformerPulseRef.current.shootQueued;
+          const rawLeft = keys.has('a') || keys.has('arrowleft');
+          const rawRight = keys.has('d') || keys.has('arrowright');
+          const facingFrontZ = camera.position.z >= controls.target.z - 0.05;
           const nextState = stepSideScrollerPhysics(
             platformerStateRef.current,
             {
-              left: keys.has('a') || keys.has('arrowleft'),
-              right: keys.has('d') || keys.has('arrowright'),
+              left: facingFrontZ ? rawLeft : rawRight,
+              right: facingFrontZ ? rawRight : rawLeft,
               jump: jumpHeld || platformerPulseRef.current.jumpQueued,
               jumpPressed: platformerPulseRef.current.jumpQueued,
               slide: keys.has('s') || keys.has('arrowdown') || keys.has('c') || playStateRef.current.crouching,
@@ -1276,20 +1510,32 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         const isCourseManual = st.overlays.obstacleCourseMode === 'manual' && courseRef.current !== null;
         const ps = playStateRef.current;
         const keys = ps.keys;
+
+        // Viewpoint-relative 3D controls: W/Up moves into the current camera view, S/Down toward camera,
+        // A/Left to screen-left, D/Right to screen-right (with screen-up fallback in vertical TOP/BOT views!)
+        const inFwd = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+        const inRight = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+
         let mx = 0;
         let mz = 0;
-        if (isCourseManual) {
-          // Track-relative controls with chase camera behind runner looking +Z:
-          // W = +Z forward, S = -Z back, A = +X screen-left, D = -X screen-right
-          if (keys.has('w') || keys.has('arrowup')) mz += 1;
-          if (keys.has('s') || keys.has('arrowdown')) mz -= 1;
-          if (keys.has('a') || keys.has('arrowleft')) mx += 1;
-          if (keys.has('d') || keys.has('arrowright')) mx -= 1;
-        } else {
-          if (keys.has('w') || keys.has('arrowup')) mz -= 1;
-          if (keys.has('s') || keys.has('arrowdown')) mz += 1;
-          if (keys.has('a') || keys.has('arrowleft')) mx -= 1;
-          if (keys.has('d') || keys.has('arrowright')) mx += 1;
+        if (inFwd !== 0 || inRight !== 0) {
+          camera.getWorldDirection(_camFwdVec);
+          let cfx = _camFwdVec.x;
+          let cfz = _camFwdVec.z;
+          let cfLen = Math.hypot(cfx, cfz);
+          if (cfLen < 0.08) {
+            _camUpVec.set(0, 1, 0).applyQuaternion(camera.quaternion);
+            cfx = _camUpVec.x;
+            cfz = _camUpVec.z;
+            cfLen = Math.hypot(cfx, cfz) || 1;
+          }
+          cfx /= cfLen;
+          cfz /= cfLen;
+          // Right-handed horizontal right vector = forward x worldUp(0,1,0) = (-cfz, 0, cfx)
+          const crx = -cfz;
+          const crz = cfx;
+          mx = cfx * inFwd + crx * inRight;
+          mz = cfz * inFwd + crz * inRight;
         }
 
         const hasInput = mx !== 0 || mz !== 0;
@@ -1442,34 +1688,75 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           activeCharRoot.rotation.y = ps.yaw;
           followTargetSmoothly('course_manual', ps.x, ps.y + 1.1, ps.z + 0.5, 0.55, 1.35, -4.4, 0.14);
         } else {
-          const clampedX = THREE.MathUtils.clamp(nextX, -4.4, 4.4);
-          const clampedZ = THREE.MathUtils.clamp(nextZ, -14.5, 3.6);
-          if (Math.abs(clampedX - nextX) > 0.005) ps.vx *= 0.2;
-          if (Math.abs(clampedZ - nextZ) > 0.005) ps.vz *= 0.2;
-          ps.x = clampedX;
-          ps.z = clampedZ;
-          ps.vy -= 14.5 * dt;
-          ps.y = Math.max(0, ps.y + ps.vy * dt);
-          if (ps.y <= 0.001) {
-            ps.vy = 0;
-            ps.grounded = true;
+          ps.vy -= 15.2 * dt;
+          const rawNextY = ps.y + ps.vy * dt;
+          const col = dungeonRef.current
+            ? dungeonRef.current.sampleGroundAndObstacles(
+                nextX,
+                nextZ,
+                rawNextY,
+                ps.vy,
+                crouchHeld || ps.slideExitTimer > 0.16,
+                st.overlays.doorOpen,
+                prevX,
+                prevZ
+              )
+            : {
+                x: THREE.MathUtils.clamp(nextX, -4.45, 4.45),
+                y: Math.max(0, rawNextY),
+                z: THREE.MathUtils.clamp(nextZ, -14.6, 3.6),
+                vy: rawNextY <= 0.001 ? 0 : ps.vy,
+                groundY: 0,
+                grounded: rawNextY <= 0.001,
+                onStairs: false,
+                onLadder: false,
+                onBalcony: false,
+                underTunnel: false,
+                pushedDoor: false,
+                fellInChasm: false,
+                zoneLabel: 'Dungeon Hall'
+              };
+
+          if (Math.abs(col.x - nextX) > 0.015) ps.vx *= 0.25;
+          if (Math.abs(col.z - nextZ) > 0.015) ps.vz *= 0.25;
+          ps.x = col.x;
+          ps.z = col.z;
+          // Smooth vertical spring-damping across stair treads so climbing & descending steps is buttery-smooth
+          if (col.onStairs && col.grounded) {
+            ps.y = THREE.MathUtils.lerp(ps.y, col.y, 1 - Math.exp(-24 * dt));
           } else {
-            ps.grounded = false;
+            ps.y = col.y;
+          }
+          ps.vy = col.vy;
+          ps.grounded = col.grounded;
+
+          if (col.pushedDoor && !st.overlays.doorOpen && timeRef.current - lastAutoDoorPushAt > 1.2) {
+            lastAutoDoorPushAt = timeRef.current;
+            onPlayInteract?.('Pushed open Room 1 heavy door.');
+          }
+          if (lastCourseZoneRef.current !== col.zoneLabel) {
+            lastCourseZoneRef.current = col.zoneLabel;
+            onCourseZoneChange?.(col.zoneLabel);
           }
 
-          if (ps.slashTimer > 0) {
+          const airborneHeight = ps.y - col.groundY;
+          if (col.onLadder) {
+            effectiveClip = 'ladder_climb_up';
+          } else if (ps.slashTimer > 0) {
             ps.slashTimer = Math.max(0, ps.slashTimer - dt);
             effectiveClip = 'sword_slash_r';
           } else if (ps.shootTimer > 0) {
-            if (ps.y > 0.15) effectiveClip = 'jump_shoot';
+            if (!ps.grounded && airborneHeight > 0.16) effectiveClip = 'jump_shoot';
             else if (wantsSlide) effectiveClip = 'slide_shoot';
             else if (moving) effectiveClip = velSpeed > 5.0 ? 'sprint_shoot' : 'run_shoot';
             else effectiveClip = 'rifle_aim_fire';
-          } else if (ps.y > 0.15) {
+          } else if (!ps.grounded && ps.vy < -3.2 && airborneHeight > 0.36) {
+            effectiveClip = 'long_fall';
+          } else if (!ps.grounded && airborneHeight > 0.16) {
             effectiveClip = 'jump_running';
           } else if (wantsSlide) {
             effectiveClip = ps.slideEnterTimer > 0 ? 'slide_enter' : 'slide_hold';
-          } else if (crouchHeld) {
+          } else if (crouchHeld || col.underTunnel) {
             effectiveClip = moving ? 'crouch_walk' : 'crouch_idle';
           } else if (ps.slideExitTimer > 0) {
             effectiveClip = 'slide_exit';
@@ -1481,7 +1768,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
           activeCharRoot.position.set(ps.x, ps.y, ps.z);
           activeCharRoot.rotation.y = ps.yaw;
-          followTargetSmoothly('dungeon_play', ps.x, ps.y + 1.0, ps.z, 0, 1.4, 3.4, 0.14);
+          followTargetSmoothly('dungeon_play', ps.x, ps.y + 1.0, ps.z, 0, 1.45, 3.45, 0.14);
         }
       } else if (activeCharRoot) {
         activeCharRoot.position.set(0, 0, 0);
@@ -1504,19 +1791,20 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         (st.overlays.playMode || st.overlays.showDungeonAroundChar || st.spec.category === 'dungeon');
       const isWorldEnv = isPlatformerEnv || isStrideEnv || isDungeonEnv;
 
-      // Balance IBL + hemisphere fill so directional & torch shadows always render with rich, unmistakable contrast
-      const targetEnvInt = isDungeonEnv ? 0.2 : isPlatformerEnv ? 0.34 : isStrideEnv ? 0.34 : 0.62;
+      // Balance IBL + hemisphere GI fill + directional skylight vs indoor torch/bounce radiance
+      const targetEnvInt = isDungeonEnv ? 0.34 : isPlatformerEnv ? 0.34 : isStrideEnv ? 0.34 : 0.62;
       if (Math.abs((scene.environmentIntensity ?? 1) - targetEnvInt) > 0.01) {
         scene.environmentIntensity = targetEnvInt;
       }
       if (hemiLightRef.current) {
-        hemiLightRef.current.intensity = isDungeonEnv ? 0.24 : isPlatformerEnv ? 0.48 : isStrideEnv ? 0.44 : 0.68;
+        hemiLightRef.current.intensity = isDungeonEnv ? 0.38 : isPlatformerEnv ? 0.48 : isStrideEnv ? 0.44 : 0.68;
       }
       if (rimLightRef.current) {
-        rimLightRef.current.intensity = isDungeonEnv ? 0.32 : isPlatformerEnv ? 0.45 : isStrideEnv ? 0.55 : 0.72;
+        rimLightRef.current.intensity = isDungeonEnv ? 0.24 : isPlatformerEnv ? 0.45 : isStrideEnv ? 0.55 : 0.72;
       }
       if (keyLightRef.current) {
-        keyLightRef.current.intensity = isDungeonEnv ? 2.85 : isPlatformerEnv ? 3.25 : isStrideEnv ? 3.2 : 2.65;
+        // In Dungeon Mode, subdue outdoor sun into an atmospheric moonlight/skylight shaft (1.15) so multi-bounce GI, torches, & SSAO pop!
+        keyLightRef.current.intensity = isDungeonEnv ? 1.15 : isPlatformerEnv ? 3.25 : isStrideEnv ? 3.2 : 2.65;
       }
 
       if (keyLightRef.current && st.overlays.shadowsEnabled !== false) {
@@ -1530,31 +1818,55 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           kl.shadow.camera.bottom = -desiredHalf;
           kl.shadow.camera.updateProjectionMatrix();
         }
+        // Scale normalBias proportionally to ortho frustum span so 20-22m Stride/2D Run frustums never strobe self-shadows on curved skin
+        const baseNormalBias = st.overlays.shadowQuality === 'crisp' ? 0.011 : 0.015;
+        kl.shadow.normalBias = baseNormalBias * Math.max(1, desiredHalf / 5.4);
+
         const focusX = activeCharRoot ? activeCharRoot.position.x : 0;
         const focusY = activeCharRoot ? activeCharRoot.position.y : 0;
         const focusZ = activeCharRoot ? activeCharRoot.position.z : 0;
-        // Texel-snap shadow origin to prevent sub-pixel shadow swimming while running
-        const snap = (desiredHalf * 2) / 1024;
-        const sx = Math.round(focusX / snap) * snap;
-        const sy = Math.round(focusY / snap) * snap;
-        const sz = Math.round(focusZ / snap) * snap;
+
+        let lx = 4.6;
+        let ly = 8.6;
+        let lz = 5.2;
+        if (isPlatformerEnv) {
+          lx = -5.2;
+          ly = 13.5;
+          lz = 3.0;
+        } else if (isStrideEnv) {
+          lx = 5.6;
+          ly = 12.8;
+          lz = -4.2;
+        } else if (isDungeonEnv) {
+          lx = 2.6;
+          ly = 12.6;
+          lz = 3.4;
+        }
+
+        // Texel-snap strictly in the directional light's own orthonormal view plane (u, v), keeping depth (w) smooth!
+        // Completely eliminates diagonal shadow-texel strobing when jumping, climbing ramps/stairs, or falling!
+        _shFwd.set(-lx, -ly, -lz).normalize();
+        _shRight.crossVectors(_shFwd, _worldUp);
+        if (_shRight.lengthSq() < 1e-5) _shRight.set(1, 0, 0);
+        else _shRight.normalize();
+        _shUp.crossVectors(_shRight, _shFwd).normalize();
+
+        _shFocus.set(focusX, focusY, focusZ);
+        const texel = (desiredHalf * 2) / 2048;
+        const su = Math.round(_shFocus.dot(_shRight) / texel) * texel;
+        const sv = Math.round(_shFocus.dot(_shUp) / texel) * texel;
+        const sw = _shFocus.dot(_shFwd);
+
+        const sx = _shRight.x * su + _shUp.x * sv + _shFwd.x * sw;
+        const sy = _shRight.y * su + _shUp.y * sv + _shFwd.y * sw;
+        const sz = _shRight.z * su + _shUp.z * sv + _shFwd.z * sw;
+
         kl.target.position.set(sx, sy, sz);
         kl.target.updateMatrixWorld();
-        if (isPlatformerEnv) {
-          // Sun from upper-left-front so front faces are lit while full silhouette shadow lands squarely ON TOP of the Z=0 grass/brick platform deck!
-          kl.position.set(sx - 5.2, sy + 13.5, sz + 3.0);
-        } else if (isStrideEnv) {
-          // Sun behind-right of chase camera so runner & hurdle/beam shadows stretch crisply forward-left down the slate runway!
-          kl.position.set(sx + 5.6, sy + 12.8, sz - 4.2);
-        } else if (isDungeonEnv) {
-          // Steep overhead moonlight/shaft angle clearing the 2.8m side walls so character, pillars & doorway cast crisp floor shadows
-          kl.position.set(sx + 2.6, sy + 12.6, sz + 3.4);
-        } else {
-          kl.position.set(sx + 4.6, sy + 8.6, sz + 5.2);
-        }
+        kl.position.set(sx + lx, sy + ly, sz + lz);
       }
 
-      // Update soft grounded foot-contact shadow under active character (supports Studio, Stride, 2D Run, & Dungeon!)
+      // Update soft grounded foot-contact shadow under active character (supports Studio, Stride, 2D Run, & Dungeon stairs/balcony!)
       if (contactShadowRef.current) {
         const cs = contactShadowRef.current;
         const showContact =
@@ -1570,7 +1882,6 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           const cz = activeCharRoot.position.z;
           let groundY: number | null = 0;
           if (isPlatformerEnv && platformerRef.current) {
-            // Find highest platform top surface directly beneath cx
             let bestY = -Infinity;
             const plats = platformerStateRef.current.platforms;
             for (let i = 0; i < plats.length; i++) {
@@ -1583,8 +1894,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           } else if (isStrideEnv && courseRef.current) {
             const col = courseRef.current.sampleCourseGroundAndObstacles(cx, cz, cy, 0, false, cx, cz);
             groundY = col.groundY;
+          } else if (isDungeonEnv && dungeonRef.current) {
+            const col = dungeonRef.current.sampleGroundAndObstacles(cx, cz, cy, 0, false, true, cx, cz);
+            const overOpenChasm = cz < -4.02 && cz > -6.18 && !(cx >= 1.3 && cx <= 3.2) && !(cx <= -2.05);
+            groundY = overOpenChasm ? null : col.groundY;
           } else if (isDungeonEnv) {
-            // Hide over the z = -4.0..-6.2 chasm gap
             groundY = cz < -3.98 && cz > -6.22 ? null : 0;
           }
           if (groundY === null) {
@@ -1905,6 +2219,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       // SINGLE ORBIT VIEW OR QUAD MULTI-VIEW (Main Orbit + Front + Side + Back in one WebGL pass!)
       const viewW = container.clientWidth;
       const viewH = Math.max(1, container.clientHeight);
+      const useDungeonGiPost = isDungeonEnv && !st.overlays.wireframe;
       if (st.overlays.multiView && viewW >= 320 && viewH >= 240) {
         const mainW = Math.floor(viewW * 0.66);
         const sideW = viewW - mainW;
@@ -1913,14 +2228,10 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           ? new THREE.Vector3(activeCharRoot.position.x, activeCharRoot.position.y + 0.95, activeCharRoot.position.z)
           : new THREE.Vector3(0, 0.95, 0);
 
-        renderer.setScissorTest(true);
-
         // 1. Main interactive Orbit viewport (Left 66%)
         camera.aspect = mainW / viewH;
         camera.updateProjectionMatrix();
-        renderer.setViewport(0, 0, mainW, viewH);
-        renderer.setScissor(0, 0, mainW, viewH);
-        renderer.render(scene, camera);
+        renderScenePane(camera, 0, 0, mainW, viewH, useDungeonGiPost, true);
 
         // 2. Right 34% stacked orthographic-feel reference cameras: FRONT, SIDE, BACK
         const auxCam = new THREE.PerspectiveCamera(36, sideW / Math.max(1, paneH), 0.05, 80);
@@ -1933,9 +2244,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         for (const [bottomY, ox, oy, oz] of views) {
           auxCam.position.set(focusTarget.x + ox, focusTarget.y + oy, focusTarget.z + oz);
           auxCam.lookAt(focusTarget);
-          renderer.setViewport(mainW, bottomY, sideW, paneH);
-          renderer.setScissor(mainW, bottomY, sideW, paneH);
-          renderer.render(scene, auxCam);
+          auxCam.updateProjectionMatrix();
+          renderScenePane(auxCam, mainW, bottomY, sideW, paneH, useDungeonGiPost, true);
         }
         renderer.setScissorTest(false);
       } else {
@@ -1943,9 +2253,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           camera.aspect = viewW / viewH;
           camera.updateProjectionMatrix();
         }
-        renderer.setScissorTest(false);
-        renderer.setViewport(0, 0, viewW, viewH);
-        renderer.render(scene, camera);
+        renderScenePane(camera, 0, 0, viewW, viewH, useDungeonGiPost, false);
       }
 
       if (now - lastMetricEmit > 250) {
@@ -2010,6 +2318,12 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       controls.removeEventListener('start', onControlsStart);
       controls.removeEventListener('end', onControlsEnd);
       controls.dispose();
+      if (dungeonGiRT) {
+        dungeonGiRT.depthTexture?.dispose();
+        dungeonGiRT.dispose();
+      }
+      dungeonGiMat.dispose();
+      dungeonPostQuad.geometry.dispose();
       renderer.dispose();
     };
   }, []);
@@ -2149,7 +2463,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         rootObj.traverse((obj) => {
           const light = obj as THREE.PointLight;
           if (light.isPointLight && light.userData?.dungeonShadowLight) {
-            light.castShadow = masterOn && (modelOn || envOn);
+            const isSw = renderer?.domElement.dataset.swWebgl === '1';
+            light.castShadow = !isSw && masterOn && (modelOn || envOn);
             return;
           }
           const mesh = obj as THREE.Mesh;
@@ -2654,7 +2969,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       root.traverse((obj) => {
         const light = obj as THREE.PointLight;
         if (light.isPointLight && light.userData?.dungeonShadowLight) {
-          light.castShadow = masterOn && (modelOn || envOn);
+          const isSw = renderer?.domElement.dataset.swWebgl === '1';
+          light.castShadow = !isSw && masterOn && (modelOn || envOn);
           return;
         }
         const mesh = obj as THREE.Mesh;

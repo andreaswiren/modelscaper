@@ -187,9 +187,11 @@ export function sampleCourseGroundAndObstacles(
     zoneLabel = '7. Hurdle #2 — Press Space to Leap!';
   }
 
-  // Resolve vertical landing / ramp slope snapping
+  // Resolve vertical landing / ramp slope snapping (including downhill ramp adhesion across 20-60fps)
+  const inRampSpan = inRampWidth && nextZ >= M.rampZStart - 0.15 && nextZ <= M.rampZEnd + 0.15;
+  const snapMargin = inRampSpan && nextVy <= 0.15 ? 0.22 : 0.06;
   let grounded = false;
-  if (nextY <= supportY + 0.04 && nextVy <= 0.25) {
+  if (nextY <= supportY + snapMargin && nextVy <= 0.25) {
     nextY = supportY;
     nextVy = 0;
     grounded = true;

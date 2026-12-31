@@ -17,13 +17,17 @@ export type ProceduralTextureKind =
 export interface PBRTextureSet {
   colorMap: THREE.CanvasTexture | null;
   bumpMap: THREE.CanvasTexture | null;
+  normalMap: THREE.CanvasTexture | null;
   roughnessMap: THREE.CanvasTexture | null;
+  aoMap: THREE.CanvasTexture | null;
 }
 
 interface BaseCanvasTriple {
   color: HTMLCanvasElement;
   bump: HTMLCanvasElement;
+  normal: HTMLCanvasElement;
   roughness: HTMLCanvasElement;
+  ao: HTMLCanvasElement;
 }
 
 const TEX_SIZE = 256;
@@ -1168,7 +1172,87 @@ function getOrCreateBaseCanvases(kind: ProceduralTextureKind | 'waterRipple'): B
       break;
   }
 
-  const triple: BaseCanvasTriple = { color, bump, roughness };
+  const normalPair = makeCanvas();
+  const aoPair = makeCanvas();
+  const normal = normalPair ? normalPair[0] : bump;
+  const ao = aoPair ? aoPair[0] : roughness;
+
+  if (normalPair && aoPair) {
+    const srcImg = bCtx.getImageData(0, 0, TEX_SIZE, TEX_SIZE);
+    const src = srcImg.data;
+    const hMap = new Float32Array(TEX_SIZE * TEX_SIZE);
+    for (let i = 0; i < TEX_SIZE * TEX_SIZE; i++) {
+      hMap[i] = src[i * 4] / 255;
+    }
+
+    const mask = TEX_SIZE - 1;
+    const sampleH = (x: number, y: number) => hMap[((y & mask) << 8) | (x & mask)];
+
+    const nImg = normalPair[1].createImageData(TEX_SIZE, TEX_SIZE);
+    const aImg = aoPair[1].createImageData(TEX_SIZE, TEX_SIZE);
+    const nData = nImg.data;
+    const aData = aImg.data;
+    const normalStrength = kind === 'waterRipple' ? 2.4 : kind === 'meadowGrass' ? 2.0 : 3.6;
+
+    for (let y = 0; y < TEX_SIZE; y++) {
+      for (let x = 0; x < TEX_SIZE; x++) {
+        // 3x3 Sobel gradient with seamless periodic wrap
+        const tl = sampleH(x - 1, y - 1);
+        const tc = sampleH(x, y - 1);
+        const tr = sampleH(x + 1, y - 1);
+        const ml = sampleH(x - 1, y);
+        const mc = sampleH(x, y);
+        const mr = sampleH(x + 1, y);
+        const bl = sampleH(x - 1, y + 1);
+        const bc = sampleH(x, y + 1);
+        const br = sampleH(x + 1, y + 1);
+
+        const dX = (tr + 2 * mr + br - (tl + 2 * ml + bl)) * normalStrength;
+        const dY = (bl + 2 * bc + br - (tl + 2 * tc + tr)) * normalStrength;
+        // OpenGL tangent-space convention (+X right, +Y up -> -dY for canvas top-down Y)
+        let nx = -dX;
+        let ny = dY;
+        let nz = 1.0;
+        const invLen = 1 / Math.hypot(nx, ny, nz);
+        nx *= invLen;
+        ny *= invLen;
+        nz *= invLen;
+
+        const idx4 = ((y << 8) | x) * 4;
+        nData[idx4] = clampByte((nx * 0.5 + 0.5) * 255);
+        nData[idx4 + 1] = clampByte((ny * 0.5 + 0.5) * 255);
+        nData[idx4 + 2] = clampByte((nz * 0.5 + 0.5) * 255);
+        nData[idx4 + 3] = 255;
+
+        // Multi-scale cavity & mortar Ambient Occlusion (local + wider 3px/6px neighborhood horizon)
+        const nearAvg = (tl + tc + tr + ml + mr + bl + bc + br) * 0.125;
+        const wideAvg =
+          (sampleH(x - 4, y) +
+            sampleH(x + 4, y) +
+            sampleH(x, y - 4) +
+            sampleH(x, y + 4) +
+            sampleH(x - 3, y - 3) +
+            sampleH(x + 3, y - 3) +
+            sampleH(x - 3, y + 3) +
+            sampleH(x + 3, y + 3)) *
+          0.125;
+        const microCavity = Math.max(0, nearAvg - mc);
+        const macroCavity = Math.max(0, wideAvg - mc);
+        const lowMortar = Math.max(0, 0.52 - mc);
+        const occ = Math.min(0.82, microCavity * 2.35 + macroCavity * 1.65 + lowMortar * 0.92);
+        const aoByte = clampByte((1 - occ) * 255);
+        aData[idx4] = aoByte;
+        aData[idx4 + 1] = aoByte;
+        aData[idx4 + 2] = aoByte;
+        aData[idx4 + 3] = 255;
+      }
+    }
+
+    normalPair[1].putImageData(nImg, 0, 0);
+    aoPair[1].putImageData(aImg, 0, 0);
+  }
+
+  const triple: BaseCanvasTriple = { color, bump, normal, roughness, ao };
   baseCanvasCache.set(kind, triple);
   return triple;
 }
@@ -1184,6 +1268,7 @@ function wrapCanvasTexture(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = 8;
+  tex.channel = 0;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -1202,13 +1287,15 @@ function getCachedPBRInternal(
 
   const base = getOrCreateBaseCanvases(kind);
   if (!base) {
-    return { colorMap: null, bumpMap: null, roughnessMap: null };
+    return { colorMap: null, bumpMap: null, normalMap: null, roughnessMap: null, aoMap: null };
   }
 
   const set: PBRTextureSet = {
     colorMap: wrapCanvasTexture(base.color, rx, ry, true),
     bumpMap: wrapCanvasTexture(base.bump, rx, ry, false),
-    roughnessMap: wrapCanvasTexture(base.roughness, rx, ry, false)
+    normalMap: wrapCanvasTexture(base.normal, rx, ry, false),
+    roughnessMap: wrapCanvasTexture(base.roughness, rx, ry, false),
+    aoMap: wrapCanvasTexture(base.ao, rx, ry, false)
   };
   pbrSetCache.set(key, set);
   return set;
@@ -1304,16 +1391,25 @@ export function createSkyBackdropTexture(): THREE.CanvasTexture | null {
 export function applyPBRToMaterial(
   mat: THREE.Material,
   texSet: PBRTextureSet,
-  bumpScale = 0.045
+  bumpScale = 0.045,
+  aoIntensity = 0.88
 ): THREE.Material {
   if (mat instanceof THREE.MeshStandardMaterial) {
     if (texSet.colorMap) mat.map = texSet.colorMap;
-    if (texSet.bumpMap) {
+    if (texSet.normalMap) {
+      const nScale = THREE.MathUtils.clamp(bumpScale * 17.5, 0.35, 1.45);
+      mat.normalMap = texSet.normalMap;
+      mat.normalScale.set(nScale, nScale);
+    } else if (texSet.bumpMap) {
       mat.bumpMap = texSet.bumpMap;
       mat.bumpScale = bumpScale;
     }
     if (texSet.roughnessMap) {
       mat.roughnessMap = texSet.roughnessMap;
+    }
+    if (texSet.aoMap) {
+      mat.aoMap = texSet.aoMap;
+      mat.aoMapIntensity = aoIntensity;
     }
     mat.needsUpdate = true;
   } else if (mat instanceof THREE.MeshToonMaterial) {
@@ -1338,6 +1434,7 @@ export function createProceduralStyledMaterial(
     repeatX?: number;
     repeatY?: number;
     bumpScale?: number;
+    aoIntensity?: number;
     metalness?: number;
     roughness?: number;
     emissive?: string;
@@ -1354,7 +1451,7 @@ export function createProceduralStyledMaterial(
     wireframe: opts.wireframe
   });
   const texSet = getProceduralPBR(kind, opts.repeatX ?? 1, opts.repeatY ?? 1);
-  applyPBRToMaterial(mat, texSet, opts.bumpScale ?? 0.045);
+  applyPBRToMaterial(mat, texSet, opts.bumpScale ?? 0.048, opts.aoIntensity ?? 0.9);
   if (opts.polygonOffset) {
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = -2;
@@ -1367,7 +1464,9 @@ export function clearProceduralTextureCache(): void {
   pbrSetCache.forEach((set) => {
     set.colorMap?.dispose();
     set.bumpMap?.dispose();
+    set.normalMap?.dispose();
     set.roughnessMap?.dispose();
+    set.aoMap?.dispose();
   });
   pbrSetCache.clear();
   baseCanvasCache.clear();

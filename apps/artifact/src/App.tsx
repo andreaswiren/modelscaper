@@ -3765,7 +3765,7 @@ export const App: React.FC = () => {
                     {platformerHud.score}
                   </Badge>
                 )}
-                {courseZone && overlays.obstacleCourseMode === 'auto_run' && (
+                {courseZone && (overlays.obstacleCourseMode !== 'off' || overlays.playMode) && (
                   <Badge variant="success" className="ms-desktop-only h-6 bg-zinc-950/85 px-2.5 text-[11px] backdrop-blur-md">
                     <Footprints size={12} /> {courseZone}
                   </Badge>
@@ -4061,6 +4061,16 @@ export const App: React.FC = () => {
                     </Button>
                   ) : (
                     <>
+                      {overlays.playMode && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          className="border-zinc-700/80 bg-card/85 backdrop-blur-md"
+                          onClick={() => viewportRef.current?.sendPlayInput('interact')}
+                        >
+                          Interact (E)
+                        </Button>
+                      )}
                       <Button
                         size="xs"
                         variant="outline"
@@ -5626,9 +5636,11 @@ export const App: React.FC = () => {
               <span className="truncate text-[12.5px] font-semibold text-foreground">
                 {overlays.platformerMode !== 'off'
                   ? platformerHud?.zoneLabel || '2.5D Side-Scroller'
-                  : overlays.obstacleCourseMode === 'auto_run'
+                  : overlays.obstacleCourseMode !== 'off'
                     ? courseZone || 'Stride Course'
-                    : activeClip.name}
+                    : overlays.playMode
+                      ? `${courseZone || 'Dungeon Hall'} · ${activeClip.name}`
+                      : activeClip.name}
               </span>
               <Badge variant="info">
                 {activeClip.group.replace('_', ' ')}

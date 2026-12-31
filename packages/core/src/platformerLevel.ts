@@ -966,8 +966,13 @@ export function stepSideScrollerPhysics(
       state.activeClipId = 'rifle_aim_fire';
     }
   } else if (!state.grounded) {
-    if (state.jumpStyle === 'backflip') state.activeClipId = 'roll';
-    else state.activeClipId = state.vy > 0.2 ? 'jump_running' : 'long_fall';
+    if (state.jumpStyle === 'backflip') {
+      state.activeClipId = 'roll';
+    } else if (state.activeClipId === 'long_fall') {
+      state.activeClipId = state.vy > 0.65 ? 'jump_running' : 'long_fall';
+    } else {
+      state.activeClipId = state.vy < -0.55 ? 'long_fall' : 'jump_running';
+    }
   } else if (state.skidding) {
     state.activeClipId = 'slide_enter';
   } else if (state.sliding) {

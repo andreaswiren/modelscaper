@@ -165,6 +165,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       node.castShadow = true;
       node.receiveShadow = true;
       if (node instanceof THREE.SkinnedMesh) {
+        node.frustumCulled = false;
         skinnedMeshes.push(node);
       }
       if (node.morphTargetDictionary && node.morphTargetInfluences) {
@@ -978,8 +979,9 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
       next.play();
       activeAction.crossFadeTo(next, Math.max(0.04, smartFade), false);
     } else {
-      // Transitioning from procedural fallback into first retargeted clip: reset bones cleanly first!
+      // Transitioning from procedural fallback into first retargeted clip: reset bones & base snapshot cleanly first!
       restoreRestPose();
+      snapshotBaseAnimBones();
       next.reset().play();
     }
 
@@ -1102,35 +1104,41 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
 
   // Dynamic Foot-Plant Auto-Grounding Solver:
   // Ensures planted feet/boots NEVER sink below Y = 0.000 on Stride, Studio, 2D Run, or Dungeon floors
-  // even when retargeted Mesh2Motion Run/Sprint/Slide clips dip the pelvis slightly!
-  const applyAutoGroundLift = (clipId: string) => {
+  // while smoothly damping across grounded <-> airborne transitions so vertical arcs never pop!
+  const applyAutoGroundLift = (clipId: string, dt?: number) => {
     if (isHeadOnly || !isHumanoidRig) return;
     const isAirborneClip = /jump|fall|roll|flip/i.test(clipId || '');
-    if (isAirborneClip) {
-      currentGroundLift = 0;
-      modelRoot.position.y = baseModelRootY;
-      return;
-    }
+    let targetLift = 0;
+
     modelRoot.position.y = baseModelRootY;
-    root.updateMatrixWorld(true);
+    if (!isAirborneClip) {
+      root.updateMatrixWorld(true);
+      const bindFootY = bodyProfile.ankleHeight;
+      let minDeficit = 0;
+      const checkBone = (bone: THREE.Object3D | undefined, floorMinY: number) => {
+        if (!bone) return;
+        bone.getWorldPosition(_groundTmp);
+        root.worldToLocal(_groundTmp);
+        const deficit = floorMinY - _groundTmp.y;
+        if (deficit > minDeficit) minDeficit = deficit;
+      };
 
-    const bindFootY = bodyProfile.ankleHeight;
-    let minDeficit = 0;
-    const checkBone = (bone: THREE.Object3D | undefined, floorMinY: number) => {
-      if (!bone) return;
-      bone.getWorldPosition(_groundTmp);
-      root.worldToLocal(_groundTmp);
-      const deficit = floorMinY - _groundTmp.y;
-      if (deficit > minDeficit) minDeficit = deficit;
-    };
+      checkBone(mBones.footL, bindFootY + 0.008 * s);
+      checkBone(mBones.footR, bindFootY + 0.008 * s);
+      checkBone(mBones.toeBaseL, 0.022 * s);
+      checkBone(mBones.toeBaseR, 0.022 * s);
+      targetLift = THREE.MathUtils.clamp(minDeficit, 0, 0.16 * s);
+    }
 
-    checkBone(mBones.footL, bindFootY + 0.008 * s);
-    checkBone(mBones.footR, bindFootY + 0.008 * s);
-    checkBone(mBones.toeBaseL, 0.022 * s);
-    checkBone(mBones.toeBaseR, 0.022 * s);
+    if (dt !== undefined && dt > 0) {
+      const alpha = 1 - Math.exp(-22 * Math.min(0.05, dt));
+      currentGroundLift = THREE.MathUtils.lerp(currentGroundLift, targetLift, alpha);
+      if (Math.abs(currentGroundLift - targetLift) < 1e-4) currentGroundLift = targetLift;
+    } else {
+      currentGroundLift = targetLift;
+    }
 
-    currentGroundLift = THREE.MathUtils.clamp(minDeficit, 0, 0.16 * s);
-    if (currentGroundLift > 1e-4) {
+    if (Math.abs(currentGroundLift) > 1e-4) {
       modelRoot.position.y = baseModelRootY + currentGroundLift;
       root.updateMatrixWorld(true);
     }
@@ -1224,11 +1232,14 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
   };
   snapshotRightArmBasePose();
 
-  const resetBonesToRestWithoutMatrixUpdate = () => {
+  // Restore clean post-mixer (pre-manual-override, pre-facial, pre-finger-curl) bone transforms before mixer.update():
+  // - Keyed bones stay coherent with THREE.PropertyMixer's accu0===accu1 dirty check (zero T-pose flicker on jumps/falls!)
+  // - Un-keyed bones (fingers, shoulders, leaf/twist bones) revert to rest pose (zero override spin accumulation in Skel!)
+  const restoreBaseAnimBonesWithoutMatrixUpdate = () => {
     for (const b of foundBones) {
-      const q = restQuats.get(b);
+      const q = baseAnimBoneQuats.get(b) ?? restQuats.get(b);
       if (q) b.quaternion.copy(q);
-      const p = restPositions.get(b);
+      const p = baseAnimBonePos.get(b) ?? restPositions.get(b);
       if (p) b.position.copy(p);
     }
   };
@@ -1243,9 +1254,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
 
     if (mixer && activeAction && activeMeta && activeClip) {
-      // Reset un-keyed bones (fingers, shoulders, leaf/end/twist bones) to clean bind rest pose first
-      // so snapshotBaseAnimBones() NEVER captures a previous frame's manual override!
-      resetBonesToRestWithoutMatrixUpdate();
+      restoreBaseAnimBonesWithoutMatrixUpdate();
       const rate = activeMeta.speed * safeSpeed;
       activeAction.setEffectiveTimeScale(rate);
       if (playing) {
@@ -1264,7 +1273,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     }
     snapshotBaseAnimBones();
     applyManualBoneOverrides();
-    applyAutoGroundLift(targetId);
+    applyAutoGroundLift(targetId, playing ? dt : undefined);
     snapshotRightArmBasePose();
   };
 
@@ -1273,7 +1282,7 @@ export async function loadAndFitExternalGlb(url: string, spec: AssetSpec): Promi
     const clipKey = resolveEffectiveKey(targetId);
     const entry = loadedActionsByKey.get(clipKey);
     if (mixer && entry) {
-      resetBonesToRestWithoutMatrixUpdate();
+      restoreBaseAnimBonesWithoutMatrixUpdate();
       activateLoadedKey(clipKey, 0);
       const dur = Math.max(0.01, entry.clip.duration);
       const scaledT = Math.max(0, timeSec * entry.meta.speed);

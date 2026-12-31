@@ -119,6 +119,22 @@ export const PHASE1_THEMES: Record<string, ThemeVisualSpec> = {
   }
 };
 
+export interface DungeonCollisionSample {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  groundY: number;
+  grounded: boolean;
+  onStairs: boolean;
+  onLadder: boolean;
+  onBalcony: boolean;
+  underTunnel: boolean;
+  pushedDoor: boolean;
+  fellInChasm: boolean;
+  zoneLabel: string;
+}
+
 export interface DungeonInteractiveRefs {
   group: THREE.Group;
   doorPivot: THREE.Group;
@@ -129,7 +145,298 @@ export interface DungeonInteractiveRefs {
   ledgePos: THREE.Vector3;
   lowTunnelBounds: THREE.Box3;
   themeSpec: ThemeVisualSpec;
+  sampleGroundAndObstacles: (
+    x: number,
+    z: number,
+    y: number,
+    vy: number,
+    crouching: boolean,
+    doorOpen: boolean,
+    prevX?: number,
+    prevZ?: number
+  ) => DungeonCollisionSample;
   updateInteractives: (time: number, doorOpen: boolean, chestOpen: boolean, leverPulled: boolean) => void;
+}
+
+/** Shared architectural metrics so 3D stone stairs, balcony, causeway, doorway, and collision match to the millimetre. */
+export const DUNGEON_METRICS = {
+  minX: -4.48,
+  maxX: 4.48,
+  minZ: -14.62,
+  maxZ: 3.62,
+  dividerZ: -2.5,
+  doorHalfWidth: 1.04,
+  chasmZNorth: -6.18,
+  chasmZSouth: -4.02,
+  causewayXMin: 1.42,
+  causewayXMax: 3.08,
+  stairXMin: -1.32,
+  stairXMax: 0.54,
+  stairZStart: -6.86,
+  stairZEnd: -9.38,
+  stairSteps: 6,
+  balconyHeight: 1.75,
+  balconyWestXMin: -4.86,
+  balconyWestXMax: -1.32,
+  balconyWestZSouth: -8.14,
+  balconyZNorth: -11.46,
+  landingXMin: -1.36,
+  landingXMax: 0.56,
+  landingZSouth: -9.36,
+  ladderX: -3.1,
+  ladderZ: -8.06
+} as const;
+
+let cachedContactAoTex: THREE.DataTexture | null = null;
+function getDungeonContactAoTexture(): THREE.DataTexture {
+  if (cachedContactAoTex) return cachedContactAoTex;
+  const w = 32;
+  const h = 32;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const v = y / (h - 1); // 0 = deep corner crease, 1 = outer feather
+    const falloff = Math.pow(1 - v, 2.25);
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5) / w * 2 - 1;
+      const edgeFade = 1 - Math.pow(Math.abs(u), 6);
+      const alpha = Math.round( THREE.MathUtils.clamp(falloff * edgeFade * 0.68, 0, 1) * 255 );
+      const o = (y * w + x) * 4;
+      data[o] = 5;
+      data[o + 1] = 6;
+      data[o + 2] = 10;
+      data[o + 3] = alpha;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  cachedContactAoTex = tex;
+  return tex;
+}
+
+/**
+ * Deterministic 3D Dungeon floor, 6-step stone staircase, 1.75m upper balcony, ladder,
+ * chasm + stone causeway, crawl tunnel, divider doorway, and prop collision solver.
+ */
+export function sampleDungeonGroundAndObstacles(
+  x: number,
+  z: number,
+  y: number,
+  vy: number,
+  crouching: boolean,
+  doorOpen: boolean,
+  prevX = x,
+  prevZ = z
+): DungeonCollisionSample {
+  const M = DUNGEON_METRICS;
+  const r = 0.24;
+  let nextX = THREE.MathUtils.clamp(x, M.minX, M.maxX);
+  let nextZ = THREE.MathUtils.clamp(z, M.minZ, M.maxZ);
+  let nextY = y;
+  let nextVy = vy;
+  let pushedDoor = false;
+  let underTunnel = false;
+  let onStairs = false;
+  let onLadder = false;
+  let onBalcony = false;
+  let fellInChasm = false;
+
+  // 1. Room 1 Divider Wall at z = -2.5 (solid stone wings |x| > doorHalfWidth; hinged door leaf in center)
+  const wallHalfThick = 0.2 + r;
+  if (Math.abs(nextZ - M.dividerZ) < wallHalfThick) {
+    if (Math.abs(nextX) > M.doorHalfWidth - 0.14) {
+      nextZ = prevZ >= M.dividerZ ? Math.max(prevZ, M.dividerZ + wallHalfThick) : Math.min(prevZ, M.dividerZ - wallHalfThick);
+    } else if (!doorOpen) {
+      // Pushing directly into the unlatched Room 1 door swings it open smoothly!
+      pushedDoor = true;
+    }
+  }
+  // Keep player from clipping side-first into doorway jamb edges while passing through archway
+  if (Math.abs(nextZ - M.dividerZ) < wallHalfThick - 0.04 && Math.abs(nextX) > M.doorHalfWidth - 0.16) {
+    nextX = THREE.MathUtils.clamp(nextX, -(M.doorHalfWidth - 0.16), M.doorHalfWidth - 0.16);
+  }
+
+  // 2. Room 2 Low Crawl Tunnel (x = -4.75..-2.05, z = -3.26..-5.52, clearance = 1.04m)
+  if (nextX >= -4.75 && nextX <= -2.05 && nextZ <= -3.26 + r * 0.6 && nextZ >= -5.52 - r * 0.6) {
+    if (crouching || nextY < -0.15) {
+      underTunnel = true;
+    } else if (nextY < 1.35) {
+      // Block upright runner from walking head-first through the low stone lintel
+      nextZ = prevZ >= -3.26 ? Math.max(prevZ, -3.26 + r * 0.65) : Math.min(prevZ, -5.52 - r * 0.65);
+    }
+  }
+
+  // 3. Room 4 Staircase, Right Cheek Wall, Upper Balcony & Front Ladder
+  // Right staircase cheek wall (x = +0.62, z = -6.86..-11.46, height up to 2.15m)
+  if (nextZ <= M.stairZStart + 0.05 && nextZ >= M.balconyZNorth - 0.05) {
+    if (nextX > M.stairXMax - 0.06 && nextX < 0.72 + r && nextY < M.balconyHeight + 0.42) {
+      if (prevX <= M.stairXMax) {
+        nextX = M.stairXMax - 0.06;
+      } else {
+        nextX = 0.72 + r;
+      }
+    }
+  }
+
+  // Compute support height at (nextX, nextZ)
+  let supportY = 0;
+
+  // 3a. Chasm gap (z = -4.02..-6.18): solid over Stone Causeway (x = 1.42..3.08) & Crawl Ledge (x = -4.85..-2.05), deep pit elsewhere!
+  const overChasmZ = nextZ < M.chasmZSouth && nextZ > M.chasmZNorth;
+  const onCauseway = nextX >= M.causewayXMin - 0.12 && nextX <= M.causewayXMax + 0.12;
+  const onCrawlBridge = nextX <= -2.05;
+  if (overChasmZ && !onCauseway && !onCrawlBridge) {
+    supportY = -2.35;
+  }
+
+  // 3b. Connected 6-Step Stone Staircase (x in [-1.32, +0.54], z in [-9.40, -6.74])
+  const inStairX = nextX >= M.stairXMin - 0.06 && nextX <= M.stairXMax + 0.04;
+  const inStairZ = nextZ <= M.stairZStart + 0.14 && nextZ >= M.stairZEnd - 0.04;
+  if (inStairX && inStairZ) {
+    const u = THREE.MathUtils.clamp((M.stairZStart + 0.06 - nextZ) / (M.stairZStart + 0.06 - M.stairZEnd), 0, 1);
+    const linearY = u * M.balconyHeight;
+    // Blend 68% continuous slope with 32% softly bevelled 6-step tread rhythm so character steps cleanly without camera snaps!
+    const stepFloat = u * M.stairSteps;
+    const stepIdx = Math.min(M.stairSteps - 1, Math.floor(stepFloat));
+    const frac = stepFloat - stepIdx;
+    const smoothRiser = frac < 0.28 ? THREE.MathUtils.smoothstep(frac, 0, 0.28) : 1.0;
+    const steppedY = ((stepIdx + smoothRiser) / M.stairSteps) * M.balconyHeight;
+    const stairY = THREE.MathUtils.lerp(linearY, steppedY, 0.32);
+
+    if (nextY >= stairY - 0.46) {
+      supportY = Math.max(supportY, stairY);
+      onStairs = u > 0.01 && u < 0.99;
+    } else {
+      // Approaching staircase from side below current tread height -> block against cheek wall
+      nextX = prevX < (M.stairXMin + M.stairXMax) * 0.5 ? M.stairXMin - r - 0.05 : 0.72 + r;
+    }
+  }
+
+  // 3c. Upper Balcony West Wing (x in [-4.86, -1.32], z in [-11.46, -8.14]) & Top Stair Landing (x in [-1.36, +0.56], z in [-11.46, -9.34])
+  const inWestBalcony =
+    nextX >= M.balconyWestXMin &&
+    nextX <= M.balconyWestXMax + 0.06 &&
+    nextZ <= M.balconyWestZSouth + 0.06 &&
+    nextZ >= M.balconyZNorth - 0.06;
+  const inTopLanding =
+    nextX >= M.landingXMin - 0.04 &&
+    nextX <= M.landingXMax &&
+    nextZ <= M.landingZSouth + 0.06 &&
+    nextZ >= M.balconyZNorth - 0.06;
+
+  // Front Iron Ladder (x = -3.1 ± 0.48, z = -8.14 .. -7.72) climbs smoothly onto West Balcony!
+  const nearLadder =
+    Math.abs(nextX - M.ladderX) <= 0.48 &&
+    nextZ <= -7.68 &&
+    nextZ >= M.balconyWestZSouth - 0.16;
+
+  if (nearLadder && nextZ < prevZ - 1e-4 && nextY < M.balconyHeight - 0.04) {
+    // Actively climbing up the ladder rungs!
+    onLadder = true;
+    nextZ = Math.max(nextZ, M.balconyWestZSouth + 0.08);
+    nextY = Math.min(M.balconyHeight, nextY + 2.35 * (1 / 60) + Math.abs(prevZ - z) * 2.4);
+    nextVy = 0;
+    supportY = Math.max(supportY, nextY);
+  } else if (inWestBalcony || inTopLanding) {
+    if (nextY >= M.balconyHeight - 0.42) {
+      supportY = Math.max(supportY, M.balconyHeight);
+      onBalcony = true;
+      // Low carved stone north parapet guardrail at z = -11.38 prevents accidental walk-off unless jumping
+      if (nextZ < M.balconyZNorth + 0.16 && nextY < M.balconyHeight + 0.36) {
+        nextZ = M.balconyZNorth + 0.16;
+      }
+    } else {
+      // Below balcony slab at ground level -> collide cleanly against solid stone masonry walls!
+      if (inWestBalcony) {
+        if (prevZ >= M.balconyWestZSouth + 0.05) {
+          nextZ = M.balconyWestZSouth + r * 0.55;
+        } else if (prevZ <= M.balconyZNorth - 0.05) {
+          nextZ = M.balconyZNorth - r * 0.55;
+        } else if (prevX >= M.balconyWestXMax) {
+          nextX = M.balconyWestXMax + r * 0.45;
+        }
+      } else if (inTopLanding) {
+        if (prevZ <= M.balconyZNorth - 0.05) {
+          nextZ = M.balconyZNorth - r * 0.55;
+        } else if (prevX >= M.landingXMax) {
+          nextX = M.landingXMax + r * 0.6;
+        }
+      }
+    }
+  }
+
+  // 4. Room 5 Solid Props: Treasure Chest at (2.5, -12.6) & Training Dummy at (-1.8, -12.5)
+  if (nextY < 0.95) {
+    if (Math.abs(nextX - 2.5) < 0.56 + r && Math.abs(nextZ - -12.6) < 0.36 + r) {
+      if (Math.abs(prevX - 2.5) >= 0.56 + r - 0.04) {
+        nextX = prevX < 2.5 ? 2.5 - (0.56 + r) : 2.5 + (0.56 + r);
+      } else {
+        nextZ = prevZ > -12.6 ? -12.6 + (0.36 + r) : -12.6 - (0.36 + r);
+      }
+    }
+    const dDummy = Math.hypot(nextX - -1.8, nextZ - -12.5);
+    const minDummyR = 0.34 + r;
+    if (dDummy < minDummyR && dDummy > 1e-4) {
+      const push = minDummyR / dDummy;
+      nextX = -1.8 + (nextX - -1.8) * push;
+      nextZ = -12.5 + (nextZ - -12.5) * push;
+    }
+  }
+
+  // 5. Resolve vertical landing / stair & slope adhesion / chasm pit recovery
+  let grounded = false;
+  const stickMargin = onStairs ? 0.32 : onBalcony ? 0.12 : 0.06;
+  if (onLadder) {
+    grounded = true;
+  } else if (nextY <= supportY + stickMargin && nextVy <= 0.25) {
+    nextY = supportY;
+    nextVy = 0;
+    grounded = true;
+  } else if (nextY < supportY) {
+    nextY = supportY;
+    nextVy = Math.max(0, nextVy);
+    grounded = true;
+  }
+
+  // Chasm pit auto-recovery so jumping short into the chasm respawns gracefully on the south/north lip
+  if (nextY < -1.45) {
+    fellInChasm = true;
+    nextX = 2.2;
+    nextZ = prevZ < -5.1 ? -6.55 : -3.55;
+    nextY = 0;
+    nextVy = 0;
+    supportY = 0;
+    grounded = true;
+  }
+
+  // Zone readout
+  let zoneLabel = 'Room 1 · Entry Hall';
+  if (onLadder) zoneLabel = 'Room 4 · Climbing Iron Ladder';
+  else if (onStairs) zoneLabel = `Room 4 · Stone Staircase (${nextY.toFixed(1)}m)`;
+  else if (onBalcony) zoneLabel = 'Room 4 · Upper Stone Balcony (1.75m)';
+  else if (underTunnel) zoneLabel = 'Room 2 · Low Crawl Tunnel';
+  else if (overChasmZ && onCauseway) zoneLabel = 'Room 3 · Chasm Stone Causeway';
+  else if (overChasmZ) zoneLabel = 'Room 3 · Chasm Leap!';
+  else if (nextZ < -11.4) zoneLabel = 'Room 5 · Treasure & Combat Chamber';
+  else if (nextZ < -6.2) zoneLabel = 'Room 4 · Stairwell & Balcony Hall';
+  else if (nextZ < -2.5) zoneLabel = 'Room 2 · Spike Grate & Chasm Approach';
+
+  return {
+    x: nextX,
+    y: nextY,
+    z: nextZ,
+    vy: nextVy,
+    groundY: Math.max(0, supportY),
+    grounded,
+    onStairs,
+    onLadder,
+    onBalcony,
+    underTunnel,
+    pushedDoor,
+    fellInChasm,
+    zoneLabel
+  };
 }
 
 /** Gently lifts dark theme tints so procedural mortar/stone grain remains crisp and readable. */
@@ -273,6 +580,54 @@ export function buildFiveRoomDungeon(
   floor2.position.set(0, -0.15, -10.7);
   group.add(floor2);
 
+  // Solid Stone Causeway Bridge across chasm (x = 1.40..3.10, z = -3.96..-6.24) + West Crawl Tunnel Floor Slab (x = -4.92..-2.02)
+  // Leaves center chasm (x = -2.02..+1.40) & far-east chasm open for dramatic jump tests while grounding the spike grate & crawl path!
+  const causewayArch = mkTex(new THREE.BoxGeometry(1.72, 0.42, 2.36), floorTex, floorTint, {
+    repeatX: 1.25,
+    repeatY: 1.5,
+    bumpScale: 0.06,
+    roughness: isSciFi ? 0.3 : 0.78,
+    metalness: isSciFi ? 0.5 : 0.08
+  });
+  causewayArch.position.set(2.25, -0.21, -5.1);
+  const crawlBridgeSlab = mkTex(new THREE.BoxGeometry(2.92, 0.36, 2.36), floorTex, floorTint, {
+    repeatX: 1.75,
+    repeatY: 1.5,
+    bumpScale: 0.058,
+    roughness: isSciFi ? 0.32 : 0.8,
+    metalness: isSciFi ? 0.48 : 0.06
+  });
+  crawlBridgeSlab.position.set(-3.46, -0.18, -5.1);
+  group.add(causewayArch, crawlBridgeSlab);
+
+  // Subtle damp-stone / polished-alloy low-roughness micro-puddle patches to catch realistic specular GI & torch reflections
+  if (!isChildish) {
+    const sheenSpots: [number, number, number, number][] = [
+      [-0.85, 1.15, 1.25, 0.85],
+      [1.35, -1.05, 1.05, 0.78],
+      [1.85, -7.85, 1.35, 0.95],
+      [-0.35, -12.15, 1.45, 1.05]
+    ];
+    for (const [px, pz, rx, rz] of sheenSpots) {
+      const sheen = mk(new THREE.CircleGeometry(1, 18), isHell ? '#29150e' : isSciFi ? '#1e293b' : '#2c2a29', {
+        roughness: 0.11,
+        metalness: isSciFi ? 0.72 : 0.24,
+        castShadow: false,
+        receiveShadow: true,
+        noOutline: true,
+        polygonOffset: true
+      });
+      if (sheen.material instanceof THREE.MeshStandardMaterial) {
+        sheen.material.transparent = true;
+        sheen.material.opacity = isSciFi ? 0.28 : 0.34;
+      }
+      sheen.rotation.x = -Math.PI / 2;
+      sheen.scale.set(rx, rz, 1);
+      sheen.position.set(px, 0.004, pz);
+      group.add(sheen);
+    }
+  }
+
   // Bevelled perimeter stone/alloy curbing along chasm lips & entry edge (protrudes cleanly to y = +0.025 -> zero z-fighting)
   for (const cz of [3.92, -3.94, -6.26]) {
     const curb = mk(new THREE.BoxGeometry(9.64, 0.09, 0.18), trimTint, {
@@ -357,14 +712,14 @@ export function buildFiveRoomDungeon(
     const inward = xSide > 0 ? -1 : 1;
     const innerFaceX = xSide + inward * 0.2; // ±4.9
 
-    const wall = mkTex(new THREE.BoxGeometry(0.4, 2.8, 19.5), wallTex, wallTint, {
+    const wall = mkTex(new THREE.BoxGeometry(0.4, 4.3, 19.5), wallTex, wallTint, {
       repeatX: 11,
-      repeatY: 1.75,
+      repeatY: 2.65,
       bumpScale: 0.055,
       roughness: isSciFi ? 0.28 : 0.84,
       metalness: isSciFi ? 0.45 : 0.05
     });
-    wall.position.set(xSide, 1.4, -5.5);
+    wall.position.set(xSide, 2.15, -5.5);
     group.add(wall);
 
     // Baseboard protruding 0.08m cleanly inward from wall face (no z-fighting!)
@@ -376,13 +731,13 @@ export function buildFiveRoomDungeon(
     baseboard.position.set(innerFaceX + inward * 0.04, 0.11, -5.5);
     group.add(baseboard);
 
-    // Crown cornice protruding 0.12m cleanly inward along wall top
+    // Crown cornice protruding 0.12m cleanly inward along wall top (Y = 4.21m)
     const cornice = mk(new THREE.BoxGeometry(0.12, 0.18, 19.1), trimTint, {
       roughness: isSciFi ? 0.28 : 0.72,
       metalness: isSciFi ? 0.55 : 0.12,
       noOutline: true
     });
-    cornice.position.set(innerFaceX + inward * 0.06, 2.71, -5.5);
+    cornice.position.set(innerFaceX + inward * 0.06, 4.21, -5.5);
     group.add(cornice);
 
     // Rhythmic Structural Pilasters / Buttresses every 3.5m (protruding 0.22m inward -> clears baseboard & cornice)
@@ -395,21 +750,21 @@ export function buildFiveRoomDungeon(
       });
       plinth.position.set(innerFaceX + inward * 0.13, 0.16, pz);
 
-      const shaft = mkTex(new THREE.BoxGeometry(0.2, 2.22, 0.38), wallTex, trimTint, {
+      const shaft = mkTex(new THREE.BoxGeometry(0.2, 3.72, 0.38), wallTex, trimTint, {
         repeatX: 0.5,
-        repeatY: 1.5,
+        repeatY: 2.35,
         roughness: isSciFi ? 0.32 : 0.8,
         metalness: isSciFi ? 0.45 : 0.08,
         noOutline: true
       });
-      shaft.position.set(innerFaceX + inward * 0.1, 1.43, pz);
+      shaft.position.set(innerFaceX + inward * 0.1, 2.18, pz);
 
       const capital = mk(new THREE.BoxGeometry(0.28, 0.24, 0.52), trimTint, {
         roughness: isSciFi ? 0.3 : 0.74,
         metalness: isSciFi ? 0.52 : 0.12,
         noOutline: true
       });
-      capital.position.set(innerFaceX + inward * 0.14, 2.66, pz);
+      capital.position.set(innerFaceX + inward * 0.14, 4.16, pz);
       group.add(plinth, shaft, capital);
 
       // Hanging wall banners on select interior pilasters (cleanly offset proud of shaft face)
@@ -421,20 +776,20 @@ export function buildFiveRoomDungeon(
           noOutline: true
         });
         rod.rotation.x = Math.PI / 2;
-        rod.position.set(bannerX, 2.38, pz);
-        const fabric = mk(new THREE.BoxGeometry(0.03, 1.05, 0.44), themeSpec.accentHex, {
+        rod.position.set(bannerX, 2.58, pz);
+        const fabric = mk(new THREE.BoxGeometry(0.03, 1.15, 0.44), themeSpec.accentHex, {
           roughness: 0.78,
           castShadow: false,
           noOutline: true
         });
-        fabric.position.set(bannerX, 1.84, pz);
+        fabric.position.set(bannerX, 1.98, pz);
         const trimBand = mk(new THREE.BoxGeometry(0.04, 0.1, 0.44), '#facc15', {
           metalness: 0.55,
           roughness: 0.35,
           castShadow: false,
           noOutline: true
         });
-        trimBand.position.set(bannerX, 1.38, pz);
+        trimBand.position.set(bannerX, 1.46, pz);
         group.add(rod, fabric, trimBand);
       }
     });
@@ -443,7 +798,7 @@ export function buildFiveRoomDungeon(
     const sconceZs = [1.45, -2.05, -5.55, -9.05, -12.55];
     sconceZs.forEach((sz, sIdx) => {
       const sGroup = new THREE.Group();
-      sGroup.position.set(innerFaceX + inward * 0.03, 1.98, sz);
+      sGroup.position.set(innerFaceX + inward * 0.03, 2.08, sz);
 
       if (isSciFi) {
         const housing = mk(new THREE.BoxGeometry(0.14, 0.22, 1.45), '#334155', {
@@ -516,39 +871,123 @@ export function buildFiveRoomDungeon(
     });
   }
 
-  // Enclosing Back Wall behind Room 5 Treasure Chamber (strictly between X = -4.9..+4.9 -> zero overlap!)
-  const backWall = mkTex(new THREE.BoxGeometry(9.8, 2.8, 0.4), wallTex, wallTint, {
+  // Enclosing Back Wall behind Room 5 Treasure Chamber (4.3m cathedral height -> +2.55m above 1.75m Upper Balcony!)
+  const backWall = mkTex(new THREE.BoxGeometry(9.8, 4.3, 0.4), wallTex, wallTint, {
     repeatX: 6,
-    repeatY: 1.75,
+    repeatY: 2.65,
     bumpScale: 0.055,
     roughness: isSciFi ? 0.28 : 0.84,
     metalness: isSciFi ? 0.45 : 0.05
   });
-  backWall.position.set(0, 1.4, -15.3);
+  backWall.position.set(0, 2.15, -15.3);
   const backCornice = mk(new THREE.BoxGeometry(9.6, 0.18, 0.12), trimTint, {
     roughness: isSciFi ? 0.3 : 0.74,
     noOutline: true
   });
-  backCornice.position.set(0, 2.71, -15.04);
-  group.add(backWall, backCornice);
+  backCornice.position.set(0, 4.21, -15.04);
 
-  // Dramatic Moody Atmospheric PointLights (3 balanced corridor lights + magma underglow in Hell)
+  // Carved low south entry parapet behind Room 1 spawn (grounds FRT camera view while keeping chase camera unobstructed!)
+  const southParapet = mkTex(new THREE.BoxGeometry(9.8, 0.92, 0.28), wallTex, trimTint, {
+    repeatX: 6,
+    repeatY: 0.65,
+    bumpScale: 0.052,
+    roughness: isSciFi ? 0.3 : 0.8,
+    noOutline: true
+  });
+  southParapet.position.set(0, 0.46, 4.08);
+  group.add(backWall, backCornice, southParapet);
+
+  // Open Vaulted Stone Ceiling Transverse Arch Ribs at Y = 4.48..4.88m
+  // (provides +1.38m of clear cathedral headroom above a 1.75m character standing on the 1.75m Upper Stone Balcony!)
+  for (const rz of [3.2, -0.3, -3.8, -7.3, -10.8, -14.3]) {
+    const haunchL = mkTex(new THREE.BoxGeometry(3.25, 0.28, 0.42), wallTex, trimTint, {
+      repeatX: 2,
+      repeatY: 0.5,
+      roughness: isSciFi ? 0.3 : 0.78,
+      metalness: isSciFi ? 0.52 : 0.1,
+      noOutline: true
+    });
+    haunchL.position.set(-3.35, 4.48, rz);
+    haunchL.rotation.z = 0.25;
+
+    const haunchR = mkTex(new THREE.BoxGeometry(3.25, 0.28, 0.42), wallTex, trimTint, {
+      repeatX: 2,
+      repeatY: 0.5,
+      roughness: isSciFi ? 0.3 : 0.78,
+      metalness: isSciFi ? 0.52 : 0.1,
+      noOutline: true
+    });
+    haunchR.position.set(3.35, 4.48, rz);
+    haunchR.rotation.z = -0.25;
+
+    const crownBeam = mkTex(new THREE.BoxGeometry(4.18, 0.26, 0.44), wallTex, trimTint, {
+      repeatX: 2.5,
+      repeatY: 0.5,
+      roughness: isSciFi ? 0.28 : 0.74,
+      metalness: isSciFi ? 0.55 : 0.12,
+      noOutline: true
+    });
+    crownBeam.position.set(0, 4.86, rz);
+    group.add(haunchL, haunchR, crownBeam);
+  }
+
+  // Physical Architectural Contact-AO Crevice Helper (grounds wall-floor, stair riser-tread, & plinth corners)
+  const contactAoMat = new THREE.MeshBasicMaterial({
+    map: getDungeonContactAoTexture(),
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    side: THREE.DoubleSide
+  });
+  const addFloorContactAo = (cx: number, cy: number, cz: number, length: number, width: number, rotY = 0) => {
+    const aoMesh = new THREE.Mesh(new THREE.PlaneGeometry(length, width), contactAoMat);
+    aoMesh.rotation.order = 'YXZ';
+    aoMesh.rotation.y = rotY;
+    aoMesh.rotation.x = -Math.PI / 2;
+    aoMesh.position.set(cx, cy + 0.006, cz);
+    aoMesh.castShadow = false;
+    aoMesh.receiveShadow = false;
+    aoMesh.renderOrder = 2;
+    group.add(aoMesh);
+  };
+
+  // Perimeter wall-to-floor & divider wall contact-AO bands
+  addFloorContactAo(-4.62, 0, 0.0, 7.8, 0.48, Math.PI / 2);
+  addFloorContactAo(4.62, 0, 0.0, 7.8, 0.48, -Math.PI / 2);
+  addFloorContactAo(-4.62, 0, -10.7, 8.8, 0.48, Math.PI / 2);
+  addFloorContactAo(4.62, 0, -10.7, 8.8, 0.48, -Math.PI / 2);
+  addFloorContactAo(0, 0, -14.88, 9.6, 0.52, 0);
+  addFloorContactAo(-3.04, 0, -2.26, 3.65, 0.36, 0);
+  addFloorContactAo(3.04, 0, -2.26, 3.65, 0.36, 0);
+  addFloorContactAo(-3.04, 0, -2.74, 3.65, 0.36, Math.PI);
+  addFloorContactAo(3.04, 0, -2.74, 3.65, 0.36, Math.PI);
+
+  // Direct Torch / Chamber PointLights (3 shadow-casting hero lights + magma underglow in Hell)
+  const warmTorchHex = isSciFi
+    ? themeSpec.lightHex
+    : isHell
+      ? '#fb923c'
+      : themeSpec.id === 'dark'
+        ? '#c7d2fe'
+        : '#ffcf96';
   const lightSpecs: [number, number, number, string, number, number][] = [
-    [0, 2.45, 0.6, themeSpec.lightHex, isChildish ? 3.2 : 4.6, 12],
-    [0, 2.35, -5.6, isHell ? '#fb923c' : themeSpec.lightHex, isChildish ? 3.0 : 4.4, 12],
-    [0.5, 2.45, -12.3, themeSpec.lightHex, isChildish ? 3.4 : 5.2, 13]
+    [-0.4, 2.38, 0.65, warmTorchHex, isChildish ? 3.4 : 5.4, 13.5],
+    [1.1, 2.32, -6.15, isHell ? '#fb923c' : warmTorchHex, isChildish ? 3.2 : 5.0, 13.5],
+    [0.4, 2.48, -12.15, warmTorchHex, isChildish ? 3.6 : 5.8, 14.5]
   ];
   if (isHell) {
-    lightSpecs.push([0, -1.0, -5.1, '#ff4500', 5.5, 9]);
+    lightSpecs.push([0, -0.9, -5.1, '#ff4500', 6.5, 10.5]);
   }
   lightSpecs.forEach(([lx, ly, lz, lHex, intensity, dist], idx) => {
-    const pt = new THREE.PointLight(new THREE.Color(lHex), intensity, dist, 1.5);
+    const pt = new THREE.PointLight(new THREE.Color(lHex), intensity, dist, 1.45);
     pt.position.set(lx, ly, lz);
     const shouldCast = idx < 3;
     pt.castShadow = shouldCast;
     if (shouldCast) {
       pt.shadow.mapSize.set(1024, 1024);
-      pt.shadow.bias = -0.0012;
+      pt.shadow.bias = -0.0011;
       pt.shadow.normalBias = 0.018;
       pt.shadow.camera.near = 0.22;
       pt.shadow.camera.far = dist;
@@ -557,6 +996,31 @@ export function buildFiveRoomDungeon(
     group.add(pt);
     dungeonLights.push({ light: pt, baseIntensity: intensity, phase: idx * 2.1 });
   });
+
+  // Indirect Multi-Bounce Global Illumination (GI) Radiance Probes:
+  // Simulates diffuse colored light bouncing off warm torchlit flagstones, stone staircases, balcony soffits,
+  // and treasure gold upward onto shaded walls, ceiling vault arches, and the character's underside!
+  const giBounceColor = new THREE.Color(themeSpec.floorHex)
+    .lerp(new THREE.Color(warmTorchHex), 0.58)
+    .lerp(new THREE.Color(themeSpec.accentHex), 0.22);
+  const giCoolSkyColor = new THREE.Color(themeSpec.ambientHex).lerp(new THREE.Color('#93c5fd'), isSciFi ? 0.45 : 0.28);
+
+  const giProbeSpecs: [number, number, number, THREE.Color, number, number][] = [
+    // Low upward floor-bounce probes (Room 1, Room 3/4 Stairwell, Room 5 Gold/Treasure bounce)
+    [0, 0.36, 0.8, giBounceColor, 1.85, 9.5],
+    [-0.4, 0.85, -7.8, giBounceColor, 2.05, 9.5],
+    [-2.8, 2.45, -9.8, giCoolSkyColor, 2.15, 10.0],
+    [1.8, 0.52, -12.4, new THREE.Color('#fbbf24').lerp(giBounceColor, 0.45), 1.95, 9.0],
+    // Sconce wall-graze GI bounce fills along side corridors
+    [-3.8, 1.55, -1.8, giBounceColor, 1.35, 7.5],
+    [3.8, 1.55, -8.8, giBounceColor, 1.35, 7.5]
+  ];
+  for (const [gx, gy, gz, gCol, gInt, gDist] of giProbeSpecs) {
+    const bounce = new THREE.PointLight(gCol, gInt, gDist, 1.2);
+    bounce.position.set(gx, gy, gz);
+    bounce.castShadow = false;
+    group.add(bounce);
+  }
 
   // 3. Room 1 Divider Wall with Arched Doorway Molding + Detailed Hinged Door + Interactive Lever
   const wallLeft = mkTex(new THREE.BoxGeometry(3.68, 2.8, 0.35), wallTex, wallTint, {
@@ -763,51 +1227,118 @@ export function buildFiveRoomDungeon(
   }
   group.add(spikesGroup);
 
-  // 5. Room 3 & 4: Textured Ledge Platform, Bevelled Stone Steps with Cheek-Walls & Bolted Ladder
-  const ledgeBody = mkTex(new THREE.BoxGeometry(3.4, 1.62, 3.2), wallTex, wallTint, {
+  // 5. Room 3 & 4: Connected 6-Step Bevelled Stone Staircase -> Seamless 1.75m Upper Stone Balcony & Bolted Ladder
+  const ledgeBody = mkTex(new THREE.BoxGeometry(3.48, 1.62, 3.24), wallTex, wallTint, {
     repeatX: 2.5,
     repeatY: 1.25,
-    bumpScale: 0.05,
+    bumpScale: 0.055,
     roughness: isSciFi ? 0.3 : 0.84
   });
   ledgeBody.position.set(-3.1, 0.81, -9.8);
-  const ledgeCap = mkTex(new THREE.BoxGeometry(3.52, 0.13, 3.32), floorTex, trimTint, {
+  const ledgeCap = mkTex(new THREE.BoxGeometry(3.56, 0.13, 3.32), floorTex, trimTint, {
     repeatX: 2.5,
     repeatY: 2.5,
+    bumpScale: 0.052,
     roughness: isSciFi ? 0.28 : 0.72
   });
-  ledgeCap.position.set(-3.1, 1.685, -9.8); // exact top surface Y = 1.75!
-  group.add(ledgeBody, ledgeCap);
+  ledgeCap.position.set(-3.08, 1.685, -9.8); // exact top surface Y = 1.75!
 
-  // Bevelled Stone Steps (5 steps) + Stepped Side Cheek-Walls
-  for (let s = 0; s < 5; s++) {
-    const stepY = s * 0.32;
-    const stepZ = -7.4 - s * 0.42;
-    const riser = mkTex(new THREE.BoxGeometry(1.78, 0.24, 0.4), wallTex, wallTint, {
+  // Connected Top Stair Landing joining top of Step 6 seamlessly onto the West Upper Balcony (exact top surface Y = 1.75!)
+  const landingBody = mkTex(new THREE.BoxGeometry(1.9, 1.62, 2.04), wallTex, wallTint, {
+    repeatX: 1.5,
+    repeatY: 1.25,
+    bumpScale: 0.055,
+    roughness: isSciFi ? 0.3 : 0.84
+  });
+  landingBody.position.set(-0.39, 0.81, -10.4);
+  const landingCap = mkTex(new THREE.BoxGeometry(1.96, 0.13, 2.1), floorTex, trimTint, {
+    repeatX: 1.5,
+    repeatY: 1.5,
+    bumpScale: 0.052,
+    roughness: isSciFi ? 0.28 : 0.72
+  });
+  landingCap.position.set(-0.39, 1.685, -10.41);
+  group.add(ledgeBody, ledgeCap, landingBody, landingCap);
+
+  // Balcony & Landing base contact-AO on ground floor
+  addFloorContactAo(-3.08, 0, -7.98, 3.56, 0.42, Math.PI);
+  addFloorContactAo(-1.25, 0, -9.8, 3.3, 0.38, -Math.PI / 2);
+  addFloorContactAo(-0.39, 0, -11.58, 2.0, 0.42, 0);
+  addFloorContactAo(-3.08, 0, -11.58, 3.56, 0.42, 0);
+
+  // Low carved stone north parapet guardrail on Upper Balcony & Top Landing (height 0.38m -> keeps character clearly visible!)
+  const northParapet = mkTex(new THREE.BoxGeometry(5.36, 0.38, 0.16), wallTex, trimTint, {
+    repeatX: 4,
+    repeatY: 0.35,
+    roughness: isSciFi ? 0.28 : 0.75,
+    noOutline: true
+  });
+  northParapet.position.set(-2.12, 1.94, -11.38);
+  group.add(northParapet);
+  addFloorContactAo(-2.12, 1.75, -11.2, 5.2, 0.28, 0);
+
+  // 6 Bevelled Stone Steps rising smoothly from z = -6.86 (Y=0) to z = -9.38 (Y=1.75m)
+  const stepCount = DUNGEON_METRICS.stairSteps;
+  const stepRun = (DUNGEON_METRICS.stairZStart - DUNGEON_METRICS.stairZEnd) / stepCount; // 0.42m
+  const stepRise = DUNGEON_METRICS.balconyHeight / stepCount; // 0.2917m
+  for (let s = 0; s < stepCount; s++) {
+    const topY = (s + 1) * stepRise;
+    const stepCenterZ = DUNGEON_METRICS.stairZStart - (s + 0.5) * stepRun;
+    const treadThick = 0.075;
+    const riserH = Math.max(0.08, topY - treadThick);
+
+    // Solid masonry step block down to floor so zero gaps appear from side angles
+    const riser = mkTex(new THREE.BoxGeometry(1.82, riserH, stepRun), wallTex, wallTint, {
       repeatX: 1.5,
-      repeatY: 0.5,
+      repeatY: Math.max(0.4, riserH * 0.8),
+      bumpScale: 0.052,
       roughness: 0.82
     });
-    riser.position.set(-0.4, stepY + 0.12, stepZ);
-    const tread = mkTex(new THREE.BoxGeometry(1.86, 0.08, 0.46), floorTex, trimTint, {
+    riser.position.set(-0.39, riserH * 0.5, stepCenterZ);
+
+    const tread = mkTex(new THREE.BoxGeometry(1.88, treadThick, stepRun + 0.045), floorTex, trimTint, {
       repeatX: 1.5,
       repeatY: 0.5,
-      roughness: isSciFi ? 0.3 : 0.7
+      bumpScale: 0.05,
+      roughness: isSciFi ? 0.3 : 0.68
     });
-    tread.position.set(-0.4, stepY + 0.28, stepZ + 0.02);
+    tread.position.set(-0.39, topY - treadThick * 0.5, stepCenterZ + 0.012);
     group.add(riser, tread);
 
-    // Stepped cheek-walls flanking staircase
-    const cheekH = 0.46 + s * 0.32;
-    for (const cx of [-1.37, 0.57]) {
-      const cheek = mk(new THREE.BoxGeometry(0.16, cheekH, 0.44), trimTint, {
+    // Contact-AO crease at the inner back edge of each stair tread (and at floor in front of step 0)
+    if (s === 0) {
+      addFloorContactAo(-0.39, 0, DUNGEON_METRICS.stairZStart + 0.14, 1.88, 0.28, Math.PI);
+    }
+    if (s < stepCount - 1) {
+      addFloorContactAo(-0.39, topY, stepCenterZ - stepRun * 0.34, 1.84, 0.18, 0);
+    }
+
+    // Outer right stepped cheek-wall (full flight + landing) & lower left cheek-wall (only steps 0..2 south of west balcony!)
+    const cheekH = topY + 0.24;
+    const rightCheek = mk(new THREE.BoxGeometry(0.16, cheekH, stepRun + 0.02), trimTint, {
+      roughness: isSciFi ? 0.3 : 0.78,
+      noOutline: true
+    });
+    rightCheek.position.set(0.62, cheekH * 0.5, stepCenterZ);
+    group.add(rightCheek);
+
+    if (stepCenterZ > DUNGEON_METRICS.balconyWestZSouth + 0.05) {
+      const leftCheek = mk(new THREE.BoxGeometry(0.16, cheekH, stepRun + 0.02), trimTint, {
         roughness: isSciFi ? 0.3 : 0.78,
         noOutline: true
       });
-      cheek.position.set(cx, cheekH * 0.5, stepZ);
-      group.add(cheek);
+      leftCheek.position.set(-1.38, cheekH * 0.5, stepCenterZ);
+      group.add(leftCheek);
     }
   }
+
+  // Right parapet guardrail continuing beside the Top Stair Landing
+  const eastLandingGuard = mk(new THREE.BoxGeometry(0.16, 2.13, 2.1), trimTint, {
+    roughness: isSciFi ? 0.3 : 0.78,
+    noOutline: true
+  });
+  eastLandingGuard.position.set(0.62, 1.065, -10.41);
+  group.add(eastLandingGuard);
 
   // Iron-bolted Ladder on front face of ledge (exact position preserved)
   const ladderGroup = new THREE.Group();
@@ -1100,6 +1631,7 @@ export function buildFiveRoomDungeon(
     ledgePos: new THREE.Vector3(-3.1, 1.75, -8.2),
     lowTunnelBounds: new THREE.Box3(new THREE.Vector3(-4.8, 0, -5.6), new THREE.Vector3(-2.0, 1.1, -3.2)),
     themeSpec,
+    sampleGroundAndObstacles: sampleDungeonGroundAndObstacles,
     updateInteractives(time: number, doorOpen: boolean, chestOpen: boolean, leverPulled: boolean) {
       const targetDoor = doorOpen ? -Math.PI * 0.58 : 0;
       doorPivot.rotation.y += (targetDoor - doorPivot.rotation.y) * 0.14;
